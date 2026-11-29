@@ -1,15 +1,15 @@
 # bifang-harness
 
-毕方 Harness 统一维护项目 SOP、门禁、角色、Git 和共用设计能力。各端能力包维护从工程接线、编码和验证到打包的 Skill、表单与工具。
+毕方 Harness 统一维护项目 SOP、门禁、角色、Git 和共用设计能力。Rust 与 React 的工程标准独立维护，各端能力包通过前置关系使用所需标准，并维护宿主接线、验证和打包。
 
 - [工作入口](AGENTS.md)
 - [角色与流程](WORKFLOWS.md)
 - [能力地图](CAPABILITIES.md)
 - [提取范围与对应关系](MIGRATION.md)
 
-## GitHub 仓库
+## 工作区能力包
 
-Harness 和能力包各有独立仓库。把项目需要的能力包与 Harness 克隆到同一个父目录，也可用 `--packs-dir` 指定包目录。[能力地图](CAPABILITIES.md) 可打开各端 GitHub 上的 Skill 和打包表单。
+把项目需要的能力包和共用标准放到 Harness 的同级目录，也可用 `--packs-dir` 指定它们的共同父目录。[能力地图](CAPABILITIES.md) 链接各包的 Skill 和打包表单。
 
 | 项目 | 仓库 |
 | --- | --- |
@@ -19,8 +19,12 @@ Harness 和能力包各有独立仓库。把项目需要的能力包与 Harness 
 | Plasmo Extension | [bifang-skills-for-plasmo-extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension) |
 | React Web | [bifang-skills-for-react-web](https://github.com/BFTools3666/bifang-skills-for-react-web) |
 | Tauri | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) |
+| 共用 Rust | [bifang-skills-for-rust](https://github.com/BFTools3666/bifang-skills-for-rust) |
+| 共用 React | [bifang-skills-for-react](https://github.com/BFTools3666/bifang-skills-for-react) |
 
-Tauri 和 NSH 各自维护 Rust 工程模板、Cargo 依赖准入、文件与进程以及核心边界审查。安装项目选用的端即可取得对应工具。
+Tauri 需要 Rust 与 React 两个共用包。NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
+
+`react-web.http-service` 等已迁出的共享能力可按旧 ID 读取，能力计划与受管层使用对应的 `react.*` ID。`react-web.adapter`、`react-web.list-view`、`react-web.build` 是 Web 专用入口。需要真实 HTTP、会话或事件流时按能力地图选择对应的 `react.*` 能力。
 
 ## 角色协作
 

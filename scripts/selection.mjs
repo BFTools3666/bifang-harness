@@ -74,16 +74,18 @@ function activate(catalog, roots, selected, includeProjectDefaults = false) {
 export function planSelection(catalog, selectedIds, focus = []) {
   assertIds(selectedIds, '能力选择');
   assertIds(focus, '本次关注能力');
-  const selected = new Set(selectedIds);
+  const canonicalId = id => catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id;
+  const selected = new Set(selectedIds.map(canonicalId));
+  const focused = [...new Set(focus.map(canonicalId))];
   const active = activate(catalog, selected, selected, true);
-  for (const id of focus) {
+  for (const id of focused) {
     if (!active.has(id)) throw new Error(`${id} 未启用，请先在能力选择中确认`);
   }
-  const scoped = focus.length ? activate(catalog, focus, selected) : active;
+  const scoped = focused.length ? activate(catalog, focused, selected) : active;
   return {
     schemaVersion: 1,
     selected: [...selected],
-    ...(focus.length ? { focus } : {}),
+    ...(focused.length ? { focus: focused } : {}),
     steps: orderCapabilities(catalog, scoped).map(item => ({ ...item, explicit: selected.has(item.id) })),
   };
 }

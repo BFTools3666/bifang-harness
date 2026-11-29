@@ -7,7 +7,7 @@
 | Harness 工程方法、实施及交付流程 | [入口](AGENTS.md) 与 [工作流程](WORKFLOWS.md) |
 | Tauri 适配器、插件 Skill、前端基线、支持页、结构验收 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) |
 | NSH Mixed、运行时、目标模板和随附官方 Skills | [bifang-skills-for-nsh](https://github.com/BFTools3666/bifang-skills-for-nsh) |
-| Rust 工程骨架、Cargo 依赖、文件与进程、边界检查 | `bifang-skills-for-tauri` 与 `bifang-skills-for-nsh` 各自维护 |
+| Rust 工程骨架、Cargo 依赖与锁策略、文件与进程、边界检查 | [bifang-skills-for-rust](https://github.com/BFTools3666/bifang-skills-for-rust) 提供共用标准与工具。Tauri 和 NSH 保有各自宿主接线和候选记录 |
 | Rust CLI 的接口、样板、MCP stdio 工具合同 | 暂停加载，源码见 [deferred](deferred/README.md) |
 | Mantine 桌面列表与表格样板、指南和测试 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) 的 `tauri.list-view` |
 | 跨框架 UI 标准、应用身份、Logo 与图标生成、品牌资料 | Harness 内置的 `ui.*` |
@@ -17,13 +17,16 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 
 | 来源 | 提取结果 |
 | --- | --- |
-| React、Vite、Mantine、列表，以及可供两种前端复用的 HTTP、接口、会话和 i18n | [bifang-skills-for-react-web](https://github.com/BFTools3666/bifang-skills-for-react-web)，列表通过 `react-web.list-view` 加载 |
+| React 状态、组件、HTTP、接口、会话、存储与 i18n | [bifang-skills-for-react](https://github.com/BFTools3666/bifang-skills-for-react)，Tauri、React Web 与 Plasmo Extension 复用 |
+| Vite 工程、Web 列表与静态制品 | [bifang-skills-for-react-web](https://github.com/BFTools3666/bifang-skills-for-react-web)，列表通过 `react-web.list-view` 加载 |
 | Plasmo、Chrome MV3、Firefox MV2、扩展存储、兼容审查和 ZIP | [bifang-skills-for-plasmo-extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension) |
 | Go、Gin、基础设施选型、GraphQL、持久化、测试与交付 | [bifang-skills-for-go-server](https://github.com/BFTools3666/bifang-skills-for-go-server) |
 
 三个适配器各自可创建，也可在同一项目组合。需求、根目录策略、受管层和源码发布使用同一套 Harness 流程；宿主模板和构建打包由包内接线负责。旧模板的业务组合按当前项目的领域需求单独接入。源快照与选型范围见各包 README。
 
 通用初始化、按选择裁剪、下游工程层升级、源码发布及后续交付已接到 [生命周期入口](README.md#下游生命周期)。创建和升级读取同一份能力计划。已有选择中的 `git.*` 和 `ui.*` ID 可继续读取。此前未选 Git 的项目可通过 `upgrade` 补齐受管 Git Skill。双语更新日志继续使用继承的 schema 2 校验。
+
+已有选择中的 `react-web.http-service`、`react-web.api-contract`、`react-web.api-documentation`、`react-web.i18n`、`react-web.auth-session`、`react-web.access-control`、`react-web.write-recovery` 和 `react-web.event-stream` 会解析为对应的 `react.*` 能力。已有项目可直接预览 `upgrade`，升级受管层时安装共用 Skill 和本地引用。
 
 独立项目用 `upgrade --adopt` 接入时，先对照自身 Cargo 和适配器配置核对能力，审阅新增的 `.harness/bifang/`，再按需要由项目入口链接到其中的能力地图。老模板的所有权清单、产品源码及历史发布记录继续由该项目保存。兼容性有差异的产品需沿自身迁移流程处理，接入命令会报告不匹配项。
 

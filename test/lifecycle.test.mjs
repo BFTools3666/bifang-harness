@@ -46,14 +46,16 @@ function fixture(t, id, ...chosen) {
   return { root, scratch, request, createArgs: ['--request', request, ...selections(...chosen)] };
 }
 
-function standalonePack(scratch, id) {
+function standalonePacks(scratch, ...ids) {
   const directory = path.join(scratch, 'packs');
-  const folder = 'bifang-skills-for-' + id;
-  const source = fileURLToPath(new URL('../../' + folder, import.meta.url));
-  fs.cpSync(source, path.join(directory, folder), {
-    recursive: true,
-    filter: file => path.basename(file) !== '.git',
-  });
+  for (const id of ids) {
+    const folder = 'bifang-skills-for-' + id;
+    const source = fileURLToPath(new URL('../../' + folder, import.meta.url));
+    fs.cpSync(source, path.join(directory, folder), {
+      recursive: true,
+      filter: file => path.basename(file) !== '.git',
+    });
+  }
   const args = ['--packs-dir', directory];
   const validation = JSON.parse(command(scratch, process.execPath, [harness, 'validate', ...args]));
   assert.equal(validation.valid, true);
@@ -62,22 +64,25 @@ function standalonePack(scratch, id) {
 
 test('React Web, Plasmo Extension and Go Server can be created independently', t => {
   const cases = [
-    ['react-web.adapter', 'web', ['web'], 'package.json'],
-    ['plasmo-extension.adapter', 'extension', ['firefox-mv2'], 'package.json'],
-    ['go-server.adapter', 'server', ['server'], 'go.mod'],
+    ['react-web', 'web', ['web'], 'package.json', 'bifang-react-web-app'],
+    ['plasmo-extension', 'extension', ['firefox-mv2'], 'package.json', 'bifang-plasmo-extension-app'],
+    ['go-server', 'server', ['server'], 'go.mod'],
   ];
-  for (const [adapter, member, targetPlatforms, file] of cases) {
+  for (const [pack, member, targetPlatforms, file, hostSkill] of cases) {
+    const adapter = pack + '.adapter';
     const projectId = 'fixture_' + member;
     const { root, scratch, request, createArgs } = fixture(t, projectId, adapter);
     fs.writeFileSync(request, JSON.stringify({
       projectId, nameZh: '毕方验收', nameEn: 'Web & $ Extension', owner: 'Test Owner', targetPlatforms,
     }));
-    const result = engine(root, 'create', ...createArgs, '--apply');
+    const packs = standalonePacks(scratch, pack, ...(hostSkill ? ['react'] : []));
+    const result = engine(root, 'create', ...packs, ...createArgs, '--apply');
     const id = projectId + '_' + member;
     assert.deepEqual(result.initialized.map(item => item.member), [id]);
-    assert.equal(engine(root, 'verify').evidence[0].capability, adapter);
+    assert.equal(engine(root, 'verify', ...packs).evidence[0].capability, adapter);
     const { active } = JSON.parse(fs.readFileSync(path.join(root, managed, 'inventory.json')));
     assert.ok(active.includes('git.commits') && active.includes('git.release') && active.includes('ui.identity'));
+    assert.equal(active.includes('react.foundation'), Boolean(hostSkill));
     const map = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
     assert.match(map, /skills\/bifang-ui-identity\/SKILL\.md/u);
     const sharedIdentity = path.join(root, managed, 'skills/bifang-ui-identity');
@@ -87,6 +92,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
     const contents = fs.readFileSync(path.join(root, id, file), 'utf8');
     if (member === 'server') {
       assert.match(contents, new RegExp('^module ' + id, 'u'));
+      assert.match(contents, /^go 1\.27\.0$/mu);
       assert.equal(fs.existsSync(path.join(root, id, 'internal/platform/push')), false);
       assert.ok(!fs.readdirSync(path.join(root, id), { recursive: true }).some(file => /\.(png|ico|icns)$/u.test(file)));
       const source = path.join(sharedIdentity, 'assets/defaults/logo.png');
@@ -98,6 +104,9 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       assert.deepEqual(fs.readFileSync(path.join(output, 'logo-master.png')), fs.readFileSync(source));
       assert.match(invoke(root, process.execPath, args).stderr, /输出目录已存在/u);
     } else {
+      const skill = path.join(root, managed, 'skills', hostSkill, 'SKILL.md');
+      assert.match(fs.readFileSync(skill, 'utf8'), /\]\(\.\.\/bifang-react-foundation\/SKILL\.md\)/u);
+      assert.ok(fs.existsSync(path.resolve(path.dirname(skill), '../bifang-react-foundation/SKILL.md')));
       assert.equal(JSON.parse(contents).name, id);
       assert.equal(result.initialized[0].serverMode, 'none');
       assert.equal(fs.existsSync(path.join(root, id, 'src/data/api/client/goTransport.ts')), false);
@@ -143,6 +152,9 @@ test('frontend service selection builds a checked composition and allows pruning
   assert.ok(fs.existsSync(path.join(server, 'internal/platform/push/provider.go')));
   const config = path.join(server, 'configs/config.yaml');
   const before = fs.readFileSync(config);
+  const corsHeaders = before.toString('utf8').match(/^  allow_headers:\n((?:    - [^\n]+\n)+)/mu)?.[1];
+  assert.match(corsHeaders ?? '', /^    - X-Request-Id$/mu);
+  assert.match(corsHeaders ?? '', /^    - X-Lang$/mu);
   const prune = engine(root, 'prune', ...selections(...adapters));
   assert.ok(prune.operations.some(item => item.path.includes('web-implement-list-view') && item.action === 'remove'));
   engine(root, 'prune', ...selections(...adapters), '--apply', prune.sha256);
@@ -241,16 +253,25 @@ test('a combined release uses each adapter version and operations runs the selec
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {
   const plugins = ['tauri.single-instance', 'tauri.deep-link'];
   const { root, scratch, createArgs } = fixture(t, 'sample_tauri', ...plugins, 'tauri.list-view');
-  const packs = standalonePack(scratch, 'tauri');
+  const packs = standalonePacks(scratch, 'tauri', 'rust', 'react');
   const preview = engine(root, 'create', ...packs, ...createArgs);
   assert.equal(preview.status, 'preview');
   assert.deepEqual(preview.initializers, ['tauri.rust-core', 'tauri.adapter']);
   assert.deepEqual(preview.selection, [...plugins, 'tauri.list-view']);
-  assert.ok(preview.retainedSkills.includes('git.release') && preview.retainedSkills.includes('ui.foundation'));
+  for (const capability of ['git.release', 'ui.foundation', 'rust.core', 'rust.dependency-review', 'react.foundation']) {
+    assert.ok(preview.retainedSkills.includes(capability));
+  }
   assert.ok(!fs.existsSync(root));
   const result = engine(root, 'create', ...packs, ...createArgs, '--apply');
   assert.equal(result.status, 'created');
   assert.equal(engine(root, 'verify', ...packs).inventorySha256, preview.inventorySha256);
+  const cargoManifest = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
+  const frontendManifest = JSON.parse(fs.readFileSync(path.join(root, 'sample_tauri_gui/package.json'), 'utf8'));
+  assert.match(cargoManifest, /^rust-version = "1\.100\.0"$/mu);
+  assert.match(cargoManifest, /^tauri = "~2\.13\.0"$/mu);
+  assert.match(cargoManifest, /^tauri-plugin-dialog = \{ version = "2\.8\.4", default-features = false, features = \["xdg-portal"\] \}$/mu);
+  assert.equal(frontendManifest.dependencies['@tauri-apps/api'], '>=2.13.0 <2.14.0');
+  assert.equal(frontendManifest.devDependencies['@tauri-apps/cli'], '>=2.13.0 <2.14.0');
   assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link: enabled$/mu);
   const native = fs.readFileSync(path.join(root, 'sample_tauri_gui/src-tauri/src/lib.rs'), 'utf8');
   assert.match(native, /sample_tauri_core::scaffold_status\(\)/u);
@@ -259,6 +280,9 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/desktop-add-gui-adapter/assets/workspace')));
   const index = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
   assert.match(index, /`tauri\.list-view`[^\n]+skills\/desktop-implement-list-view\/SKILL\.md/u);
+  const tauriSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-gui-adapter/SKILL.md'), 'utf8');
+  assert.match(tauriSkill, /\]\(\.\.\/bifang-react-foundation\/SKILL\.md\)/u);
+  assert.match(tauriSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
   const lists = path.join(root, managed, 'skills/desktop-implement-list-view');
   for (const relative of ['references/checklist.md', 'assets/ListPage.template.tsx', 'assets/ListGrid.test.tsx']) {
     assert.ok(fs.existsSync(path.join(lists, relative)));
@@ -279,18 +303,22 @@ test('an unsupported initialization leaves the destination untouched', t => {
 test('NSH creation, prune and upgrade share a checked inventory and protect product files', t => {
   const { root, scratch, createArgs } = fixture(t, 'sample_nsh',
     'nsh.desktop', 'nsh.single-instance', 'nsh.deep-link', 'nsh.package', 'nsh.file-operations');
-  const packs = standalonePack(scratch, 'nsh');
+  const packs = standalonePacks(scratch, 'nsh', 'rust');
   const created = engine(root, 'create', ...packs, ...createArgs, '--apply');
   assert.equal(created.status, 'created');
   assert.deepEqual(created.initialized.map(item => item.capability), ['nsh.rust-core', 'nsh.adapter']);
   const runner = path.join(root, managed, 'skills/desktop-add-nsh-adapter/assets/runtime/run_scoped_tests.mjs');
   assert.match(invoke(root, process.execPath, [runner, 'rust']).stderr, /Rust 定向测试要求/u);
+  const nshSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-nsh-adapter/SKILL.md'), 'utf8');
+  assert.match(nshSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
+  assert.ok(!fs.existsSync(path.join(root, managed, 'skills/bifang-react-foundation')));
   const product = path.join(root, 'Cargo.toml');
   const original = fs.readFileSync(product);
   const selected = selections('nsh.desktop', 'nsh.single-instance', 'nsh.deep-link');
   const prune = engine(root, 'prune', ...packs, ...selected);
   const packagingSkill = path.join(managed, 'skills/bifang-package-nsh');
   assert.ok(prune.operations.some(item => item.path.includes('bifang-nsh-file-operations') && item.action === 'remove'));
+  assert.ok(prune.operations.some(item => item.path.includes('bifang-rust-file-operations') && item.action === 'remove'));
   assert.ok(prune.operations.every(item => !item.path.includes('bifang-package-nsh')));
   assert.ok(prune.operations.every(item => !item.path.includes('nsh_runtime_policy.mjs')));
   assert.ok(prune.operations.every(item => !item.path.includes('bifang-role-')));

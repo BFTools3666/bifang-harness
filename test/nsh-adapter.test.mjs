@@ -8,8 +8,8 @@ import { fileURLToPath } from 'node:url';
 
 const engine = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
 const adapter = fileURLToPath(new URL('../../bifang-skills-for-nsh/.agents/skills/desktop-add-nsh-adapter/scripts/add_nsh_adapter.mjs', import.meta.url));
-const template = fileURLToPath(new URL('../../bifang-skills-for-nsh/.agents/skills/bifang-nsh-rust-core/assets/core-workspace/', import.meta.url));
-const coreAudit = fileURLToPath(new URL('../../bifang-skills-for-nsh/.agents/skills/bifang-nsh-core-review/scripts/check_core_first.mjs', import.meta.url));
+const template = fileURLToPath(new URL('../../bifang-skills-for-rust/.agents/skills/bifang-rust-core/assets/core-workspace/', import.meta.url));
+const coreAudit = fileURLToPath(new URL('../../bifang-skills-for-rust/.agents/skills/bifang-rust-core-review/scripts/check_core_first.mjs', import.meta.url));
 const localHelpers = '.agents/skills/desktop-add-nsh-adapter/scripts/';
 const identity = {
   projectId: 'example_tool', nameZh: '示例工具', nameEn: 'Example Tool', owner: 'Fixture Owner',
@@ -63,6 +63,7 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', t => {
   assert.deepEqual(facts.interfaces, ['nsh']);
   assert.deepEqual(facts['nsh-targets'], result.nshTargets);
   assert.ok(cargoMetadata.packages.some(pkg => pkg.name === 'example_tool_nsh'));
+  assert.ok(cargoMetadata.packages.every(pkg => pkg.rust_version === '1.100.0'));
   assert.equal(JSON.parse(execute(process.execPath, [coreAudit, '--workspace-root', root, '--json'], root)).ok, true);
 
   const { scripts } = JSON.parse(read(root, 'package.json'));

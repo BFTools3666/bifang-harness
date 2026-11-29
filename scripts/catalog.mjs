@@ -127,7 +127,10 @@ function readRepository(repository, file) {
 /** 能力包只提供数据和文件路径，读取地图时不执行包内代码。 */
 export function readCatalog(directory) {
   const root = fs.realpathSync(directory);
-  const { roles, builtInPacks, disabledPacks } = readJson(catalogFile);
+  const { roles, builtInPacks, disabledPacks, capabilityAliases } = readJson(catalogFile);
+  const aliases = new Map(Object.entries(capabilityAliases ?? {}));
+  assertIds([...aliases.keys()], '能力别名');
+  assertIds([...new Set(aliases.values())], '能力别名目标');
   const managedIds = new Set([...disabledPacks, ...builtInPacks.map(pack => pack.id)]);
   const sources = builtInPacks.map(manifest => ({ id: manifest.id, packRoot: harnessRoot, file: catalogFile, manifest }));
   for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
@@ -191,7 +194,7 @@ export function readCatalog(directory) {
     packs.push({ id: manifest.id, title: manifest.title, root: packRoot, capabilities: ids,
       ...(repository ? { repository } : {}) });
   }
-  return { packs, capabilities, roles: readRoles(roles) };
+  return { packs, capabilities, roles: readRoles(roles), aliases };
 }
 
 export function readSkill(capability) {
@@ -208,6 +211,11 @@ export function readSkill(capability) {
 /** 源工作区验收同时检查所有入口的可达性与互相引用。 */
 export function validateCatalog(catalog) {
   const installedPacks = new Set(catalog.packs.map(pack => pack.id));
+  for (const [alias, target] of catalog.aliases) {
+    if (catalog.aliases.has(target) || (installedPacks.has(target.split('.')[0]) && !catalog.capabilities.has(target))) {
+      throw new Error(`无效的能力别名 ${alias} → ${target}`);
+    }
+  }
   const names = new Set();
   const registered = new Set();
   for (const entry of [...catalog.roles.values(), ...catalog.capabilities.values()]) {

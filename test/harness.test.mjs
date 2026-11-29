@@ -47,13 +47,14 @@ test('published map matches all discoverable capability entries', () => {
   assert.ok(map.capabilities.some(item => item.id === 'nsh.develop'));
   assert.ok(map.capabilities.some(item => item.id === 'nsh.design'));
   assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['git', 'ui']);
-  assert.ok(!map.capabilities.some(item => /^(cli|mantine|mcp|rust)\./u.test(item.id)));
-  assert.ok(!map.packs.some(pack => ['mantine', 'rust'].includes(pack.id)));
+  assert.ok(!map.capabilities.some(item => /^(cli|mantine|mcp)\./u.test(item.id)));
+  assert.ok(!map.packs.some(pack => pack.id === 'mantine'));
   const markdown = output(engine, ['map', '--format', 'markdown']);
-  for (const id of ['go-server', 'nsh', 'plasmo-extension', 'react-web', 'tauri']) {
+  for (const id of ['go-server', 'nsh', 'plasmo-extension', 'react', 'react-web', 'rust', 'tauri']) {
     const pack = map.packs.find(pack => pack.id === id);
     const repository = 'https://github.com/BFTools3666/bifang-skills-for-' + id;
     assert.deepEqual(pack.repository, { url: repository, branch: 'main' });
+    assert.ok(markdown.includes('](' + repository + ')'));
     for (const step of map.capabilities.filter(item => item.pack === id)) {
       assert.ok(markdown.includes(repository + '/blob/main/' + path.relative(pack.root, step.skill).split(path.sep).join('/')));
       if (step.packageForm) {
@@ -62,6 +63,41 @@ test('published map matches all discoverable capability entries', () => {
       }
     }
   }
+});
+
+test('host adapters expand the applicable shared language standards', () => {
+  const cases = [
+    ['tauri.adapter', ['react.foundation', 'rust.core', 'rust.dependency-review']],
+    ['nsh.web', ['rust.core', 'rust.dependency-review']],
+    ['react-web.adapter', ['react.foundation']],
+    ['plasmo-extension.adapter', ['react.foundation']],
+    ['go-server.adapter', []],
+  ];
+  for (const [adapter, expected] of cases) {
+    const { steps } = harness('load', '--select', adapter);
+    const shared = steps.filter(step => ['react', 'rust'].includes(step.pack));
+    assert.deepEqual(shared.map(step => step.id).sort(), expected);
+    for (const step of shared) {
+      assert.equal(step.content, fs.readFileSync(step.skill, 'utf8'));
+      assert.ok(steps.indexOf(step) < steps.findIndex(item => item.id === adapter));
+    }
+  }
+  const strings = ids(harness('load', '--select', 'tauri.i18n'));
+  assert.ok(strings.indexOf('react.i18n') < strings.indexOf('tauri.i18n'));
+});
+
+test('existing React Web selections and focus resolve to shared React capabilities', t => {
+  const file = path.join(temporary(t), 'capabilities.json');
+  const selected = ['plasmo-extension.adapter', 'react-web.auth-session', 'react-web.i18n'];
+  const original = JSON.stringify({ schemaVersion: 1, selected });
+  fs.writeFileSync(file, original);
+  const args = ['load', '--selection', file, '--focus'];
+  const plan = harness(...args, 'react-web.auth-session');
+  assert.deepEqual(plan, harness(...args, 'react.auth-session'));
+  assert.deepEqual(plan.selected, ['plasmo-extension.adapter', 'react.auth-session', 'react.i18n']);
+  assert.deepEqual(ids(plan), ['ui.foundation', 'react.foundation', 'react.api-contract',
+    'react.browser-storage', 'react.auth-session']);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
 
 test('roles load independently and can share the current capability plan', t => {
