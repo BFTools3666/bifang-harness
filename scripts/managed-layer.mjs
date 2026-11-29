@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { readJson } from './catalog.mjs';
+import { pinSourceLinks, readJson, readSkill, sourceReference } from './catalog.mjs';
 import { digest, fileRecords, jsonBytes, ordinaryPath, readEntry, walk, writeTree } from './lifecycle-io.mjs';
+import { stageRunnerName } from './stage-runner.mjs';
 
 export const layerPath = '.harness/bifang';
+const writeLockPath = '.harness/.bifang-write-lock';
 const lockName = 'inventory.json';
 const exclude = /(?:^|\/)(?:\.DS_Store|vendor)(?:\/|$)/u;
 const contentDir = step => path.dirname(step.skill);
@@ -42,21 +44,27 @@ function mappedPaths(files, entries) {
   return map;
 }
 
-function mappedLink(file, relative, target, map) {
+function mappedLink(file, relative, target, map, resolved) {
   const index = target.indexOf('#');
   const tail = index < 0 ? '' : target.slice(index);
-  const source = path.resolve(path.dirname(file), decodeURIComponent(index < 0 ? target : target.slice(0, index)));
+  const source = resolved ?? path.resolve(path.dirname(file), decodeURIComponent(index < 0 ? target : target.slice(0, index)));
   const destination = map.get(source);
   if (!destination) return null;
   const route = path.posix.relative(path.posix.dirname(relative), destination);
   return (route.startsWith('.') ? route : './' + route) + tail;
 }
 
-function content(file, relative, map) {
+function content(file, relative, map, catalog) {
   const original = fs.readFileSync(file);
   if (file.includes(path.sep + 'vendor' + path.sep)) return original;
   if (relative.endsWith('.md')) {
-    return Buffer.from(original.toString('utf8').replace(/\[([^\]\n]+)\]\(([^()\s]+)\)/gu, (match, label, target) => {
+    const markdown = pinSourceLinks(original.toString('utf8'), catalog.packSources);
+    return Buffer.from(markdown.replace(/(?<!!)\[([^\]\n]+)\]\(([^()\s]+)\)/gu, (match, label, target) => {
+      if (target.startsWith(catalog.repository.url + '/blob/')) {
+        const resolved = sourceReference(target, catalog);
+        const installed = resolved && mappedLink(file, relative, target, map, resolved);
+        return installed ? '[' + label + '](' + installed + ')' : match;
+      }
       if (/^(?:#|\/|[a-z][a-z0-9+.-]*:)/iu.test(target)) return match;
       const installed = mappedLink(file, relative, target, map);
       return installed ? '[' + label + '](' + installed + ')' : label;
@@ -72,7 +80,8 @@ function content(file, relative, map) {
   return original;
 }
 
-export function buildLayer(plan, roles, harnessRoot) {
+export function buildLayer(plan, catalog, harnessRoot) {
+  const { roles, packSources } = catalog;
   const roleEntries = [...roles.values()];
   const entries = [...roleEntries, ...plan.steps];
   const sourceFiles = sources(entries);
@@ -81,27 +90,30 @@ export function buildLayer(plan, roles, harnessRoot) {
   map.set(workflow, 'WORKFLOWS.md');
   map.set(path.join(harnessRoot, 'CAPABILITIES.md'), 'SKILLS.md');
   const files = new Map();
-  for (const [relative, file] of sourceFiles) files.set(relative, readEntry(file, content(file, relative, map)));
+  for (const [relative, file] of sourceFiles) files.set(relative, readEntry(file, content(file, relative, map, catalog)));
 
   function row(step) {
     const form = step.packageForm ? ' · [表单](' + map.get(step.packageForm.file) + ')' : '';
-    return '| \`' + step.id + '\` | [' + step.title + '](skills/' + skillName(step) + '/SKILL.md)' + form + ' |';
+    const upstream = step.source ? '[Git](' + step.source.url + ')' : '—';
+    return '| \`' + step.id + '\` | [' + step.title + '](skills/' + skillName(step) + '/SKILL.md)' + form + ' | ' + upstream + ' |';
   }
   const lines = ['# 项目能力地图', '', '[角色与工作流程](WORKFLOWS.md)', '',
-    '## 角色', '', '| 角色 ID | 本地 Skill |', '| --- | --- |', ...roleEntries.map(row), '',
+    '## 角色', '', '| 角色 ID | 已安装 Skill | 来源 |', '| --- | --- | --- |', ...roleEntries.map(row), '',
     '## 项目能力', '', '由已确认的能力选择生成。接线和证据以本项目为准。', '',
-    '| 能力 | 本地 Skill |', '| --- | --- |', ...plan.steps.map(row)];
+    '| 能力 | 已安装 Skill | 来源 |', '| --- | --- | --- |', ...plan.steps.map(row)];
   files.set('SKILLS.md', { bytes: Buffer.from(lines.join('\n') + '\n') });
-  files.set('WORKFLOWS.md', readEntry(workflow, content(workflow, 'WORKFLOWS.md', map)));
+  files.set('WORKFLOWS.md', readEntry(workflow, content(workflow, 'WORKFLOWS.md', map, catalog)));
+  files.set(stageRunnerName, readEntry(path.join(harnessRoot, 'scripts', stageRunnerName)));
   const selection = { schemaVersion: 1, selected: plan.selected };
   files.set('capabilities.json', { bytes: jsonBytes(selection) });
-  const inventory = { schemaVersion: 1, selection, active: plan.steps.map(step => step.id), files: fileRecords(files) };
+  const inventory = { schemaVersion: 1, selection, active: plan.steps.map(step => step.id),
+    ...(packSources ? { packSources } : {}), files: fileRecords(files) };
   const lock = { ...inventory, sha256: digest(inventory) };
   files.set(lockName, { bytes: jsonBytes(lock) });
   return { files, lock };
 }
 
-export function readLayer(project) {
+function readLayerContents(project) {
   const directory = ordinaryPath(project, layerPath);
   const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (!entry) return null;
@@ -119,6 +131,12 @@ export function readLayer(project) {
   return lock;
 }
 
+export function readLayer(project) {
+  const lock = ordinaryPath(project, writeLockPath);
+  if (fs.lstatSync(lock, { throwIfNoEntry: false })) throw new Error('工程层正在安装或验证：' + lock);
+  return readLayerContents(project);
+}
+
 export function diffFiles(before, after) {
   const current = new Map(before.map(item => [item.path, item]));
   const next = new Map(after.map(item => [item.path, item]));
@@ -133,27 +151,77 @@ export function diffFiles(before, after) {
   return changes;
 }
 
-export function installLayer(project, bundle, expected) {
+export function checkInstalledSkills(project, layer, plan, roles) {
+  const directory = ordinaryPath(project, layerPath);
+  const selection = readJson(ordinaryPath(directory, 'capabilities.json'));
+  const active = plan.steps.map(step => step.id);
+  if (digest(selection) !== digest(layer.selection) ||
+      digest(selection.selected) !== digest(plan.selected) || digest(layer.active) !== digest(active)) {
+    throw new Error('已安装的能力选择与计划或受管清单不一致');
+  }
+  const rows = fs.readFileSync(ordinaryPath(directory, 'SKILLS.md'), 'utf8').split(/\r?\n/u);
+  const files = new Set(layer.files.map(file => file.path));
+  for (const step of [...roles.values(), ...plan.steps]) {
+    const entry = 'skills/' + skillName(step) + '/SKILL.md';
+    const row = rows.find(line => line.startsWith('| `' + step.id + '` | '));
+    const routes = [entry];
+    if (step.packageForm) {
+      const relative = path.relative(contentDir(step), step.packageForm.file).split(path.sep).join('/');
+      routes.push('skills/' + skillName(step) + '/' + relative);
+    }
+    for (const route of routes) {
+      if (!files.has(route) || !row?.includes('](' + route + ')')) {
+        throw new Error('受管能力地图缺少已选入口：' + step.id + ' → ' + route);
+      }
+    }
+    readSkill({ ...step, skill: ordinaryPath(directory, entry) });
+  }
+  return active;
+}
+
+export async function installLayer(project, bundle, expected, verify) {
   const target = ordinaryPath(project, layerPath);
   fs.mkdirSync(path.dirname(target), { recursive: true });
-  const lock = path.join(path.dirname(target), '.bifang-write-lock');
+  const lock = ordinaryPath(project, writeLockPath);
   fs.mkdirSync(lock);
   const staged = path.join(lock, 'next');
   const backup = path.join(lock, 'prior');
   let keepBackup = false;
+  const changed = expected !== bundle.lock.sha256;
+  function installedLayer() {
+    const layer = readLayerContents(project);
+    if (layer?.sha256 !== bundle.lock.sha256) throw new Error('安装后的受管清单与预览摘要不一致');
+    return layer;
+  }
+  async function verifyInstallation() {
+    const result = await verify(installedLayer());
+    installedLayer();
+    return result;
+  }
   try {
-    fs.mkdirSync(staged);
-    writeTree(staged, bundle.files);
-    if ((readLayer(project)?.sha256 ?? null) !== expected) throw new Error('受管层在规划后发生变化，请重做预览');
+    if (changed) {
+      fs.mkdirSync(staged);
+      writeTree(staged, bundle.files);
+    }
+    if ((readLayerContents(project)?.sha256 ?? null) !== expected) throw new Error('受管层在规划后发生变化，请重做预览');
+    if (!changed) return await verifyInstallation();
     if (expected) fs.renameSync(target, backup);
-    try { fs.renameSync(staged, target); }
-    catch (error) {
-      if (expected) {
-        try { fs.renameSync(backup, target); }
-        catch (rollback) {
-          keepBackup = true;
-          throw new AggregateError([error, rollback], '无法恢复原受管层，请查看 ' + backup);
-        }
+    let installed = false;
+    try {
+      fs.renameSync(staged, target);
+      installed = true;
+      return await verifyInstallation();
+    } catch (error) {
+      try {
+        if (installed) fs.renameSync(target, staged);
+        if (expected) fs.renameSync(backup, target);
+      } catch (rollback) {
+        keepBackup = true;
+        throw new AggregateError([error, rollback], '无法恢复原受管层，请查看 ' + lock);
+      }
+      if (installed) {
+        const recovery = expected ? '已恢复原受管层' : '已撤回此次安装';
+        throw new Error('安装后校验失败，' + recovery + '。' + error.message, { cause: error });
       }
       throw error;
     }

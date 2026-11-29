@@ -3,46 +3,68 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { readCatalog, readSkill, renderMap, validateCatalog } from './catalog.mjs';
+import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { orderCapabilities, planSelection, readSelection } from './selection.mjs';
-import { createProject, manageProject, verifyProject } from './project-lifecycle.mjs';
-import { prepareRelease, shipRelease } from './release-lifecycle.mjs';
+import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
+import { prepareRelease, pushProject, shipRelease } from './release-lifecycle.mjs';
 import { finalizeProject, verificationSnapshot } from './finalize-project.mjs';
+import { projectRoot } from './lifecycle-io.mjs';
+import { layerPath, readLayer } from './managed-layer.mjs';
+import { openPackCatalog, packCache, packStatus, syncPacks } from './pack-sources.mjs';
+import { readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
+import { describeForm, formStages } from './workflow-forms.mjs';
+import { addWorkspaceProject, createWorkspace } from './workspace-lifecycle.mjs';
+import { releaseStages } from './stage-runner.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
 const multiple = { type: 'string', multiple: true };
 const choice = { select: multiple, selection: string };
-const rolePlan = { ...choice, focus: multiple, role: string };
 const project = { root: string };
+const rolePlan = { ...choice, ...project, focus: multiple, role: string };
 const commands = {
   map: { format: string },
+  discover: { ...project, query: string, pack: string, phase: string },
   select: { select: multiple, out: string },
   plan: rolePlan,
   load: rolePlan,
+  form: { ...project, ...choice },
+  version: { ...project, expect: string, stage: string },
   validate: { 'check-map': { type: 'boolean' } },
   create: { ...project, ...choice, request: string, apply: { type: 'boolean' } },
+  add: { ...project, ...choice, request: string, apply: { type: 'boolean' } },
   verify: { ...project, snapshot: { type: 'boolean' } },
+  test: project,
+  push: { ...project, remote: string, apply: string },
   finalize: { ...project, evidence: string, 'fallback-username': string, apply: string },
-  prune: { ...project, ...choice, apply: string },
   upgrade: { ...project, ...choice, adopt: { type: 'boolean' }, apply: string },
   release: { ...project, request: string, apply: string },
   ship: { ...project, apply: string },
 };
 const help = `用法
+  node scripts/harness.mjs packs status [--root <项目根>]
+  node scripts/harness.mjs packs sync
+  node scripts/harness.mjs packs restore --root <项目根>
   node scripts/harness.mjs map [--format json|markdown]
+  node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
-  node scripts/harness.mjs plan [--role <角色 ID>] [--select <id> ... | --selection <文件> [--focus <id> ...]]
-  node scripts/harness.mjs load [--role <角色 ID>] [--select <id> ... | --selection <文件> [--focus <id> ...]]
+  node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
+  node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
+  node scripts/harness.mjs form <workspace|add|create|release|package> [--root <项目根> | --select <id> ... | --selection <文件>]
+  node scripts/harness.mjs version --root <项目根> [--stage beta|release] [--expect <x.y.z>]
   node scripts/harness.mjs validate [--check-map]
-  node scripts/harness.mjs create --root <项目根> --request <项目JSON> --selection <能力JSON> [--apply]
+  node scripts/harness.mjs create --root <Workspace> [--request <Workspace JSON>] [--apply]
+  node scripts/harness.mjs add --root <Workspace> --request <子项目 JSON> --select <能力 ID> [--apply]
+  node scripts/harness.mjs create --root <单项目根> --request <项目 JSON> --select <能力 ID> [--apply]
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
-  node scripts/harness.mjs finalize --root <项目根> --evidence <文件> [--apply <摘要>]
-  node scripts/harness.mjs prune --root <项目根> [--selection <能力JSON>] [--apply <摘要>]
-  node scripts/harness.mjs upgrade --root <项目根> [--adopt --selection <能力JSON>] [--apply <摘要>]
+  node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
+  node scripts/harness.mjs test --root <项目根>
+  node scripts/harness.mjs push --root <项目根> --remote <远端名> [--apply <摘要>]
+  node scripts/harness.mjs upgrade --root <项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--apply <摘要>]
+  node scripts/harness.mjs upgrade --root <已有项目根> --adopt --selection <能力JSON> [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--apply <摘要>]
-各命令可用 --packs-dir <目录> 指定能力包所在目录。
+可用 --cache-dir <目录> 指定远端检出缓存，开发联调命令接受 --packs-dir <目录>。
 `;
 
 function json(value) {
@@ -65,19 +87,85 @@ function createSelection(file, contents) {
   }
 }
 
+async function packsCommand([action, ...args]) {
+  if (!['status', 'sync', 'restore'].includes(action)) throw new Error('packs 请选择 status、sync 或 restore');
+  const { values } = parseArgs({ args, allowPositionals: false,
+    options: { 'cache-dir': string, ...(action !== 'sync' ? project : {}) } });
+  const registry = readPackRegistry();
+  const cache = packCache(values['cache-dir']);
+  if (action === 'restore' && values.root === undefined) throw new Error('需要 --root <项目根>');
+  const pins = values.root !== undefined ? readLayer(projectRoot(values.root))?.packSources : undefined;
+  if ((action === 'restore' || values.root !== undefined) && !pins) {
+    throw new Error('此项目的受管清单尚未记录能力包版本');
+  }
+  if (action === 'status') {
+    const packs = await packStatus(cache, registry, pins);
+    if (packs.some(entry => entry.status === 'unreachable')) process.exitCode = 1;
+    return json({ cache, packs });
+  }
+  return json({ cache, ...await syncPacks(cache, registry, pins) });
+}
+
+function installedLayer(command, values) {
+  if (['create', 'add', 'upgrade'].includes(command)) return undefined;
+  if (values.root !== undefined) return readLayer(projectRoot(values.root));
+  if (values.selection === undefined) return undefined;
+  const selection = path.resolve(values.selection);
+  const project = path.dirname(path.dirname(path.dirname(selection)));
+  return selection === path.join(project, layerPath, 'capabilities.json') ? readLayer(project) : undefined;
+}
+
+function standaloneCatalog(command, values, chosen) {
+  if (values.root !== undefined || values.selection !== undefined || values.focus) return undefined;
+  const searchPack = command === 'discover' ? values.pack : undefined;
+  if (searchPack === undefined && !['plan', 'load', 'select', 'form'].includes(command)) return undefined;
+  const catalog = readCatalog();
+  const builtIn = new Set(catalog.packs.map(pack => pack.id));
+  const requested = searchPack === undefined ? (chosen ?? []).map(id => id.split('.')[0]) : [searchPack];
+  return requested.every(id => builtIn.has(id)) ? catalog : undefined;
+}
+
 async function run([command, ...args]) {
   if (!command || command === '--help') return help;
+  if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
+  const stage = command === 'form' ? args.shift() : undefined;
+  if (command === 'form' && !formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
   const { values } = parseArgs({
     args,
-    options: { ...commands[command], 'packs-dir': string },
+    options: { ...commands[command], 'packs-dir': string, 'cache-dir': string },
     allowPositionals: false,
   });
-  const catalog = readCatalog(values['packs-dir'] ?? path.resolve(root, '..'));
+  if (values['packs-dir'] !== undefined && values['cache-dir'] !== undefined) {
+    throw new Error('--packs-dir 与 --cache-dir 请选择一种');
+  }
+  if (values.selection !== undefined && values.select !== undefined) {
+    throw new Error('--selection 与 --select 请选择一种');
+  }
+  if (command === 'create' && values.selection === undefined && values.select === undefined) {
+    return json(createWorkspace({ values, harnessRoot: root }));
+  }
+  if (values.focus && !values.selection && !values.root) throw new Error('--focus 需要 --selection 或 --root');
+  if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
+  const installed = installedLayer(command, values);
+  const projectForm = command === 'form' && values.root !== undefined && ['create', 'release', 'package'].includes(stage);
+  if ((command === 'version' || projectForm) && !installed) {
+    throw new Error('该项目缺少受管选择');
+  }
+  if (['plan', 'load'].includes(command) && values.root !== undefined && !installed && !values.selection && !values.select) {
+    throw new Error('该项目缺少受管选择，请指定 --selection 或 --select');
+  }
+  const chosen = values.selection !== undefined ? readSelection(values.selection) : values.select ?? installed?.selection.selected;
+  const catalog = values['packs-dir'] !== undefined ? readCatalog(values['packs-dir']) :
+    standaloneCatalog(command, values, chosen) ??
+    openPackCatalog(packCache(values['cache-dir']), readPackRegistry(), installed?.packSources);
   if (command === 'map') {
     if (!values.format || values.format === 'markdown') return renderMap(catalog, root);
     if (values.format !== 'json') throw new Error('--format 请选择 json 或 markdown');
     return json({ roles: [...catalog.roles.values()], packs: catalog.packs, capabilities: [...catalog.capabilities.values()] });
+  }
+  if (command === 'discover') {
+    return json({ matches: discoverSkills(catalog, values) });
   }
   if (command === 'validate') {
     validateCatalog(catalog);
@@ -87,23 +175,33 @@ async function run([command, ...args]) {
     }
     return json({ roles: catalog.roles.size, packs: catalog.packs.length, capabilities: catalog.capabilities.size, valid: true });
   }
-  if (values.selection !== undefined && values.select !== undefined) {
-    throw new Error('--selection 与 --select 请选择一种');
-  }
-  if (values.focus && !values.selection) throw new Error('--focus 需要 --selection');
-  const chosen = values.selection !== undefined ? readSelection(values.selection) : values.select;
   const lifecycle = { catalog, chosen, values, harnessRoot: root };
   if (command === 'create') return json(await createProject({ ...lifecycle, chosen: chosen ?? [] }));
+  if (command === 'add') return json(await addWorkspaceProject({ ...lifecycle, chosen: chosen ?? [] }));
   if (command === 'verify') return json(await (values.snapshot ? verificationSnapshot(lifecycle) : verifyProject(lifecycle)));
+  if (command === 'test') return json(await testProject(lifecycle));
+  if (command === 'push') return json(await pushProject(lifecycle));
   if (command === 'finalize') return json(await finalizeProject(lifecycle));
-  if (command === 'prune' || command === 'upgrade') return json(await manageProject(command, lifecycle));
+  if (command === 'upgrade') return json(await upgradeProject(lifecycle));
   if (command === 'release') return json(await prepareRelease(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = planSelection(catalog, chosen ?? [], values.focus);
+  if (command === 'form') return json(describeForm(stage, plan));
+  if (command === 'version') {
+    const expected = values.expect === undefined ? undefined : verifyReleaseVersion(values.expect);
+    const projectDirectory = projectRoot(values.root);
+    const stage = values.stage ?? 'release';
+    if (!releaseStages.includes(stage)) throw new Error('version --stage 请选择 beta 或 release');
+    const report = await readProjectVersion(projectDirectory, plan, stage);
+    if (expected !== undefined && report.version !== expected) {
+      throw new Error('项目版本为 ' + report.version + '，与目标版本 ' + expected + ' 不一致');
+    }
+    return json({ root: projectDirectory, stage, ...report });
+  }
   if (values.role !== undefined) {
     const role = catalog.roles.get(values.role);
     if (!role) throw new Error(`未知角色 ${values.role}，请查看能力地图`);
-    plan.role = command === 'load' ? { ...role, ...readSkill(role) } : role;
+    plan.role = command === 'load' ? { ...role, ...readSkill(role, catalog) } : role;
   }
   if (command === 'select') {
     const contents = json({ schemaVersion: plan.schemaVersion, selected: plan.selected });
@@ -111,7 +209,7 @@ async function run([command, ...args]) {
     return contents;
   }
   if (command === 'load') {
-    plan.steps = plan.steps.map(item => ({ ...item, ...readSkill(item) }));
+    plan.steps = plan.steps.map(item => ({ ...item, ...readSkill(item, catalog) }));
   }
   return json(plan);
 }

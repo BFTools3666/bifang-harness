@@ -5,6 +5,7 @@ import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, readEntry, s
 import { readLayer } from './managed-layer.mjs';
 import { checkProject, readCreation } from './project-lifecycle.mjs';
 import { planSelection } from './selection.mjs';
+import { stageEnvironment } from './stage-runner.mjs';
 import { git } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
 
 const verificationPath = '.harness/verification.json';
@@ -13,7 +14,7 @@ function state(catalog, root) {
   readCreation(root);
   const layer = readLayer(root);
   if (!layer) throw new Error('需要通过创建复核的受管层');
-  const driver = git({ root, initialization: true });
+  const driver = git({ root, initialization: true, env: stageEnvironment('dev') });
   const paths = driver.files();
   const sourceSha256 = digest(fileRecords(new Map(paths.map(name => [name, readEntry(ordinaryPath(root, name))]))));
   const plan = planSelection(catalog, layer.selection.selected);
@@ -23,7 +24,7 @@ function state(catalog, root) {
 export async function verificationSnapshot({ catalog, values }) {
   const root = projectRoot(values.root);
   const prepared = state(catalog, root);
-  return { root, sourceSha256: prepared.sourceSha256, inventorySha256: prepared.layer.sha256,
+  return { root, stage: 'dev', sourceSha256: prepared.sourceSha256, inventorySha256: prepared.layer.sha256,
     checks: await checkProject(root, prepared.plan) };
 }
 
@@ -55,12 +56,11 @@ function evidenceFiles(supplied, expected) {
 
 export async function finalizeProject({ catalog, values }) {
   const root = projectRoot(values.root);
-  if (!values.evidence) throw new Error('需要 --evidence <初始化证据 JSON>');
   const prepared = state(catalog, root);
-  const supplied = readJson(values.evidence);
-  const checks = evidenceFiles(supplied, prepared);
+  const checks = values.evidence ? evidenceFiles(readJson(values.evidence), prepared) : [];
   await checkProject(root, prepared.plan);
-  const record = { schemaVersion: 1, sourceSha256: prepared.sourceSha256, inventorySha256: prepared.layer.sha256, checks };
+  const record = { schemaVersion: 1, stage: 'dev', sourceSha256: prepared.sourceSha256,
+    inventorySha256: prepared.layer.sha256, evidence: values.evidence ? 'recorded' : 'deferred', checks };
   const expected = digest(record);
   if (values.apply === undefined) return { status: 'preview', root, sha256: expected, ...record };
   if (values.apply !== expected || state(catalog, root).sourceSha256 !== prepared.sourceSha256) {

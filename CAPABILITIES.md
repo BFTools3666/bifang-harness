@@ -1,28 +1,29 @@
 # 能力地图
 
 本页由 `node scripts/harness.mjs map --format markdown` 生成。
+首次使用运行 `packs sync`，按主题运行 `discover --query <检索词>`。
 项目适配器默认带入 `git.commits`、`git.release` 和 `ui.identity`。各端的打包能力随适配器加载。
 “前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查。
 
 ## 角色
 
-按 [角色与工作流程](WORKFLOWS.md) 使用 `load --role <ID>` 读取当前角色。
+按 [角色与工作流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md) 使用 `load --role <ID>` 读取当前角色。
 
 | 角色 ID | Skill |
 | --- | --- |
-| `product-manager` | [产品经理](.agents/skills/bifang-role-product-manager/SKILL.md) |
-| `designer` | [设计人员](.agents/skills/bifang-role-designer/SKILL.md) |
-| `project-manager` | [项目经理](.agents/skills/bifang-role-project-manager/SKILL.md) |
-| `developer` | [开发人员](.agents/skills/bifang-role-developer/SKILL.md) |
-| `tester` | [测试人员](.agents/skills/bifang-role-tester/SKILL.md) |
-| `operations` | [运维人员](.agents/skills/bifang-role-operations/SKILL.md) |
+| `product-manager` | [产品经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-product-manager/SKILL.md) |
+| `designer` | [设计人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/SKILL.md) |
+| `project-manager` | [项目经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-project-manager/SKILL.md) |
+| `developer` | [开发人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/SKILL.md) |
+| `tester` | [测试人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-tester/SKILL.md) |
+| `operations` | [运维人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-operations/SKILL.md) |
 
-## Git 工程流程
+## [Git 工程流程](https://github.com/BFTools3666/bifang-harness)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `git.commits` | [Git 提交模板与消息验证](.agents/skills/desktop-configure-git-commits/SKILL.md) | 准备 | — | — | — | — |
-| `git.release` | [Git 源码发布与渠道引用](.agents/skills/bifang-git-release/SKILL.md) | 交付 | `git.commits` | — | — | — |
+| `git.commits` | [Git 提交模板与消息验证](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/desktop-configure-git-commits/SKILL.md) | 准备 | — | — | — | — |
+| `git.release` | [Git 源码发布与渠道引用](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-git-release/SKILL.md) | 交付 | `git.commits`、`workflow.forms`、`workflow.stages`、`workflow.version` | — | — | — |
 
 ## [Go Server](https://github.com/BFTools3666/bifang-skills-for-go-server)
 
@@ -98,10 +99,13 @@
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `rust.core` | [Cargo 工作区与共享核心](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-core/SKILL.md) | 准备 | — | — | — | — |
+| `rust.best-practices` | [Rust 写法与代码质量](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-best-practices/SKILL.md) | 准备 | — | — | — | — |
+| `rust.core` | [Cargo 工作区与共享核心](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-core/SKILL.md) | 准备 | `rust.best-practices` | — | — | — |
 | `rust.dependency-review` | [Cargo 依赖与锁策略](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/SKILL.md) | 准备 | `rust.core` | — | — | — |
 | `rust.file-operations` | [Rust 文件操作与数据保留](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-file-operations/SKILL.md) | 实施 | `rust.core` | — | — | — |
 | `rust.external-process` | [Rust 外部进程生命周期](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-external-process/SKILL.md) | 实施 | `rust.core` | — | — | — |
+| `rust.migration` | [迁移到 Rust 与行为对照](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-migration/SKILL.md) | 实施 | `rust.best-practices` | — | — | — |
+| `rust.review` | [Rust 代码审查](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-review/SKILL.md) | 验证 | `rust.best-practices` | — | — | — |
 | `rust.core-review` | [Rust Core 与适配器边界审查](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-core-review/SKILL.md) | 验证 | `rust.core`、`rust.dependency-review` | — | — | — |
 
 ## [Tauri](https://github.com/BFTools3666/bifang-skills-for-tauri)
@@ -131,10 +135,20 @@
 | `tauri.verify` | [Tauri 桌面接线与真实启动验证](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-test-gui-initialization-e2e/SKILL.md) | 验证 | `tauri.adapter` | — | — | — |
 | `tauri.package` | [Tauri 本机安装包](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-build-tauri-local-install/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-build-tauri-local-install/references/package-form.json) | 交付 | `tauri.adapter` | — | — | — |
 
-## 共用 UI 规范与品牌资产
+## [共用 UI 规范与品牌资产](https://github.com/BFTools3666/bifang-harness)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ui.foundation` | [跨框架界面基座与数据网格](.agents/skills/bifang-ui-foundation/SKILL.md) | 准备 | — | — | — | — |
-| `ui.identity` | [共用 Logo、应用身份与图标生成](.agents/skills/bifang-ui-identity/SKILL.md) | 准备 | — | — | — | — |
-| `ui.brand-support` | [双语品牌与本地支持页资产](.agents/skills/bifang-ui-brand-support/SKILL.md) | 准备 | — | — | — | — |
+| `ui.foundation` | [跨框架界面基座与数据网格](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/SKILL.md) | 准备 | — | — | — | — |
+| `ui.visual-design` | [跨平台视觉与交互设计](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-visual-design/SKILL.md) | 准备 | `ui.foundation` | — | — | — |
+| `ui.identity` | [共用 Logo、应用身份与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md) | 准备 | — | — | — | — |
+| `ui.brand-support` | [双语品牌与本地支持页资产](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-brand-support/SKILL.md) | 准备 | — | — | — | — |
+
+## [Harness 表单、阶段与版本规则](https://github.com/BFTools3666/bifang-harness)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `workflow.forms` | [创建、发布和打包表单](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) | 准备 | — | — | — | — |
+| `workflow.workspace` | [Workspace 创建、子项目与工程层升级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-workspace/SKILL.md) | 准备 | `workflow.forms` | — | — | — |
+| `workflow.stages` | [开发、测试与发布门禁](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/SKILL.md) | 准备 | — | — | — | — |
+| `workflow.version` | [项目版本与镜像一致性](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-version/SKILL.md) | 准备 | — | — | — | — |

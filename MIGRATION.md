@@ -4,11 +4,11 @@
 
 | 旧模板来源 | 提取结果 |
 | --- | --- |
-| Harness 工程方法、实施及交付流程 | [入口](AGENTS.md) 与 [工作流程](WORKFLOWS.md) |
+| Harness 工程方法、实施及交付流程 | [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md) 与 [工作流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md) |
 | Tauri 适配器、插件 Skill、前端基线、支持页、结构验收 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) |
 | NSH Mixed、运行时、目标模板和随附官方 Skills | [bifang-skills-for-nsh](https://github.com/BFTools3666/bifang-skills-for-nsh) |
 | Rust 工程骨架、Cargo 依赖与锁策略、文件与进程、边界检查 | [bifang-skills-for-rust](https://github.com/BFTools3666/bifang-skills-for-rust) 提供共用标准与工具。Tauri 和 NSH 保有各自宿主接线和候选记录 |
-| Rust CLI 的接口、样板、MCP stdio 工具合同 | 暂停加载，源码见 [deferred](deferred/README.md) |
+| Rust CLI 的接口、样板、MCP stdio 工具合同 | 暂停加载，源码见 [deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) |
 | Mantine 桌面列表与表格样板、指南和测试 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) 的 `tauri.list-view` |
 | 跨框架 UI 标准、应用身份、Logo 与图标生成、品牌资料 | Harness 内置的 `ui.*` |
 | Git 本地身份、提交模板与发布操作 | Harness 内置的 `git.*` |
@@ -24,7 +24,7 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 
 三个适配器各自可创建，也可在同一项目组合。需求、根目录策略、受管层和源码发布使用同一套 Harness 流程；宿主模板和构建打包由包内接线负责。旧模板的业务组合按当前项目的领域需求单独接入。源快照与选型范围见各包 README。
 
-通用初始化、按选择裁剪、下游工程层升级、源码发布及后续交付已接到 [生命周期入口](README.md#下游生命周期)。创建和升级读取同一份能力计划。已有选择中的 `git.*` 和 `ui.*` ID 可继续读取。此前未选 Git 的项目可通过 `upgrade` 补齐受管 Git Skill。双语更新日志继续使用继承的 schema 2 校验。
+按需初始化、下游工程层升级、源码发布及后续交付已接到 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)。创建按选择组装，已有项目通过 `upgrade --select` 追加 Skill。升级应用后会复核受管清单与接线。已有选择中的 `git.*` 和 `ui.*` ID 可继续读取。此前未选 Git 的项目可通过 `upgrade` 补齐受管 Git Skill。双语更新日志继续使用继承的 schema 2 校验。
 
 已有选择中的 `react-web.http-service`、`react-web.api-contract`、`react-web.api-documentation`、`react-web.i18n`、`react-web.auth-session`、`react-web.access-control`、`react-web.write-recovery` 和 `react-web.event-stream` 会解析为对应的 `react.*` 能力。已有项目可直接预览 `upgrade`，升级受管层时安装共用 Skill 和本地引用。
 
@@ -44,4 +44,4 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 | Plasmo Extension 成员 | `plasmo-extension.adapter` |
 | Go/Gin 服务成员 | `go-server.adapter` |
 
-以 [能力地图](CAPABILITIES.md) 复核其他桌面选项。Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，初始生成的自启、通知和全局快捷键按原基线关闭。新项目用完整能力计划推导 profile；既有项目先审阅原配置再迁移选项。
+以 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 复核其他桌面选项。Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，初始生成的自启、通知和全局快捷键按原基线关闭。新项目用完整能力计划推导 profile；既有项目先审阅原配置再迁移选项。

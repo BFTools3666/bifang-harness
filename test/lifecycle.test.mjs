@@ -6,15 +6,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { readCatalog } from '../scripts/catalog.mjs';
 import { shipRelease } from '../scripts/release-lifecycle.mjs';
+import { engineArgs, engineFile as harness, packRoot, resource, testCatalog } from './workspace.mjs';
 
-const harness = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
 const brandSupportRoot = fileURLToPath(new URL('../.agents/skills/bifang-ui-brand-support/assets/brand-support/', import.meta.url));
 const managed = '.harness/bifang';
 const selections = (...ids) => ids.flatMap(id => ['--select', id]);
 
 function invoke(root, command, args, options = {}) {
+  if (args[0] === harness) args = [harness, ...engineArgs(args.slice(1))];
   return spawnSync(command, args, { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, ...options });
 }
 
@@ -34,6 +34,19 @@ function failed(root, operation, pattern, ...args) {
   assert.match(result.stderr, pattern);
 }
 
+const skipGates = { e2e: { enabled: false }, semanticReview: { enabled: false } };
+
+function registerFixtureUnit(root) {
+  const file = path.join(root, '.harness/stages.json');
+  const stages = JSON.parse(fs.readFileSync(file, 'utf8'));
+  stages.test.unit = stages.test.unit.map(({ capability }) => ({ capability, cwd: '.', command: 'node',
+    args: ['--test', '--test-isolation=none', '--test-reporter=tap', '.harness/phase.unit.mjs'], reporter: 'tap' }));
+  fs.writeFileSync(path.join(root, '.harness/phase.unit.mjs'), 'import assert from "node:assert/strict";\n' +
+    'import test from "node:test";\ntest("unit receives stage", () => assert.equal(process.env.BIFANG_STAGE, "test"));\n');
+  fs.writeFileSync(file, JSON.stringify(stages));
+  return { file, stages };
+}
+
 function fixture(t, id, ...chosen) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-lifecycle-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
@@ -50,7 +63,7 @@ function standalonePacks(scratch, ...ids) {
   const directory = path.join(scratch, 'packs');
   for (const id of ids) {
     const folder = 'bifang-skills-for-' + id;
-    const source = fileURLToPath(new URL('../../' + folder, import.meta.url));
+    const source = packRoot(id);
     fs.cpSync(source, path.join(directory, folder), {
       recursive: true,
       filter: file => path.basename(file) !== '.git',
@@ -81,7 +94,9 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
     assert.deepEqual(result.initialized.map(item => item.member), [id]);
     assert.equal(engine(root, 'verify', ...packs).evidence[0].capability, adapter);
     const { active } = JSON.parse(fs.readFileSync(path.join(root, managed, 'inventory.json')));
-    assert.ok(active.includes('git.commits') && active.includes('git.release') && active.includes('ui.identity'));
+    for (const id of ['workflow.forms', 'workflow.version', 'git.commits', 'git.release', 'ui.identity']) {
+      assert.ok(active.includes(id));
+    }
     assert.equal(active.includes('react.foundation'), Boolean(hostSkill));
     const map = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
     assert.match(map, /skills\/bifang-ui-identity\/SKILL\.md/u);
@@ -105,7 +120,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       assert.match(invoke(root, process.execPath, args).stderr, /输出目录已存在/u);
     } else {
       const skill = path.join(root, managed, 'skills', hostSkill, 'SKILL.md');
-      assert.match(fs.readFileSync(skill, 'utf8'), /\]\(\.\.\/bifang-react-foundation\/SKILL\.md\)/u);
+      assert.match(fs.readFileSync(skill, 'utf8'), /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-react-foundation\/SKILL\.md/u);
       assert.ok(fs.existsSync(path.resolve(path.dirname(skill), '../bifang-react-foundation/SKILL.md')));
       assert.equal(JSON.parse(contents).name, id);
       assert.equal(result.initialized[0].serverMode, 'none');
@@ -128,9 +143,9 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
   }
 });
 
-test('frontend service selection builds a checked composition and allows pruning optional guidance', t => {
+test('frontend service composition installs optional guidance on demand without replacing its selection', t => {
   const adapters = ['go-server.adapter', 'plasmo-extension.adapter', 'react-web.adapter'];
-  const { root, request, createArgs } = fixture(t, 'web_workspace', ...adapters, 'react-web.list-view');
+  const { root, scratch, request, createArgs } = fixture(t, 'web_workspace', ...adapters);
   const input = {
     projectId: 'web_workspace', nameZh: '组合工程', nameEn: 'Combined Workspace', owner: 'Test Owner',
     targetPlatforms: ['web', 'extension', 'server'],
@@ -139,12 +154,13 @@ test('frontend service selection builds a checked composition and allows pruning
   fs.writeFileSync(request, JSON.stringify(input));
   const result = engine(root, 'create', ...createArgs, '--apply');
   assert.deepEqual(result.verified.map(item => item.capability), adapters);
-  const index = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
-  assert.match(index, /`react-web\.list-view`[^\n]+skills\/web-implement-list-view\/SKILL\.md/u);
-  assert.match(index, /`ui\.foundation`/u);
+  const index = () => fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
+  assert.doesNotMatch(index(), /`react-web\.list-view`/u);
+  assert.ok(!fs.existsSync(path.join(root, managed, 'skills/web-implement-list-view')));
+  assert.match(index(), /`ui\.foundation`/u);
   for (const [member, prefix] of [['web', 'VITE'], ['extension', 'PLASMO_PUBLIC']]) {
     const directory = path.join(root, 'web_workspace_' + member);
-    assert.match(fs.readFileSync(path.join(directory, '.env.development'), 'utf8'),
+    assert.match(fs.readFileSync(path.join(directory, '.env.dev'), 'utf8'),
       new RegExp(prefix + '_API_BASE_URL=http://127\\.0\\.0\\.1:8080', 'u'));
     assert.match(fs.readFileSync(path.join(directory, 'src/data/api/client/httpRuntime.ts'), 'utf8'), /fetch: requestGoTransport/u);
   }
@@ -155,11 +171,24 @@ test('frontend service selection builds a checked composition and allows pruning
   const corsHeaders = before.toString('utf8').match(/^  allow_headers:\n((?:    - [^\n]+\n)+)/mu)?.[1];
   assert.match(corsHeaders ?? '', /^    - X-Request-Id$/mu);
   assert.match(corsHeaders ?? '', /^    - X-Lang$/mu);
-  const prune = engine(root, 'prune', ...selections(...adapters));
-  assert.ok(prune.operations.some(item => item.path.includes('web-implement-list-view') && item.action === 'remove'));
-  engine(root, 'prune', ...selections(...adapters), '--apply', prune.sha256);
+  const extras = path.join(scratch, 'skills.json');
+  fs.writeFileSync(extras, JSON.stringify({ schemaVersion: 1, selected: ['react-web.list-view'] }));
+  const args = ['--selection', extras];
+  const preview = engine(root, 'upgrade', ...args);
+  assert.deepEqual(preview.addedCapabilities, ['react-web.list-view']);
+  assert.deepEqual(preview.selection, [...adapters, 'react-web.list-view']);
+  assert.ok(preview.operations.some(item => item.path.includes('web-implement-list-view') && item.action === 'add'));
+  assert.ok(preview.operations.every(item => item.action !== 'remove'));
+  const applied = engine(root, 'upgrade', ...args, '--apply', preview.sha256);
+  assert.deepEqual(applied.verification.adapters.map(item => item.capability), adapters);
+  assert.equal(applied.verification.inventorySha256, preview.after);
+  assert.match(index(), /`react-web\.list-view`[^\n]+skills\/web-implement-list-view\/SKILL\.md/u);
   assert.deepEqual(fs.readFileSync(config), before);
-  assert.deepEqual(engine(root, 'upgrade').operations, []);
+  const unchanged = engine(root, 'upgrade', ...args);
+  assert.deepEqual(unchanged.operations, []);
+  const rechecked = engine(root, 'upgrade', ...args, '--apply', unchanged.sha256);
+  assert.equal(rechecked.verification.inventorySha256, preview.after);
+  assert.deepEqual(rechecked.verification.adapters, applied.verification.adapters);
 });
 
 test('existing frontend service requires a URL and never scaffolds a server', t => {
@@ -170,15 +199,18 @@ test('existing frontend service requires a URL and never scaffolds a server', t 
     targetPlatforms: ['web'], adapterOptions: { 'react-web': options },
   };
   fs.writeFileSync(request, JSON.stringify(data));
-  failed(root, 'create', /需要 developmentBaseUrl/u, ...createArgs, '--apply');
+  failed(root, 'create', /需要 devBaseUrl/u, ...createArgs, '--apply');
   assert.equal(fs.existsSync(root), false);
   options.developmentBaseUrl = 'https://api.example.invalid/v1';
+  options.betaBaseUrl = 'https://beta-api.example.invalid/v1';
   fs.writeFileSync(request, JSON.stringify(data));
   const result = engine(root, 'create', ...createArgs, '--apply');
   assert.deepEqual(result.initialized.map(item => item.serverMode), ['existing']);
   assert.equal(fs.existsSync(path.join(root, 'external_web_server')), false);
-  assert.match(fs.readFileSync(path.join(root, 'external_web_web/.env.development'), 'utf8'),
+  assert.match(fs.readFileSync(path.join(root, 'external_web_web/.env.dev'), 'utf8'),
     /VITE_API_BASE_URL=https:\/\/api\.example\.invalid\/v1/u);
+  assert.match(fs.readFileSync(path.join(root, 'external_web_web/.env.beta'), 'utf8'),
+    /VITE_APP_ENV=beta\nVITE_API_BASE_URL=https:\/\/beta-api\.example\.invalid\/v1/u);
 });
 
 test('a combined release uses each adapter version and operations runs the selected packaging route', async t => {
@@ -188,7 +220,17 @@ test('a combined release uses each adapter version and operations runs the selec
     targetPlatforms: ['web', 'extension'],
   }));
   engine(root, 'create', ...createArgs, '--apply');
+  const readForm = stage => JSON.parse(command(root, process.execPath, [harness, 'form', stage, '--root', root]));
+  assert.deepEqual(readForm('package').forms.map(form => form.capability), ['plasmo-extension.package', 'react-web.build']);
+  assert.deepEqual(readForm('release').selection, ['react-web.adapter', 'plasmo-extension.adapter']);
+  assert.deepEqual(engine(root, 'version', '--expect', '0.1.0').sources, [
+    { capability: 'plasmo-extension.adapter', version: '0.1.0' },
+    { capability: 'react-web.adapter', version: '0.1.0' },
+  ]);
+  failed(root, 'version', /目标版本 0\.2\.0 不一致/u, '--expect', '0.2.0');
+  assert.ok(!fs.existsSync(path.join(root, '.git')));
   const git = (...args) => command(root, 'git', args);
+  fs.copyFileSync(resource('rust.core', 'assets/core-workspace/.gitignore'), path.join(root, '.gitignore'));
   git('init', '--template=', '--initial-branch=main');
   git('config', '--local', 'user.name', 'Lifecycle Fixture');
   git('config', '--local', 'user.email', 'fixture@example.invalid');
@@ -198,22 +240,40 @@ test('a combined release uses each adapter version and operations runs the selec
   const releaseRequest = {
     branch: 'main', channel: 'release', version: '0.1.0', date: '2026-11-29',
     notes: { featureOptimizations: [{ 'zh-CN': '增加 Web 页面', 'en-US': 'Added a web page' }] },
+    gates: { ...skipGates, e2e: { enabled: true } },
     after: { action: 'package', capability: 'react-web.build', target: 'web' },
   };
   fs.writeFileSync(release, JSON.stringify(releaseRequest));
   const manifest = path.join(root, 'combined_release_extension/package.json');
   const original = fs.readFileSync(manifest);
   fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(original), version: '0.2.0' }));
+  failed(root, 'version', /plasmo-extension\.adapter=0\.2\.0、react-web\.adapter=0\.1\.0/u);
   failed(root, 'release', /发布版本须一致/u, '--request', release);
   fs.writeFileSync(manifest, original);
+  const { file: stageFile, stages } = registerFixtureUnit(root);
   git('add', '--all');
   git('commit', '-m', 'chore: 初始化组合夹具');
+  for (const member of ['combined_release_web', 'combined_release_extension']) {
+    for (const stage of ['dev', 'test', 'beta', 'release']) {
+      assert.match(git('show', 'HEAD:' + member + '/.env.' + stage), new RegExp('_APP_ENV=' + stage + '\\b', 'u'));
+    }
+  }
 
   fs.writeFileSync(release, JSON.stringify({ ...releaseRequest, after: { ...releaseRequest.after, target: 'linux' } }));
   failed(root, 'release', /打包表单未提供此 ship 目标：linux/u, '--request', release);
   assert.equal(git('tag', '--list'), '');
   assert.ok(!fs.existsSync(path.join(root, '.harness/release-context.json')));
   fs.writeFileSync(release, JSON.stringify(releaseRequest));
+  failed(root, 'release', /登记 release\.e2e 命令/u, '--request', release);
+  stages.release.e2e.push({ cwd: '.', command: 'node', args: ['.harness/phase.e2e.mjs'] });
+  fs.writeFileSync(stageFile, JSON.stringify(stages));
+  fs.writeFileSync(path.join(root, '.harness/phase.e2e.mjs'),
+    'import assert from "node:assert/strict";\nimport fs from "node:fs";\n' +
+    'assert.equal(process.env.BIFANG_STAGE, "release");\n' +
+    'const [artifact] = JSON.parse(process.env.BIFANG_ARTIFACTS);\n' +
+    'assert.equal(fs.readFileSync(artifact, "utf8"), "<h1>Fixture</h1>");\n');
+  git('add', '--all');
+  git('commit', '-m', 'test: 登记组合夹具验收');
 
   const preview = engine(root, 'release', '--request', release);
   assert.equal(preview.nextRole, undefined);
@@ -229,13 +289,13 @@ test('a combined release uses each adapter version and operations runs the selec
   assert.equal(ship.nextRole, undefined);
   assert.ok(!fs.existsSync(ship.route.artifact));
 
-  const catalog = readCatalog(fileURLToPath(new URL('../../', import.meta.url)));
+  const catalog = testCatalog();
   const script = path.join(scratch, 'package.cjs');
   const artifact = path.join(scratch, 'index.html');
   const hook = path.join(scratch, 'ship.mjs');
   fs.writeFileSync(hook, 'export function ship({ root }) {\n' +
     '  return { cwd: root, command: process.execPath, args: ' + JSON.stringify([script, artifact]) +
-    ', artifact: ' + JSON.stringify(artifact) + ' };\n}\n');
+    ', output: ' + JSON.stringify(artifact) + ' };\n}\n');
   catalog.capabilities.get('react-web.build').hooks.ship = hook;
   const planned = await shipRelease({ catalog, values: { root } });
   const values = { root, apply: planned.sha256 };
@@ -243,26 +303,34 @@ test('a combined release uses each adapter version and operations runs the selec
   await assert.rejects(shipRelease({ catalog, values }), /能力包打包失败/u);
   assert.equal(fs.existsSync(artifact), false);
 
-  fs.writeFileSync(script, 'require("node:fs").writeFileSync(process.argv[2], "<h1>Fixture</h1>");\n');
+  fs.writeFileSync(script, 'require("node:assert/strict").equal(process.env.BIFANG_STAGE, "release");\n' +
+    'require("node:fs").writeFileSync(process.argv[2], "Bad package");\n');
+  await assert.rejects(shipRelease({ catalog, values }), /release 阶段命令失败/u);
+  fs.writeFileSync(script, 'require("node:assert/strict").equal(process.env.BIFANG_STAGE, "release");\n' +
+    'require("node:fs").writeFileSync(process.argv[2], "<h1>Fixture</h1>");\n');
   const shipped = await shipRelease({ catalog, values });
   assert.equal(shipped.status, 'package-command-completed');
   assert.equal(shipped.nextRole, 'operations');
-  assert.equal(fs.readFileSync(shipped.route.artifact, 'utf8'), '<h1>Fixture</h1>');
+  assert.deepEqual(shipped.verification.e2e, { status: 'passed', commands: 1 });
+  assert.equal(shipped.verification.unit.results.length, 2);
+  assert.equal(fs.readFileSync(shipped.route.output, 'utf8'), '<h1>Fixture</h1>');
 });
 
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {
   const plugins = ['tauri.single-instance', 'tauri.deep-link'];
-  const { root, scratch, request, createArgs } = fixture(t, 'sample_tauri', ...plugins, 'tauri.list-view');
+  const { root, scratch, request, createArgs } = fixture(t, 'sample_tauri', ...plugins, 'tauri.list-view', 'ui.visual-design');
   const project = JSON.parse(fs.readFileSync(request, 'utf8'));
   fs.writeFileSync(request, JSON.stringify({ ...project, targetPlatforms: ['macos', 'linux'] }));
   const packs = standalonePacks(scratch, 'tauri', 'rust', 'react');
   const preview = engine(root, 'create', ...packs, ...createArgs);
   assert.equal(preview.status, 'preview');
   assert.deepEqual(preview.initializers, ['tauri.rust-core', 'tauri.adapter']);
-  assert.deepEqual(preview.selection, [...plugins, 'tauri.list-view']);
-  for (const capability of ['git.release', 'ui.foundation', 'rust.core', 'rust.dependency-review', 'react.foundation']) {
+  assert.deepEqual(preview.selection, [...plugins, 'tauri.list-view', 'ui.visual-design']);
+  for (const capability of ['git.release', 'ui.foundation', 'ui.visual-design', 'rust.best-practices',
+    'rust.core', 'rust.dependency-review', 'react.foundation']) {
     assert.ok(preview.retainedSkills.includes(capability));
   }
+  assert.ok(!preview.retainedSkills.includes('rust.migration'));
   assert.ok(!fs.existsSync(root));
   const result = engine(root, 'create', ...packs, ...createArgs, '--apply');
   assert.equal(result.status, 'created');
@@ -285,15 +353,15 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   const index = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
   assert.match(index, /`tauri\.list-view`[^\n]+skills\/desktop-implement-list-view\/SKILL\.md/u);
   const tauriSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-gui-adapter/SKILL.md'), 'utf8');
-  assert.match(tauriSkill, /\]\(\.\.\/bifang-react-foundation\/SKILL\.md\)/u);
-  assert.match(tauriSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
+  assert.match(tauriSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-react-foundation\/SKILL\.md/u);
+  assert.match(tauriSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-rust\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-rust-core\/SKILL\.md/u);
   const lists = path.join(root, managed, 'skills/desktop-implement-list-view');
   for (const relative of ['references/checklist.md', 'assets/ListPage.template.tsx', 'assets/ListGrid.test.tsx']) {
     assert.ok(fs.existsSync(path.join(lists, relative)));
   }
-  const prune = engine(root, 'prune', ...packs, ...selections(...plugins));
-  engine(root, 'prune', ...packs, ...selections(...plugins), '--apply', prune.sha256);
-  assert.ok(!fs.existsSync(lists));
+  assert.ok(fs.existsSync(path.join(root, managed, 'skills/bifang-ui-visual-design/SKILL.md')));
+  assert.ok(!fs.existsSync(path.join(root, managed, 'skills/bifang-rust-migration')));
+  assert.ok(fs.existsSync(path.join(root, managed, 'skills/bifang-rust-best-practices/SKILL.md')));
   assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link: enabled$/mu);
   failed(root, 'create', /目标必须为空/u, ...packs, ...createArgs, '--apply');
 });
@@ -304,7 +372,7 @@ test('an unsupported initialization leaves the destination untouched', t => {
   assert.ok(!fs.existsSync(root));
 });
 
-test('NSH creation, prune and upgrade share a checked inventory and protect product files', t => {
+test('NSH upgrades preserve prior choices and verify the adapters and installed runtime', t => {
   const { root, scratch, createArgs } = fixture(t, 'sample_nsh',
     'nsh.desktop', 'nsh.single-instance', 'nsh.deep-link', 'nsh.package', 'nsh.file-operations');
   const packs = standalonePacks(scratch, 'nsh', 'rust');
@@ -314,31 +382,42 @@ test('NSH creation, prune and upgrade share a checked inventory and protect prod
   const runner = path.join(root, managed, 'skills/desktop-add-nsh-adapter/assets/runtime/run_scoped_tests.mjs');
   assert.match(invoke(root, process.execPath, [runner, 'rust']).stderr, /Rust 定向测试要求/u);
   const nshSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-nsh-adapter/SKILL.md'), 'utf8');
-  assert.match(nshSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
+  assert.match(nshSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-rust\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-rust-core\/SKILL\.md/u);
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/bifang-react-foundation')));
   const product = path.join(root, 'Cargo.toml');
   const original = fs.readFileSync(product);
-  const selected = selections('nsh.desktop', 'nsh.single-instance', 'nsh.deep-link');
-  const prune = engine(root, 'prune', ...packs, ...selected);
-  const packagingSkill = path.join(managed, 'skills/bifang-package-nsh');
-  assert.ok(prune.operations.some(item => item.path.includes('bifang-nsh-file-operations') && item.action === 'remove'));
-  assert.ok(prune.operations.some(item => item.path.includes('bifang-rust-file-operations') && item.action === 'remove'));
-  assert.ok(prune.operations.every(item => !item.path.includes('bifang-package-nsh')));
-  assert.ok(prune.operations.every(item => !item.path.includes('nsh_runtime_policy.mjs')));
-  assert.ok(prune.operations.every(item => !item.path.includes('bifang-role-')));
-  assert.ok(fs.existsSync(path.join(root, packagingSkill, 'SKILL.md')));
-  failed(root, 'prune', /摘要不匹配/u, ...packs, ...selected, '--apply', 'wrong');
-  engine(root, 'prune', ...packs, ...selected, '--apply', prune.sha256);
-  assert.ok(fs.existsSync(path.join(root, packagingSkill, 'references/package-form.json')));
-  assert.ok(fs.existsSync(path.join(root, managed, 'skills/desktop-configure-git-commits/SKILL.md')));
-  assert.equal(engine(root, 'verify', ...packs).inventorySha256, prune.after);
-
-  failed(root, 'upgrade', /选择与现有 NSH 设置不同/u, ...packs, ...selections('nsh.desktop'));
-  const upgrade = engine(root, 'upgrade', ...packs, ...selected, '--select', 'nsh.core-review');
+  failed(root, 'upgrade', /选择与现有 NSH 设置不同/u, ...packs, '--select', 'nsh.tray');
+  const args = [...packs, '--select', 'nsh.core-review'];
+  const upgrade = engine(root, 'upgrade', ...args);
+  assert.deepEqual(upgrade.addedCapabilities, ['nsh.core-review']);
   assert.ok(upgrade.operations.some(item => item.path.endsWith('/check_core_first.mjs') && item.action === 'add'));
-  engine(root, 'upgrade', ...packs, ...selected, '--select', 'nsh.core-review', '--apply', upgrade.sha256);
+  assert.ok(upgrade.operations.every(item => item.action !== 'remove'));
+  failed(root, 'upgrade', /摘要不匹配/u, ...args, '--apply', 'wrong');
+  const applied = engine(root, 'upgrade', ...args, '--apply', upgrade.sha256);
+  assert.equal(applied.verification.inventorySha256, upgrade.after);
+  assert.ok(applied.verification.skills.includes('rust.core-review'));
+  assert.ok(applied.verification.adapters.some(item => item.capability === 'nsh.adapter' && item.status === 'structure-verified'));
+  assert.ok(applied.verification.managedScripts.some(item => item.script === 'dev:desktop' &&
+    item.entry.endsWith('check_nsh_toolchain.mjs')));
+  for (const filename of ['bifang-nsh-file-operations/SKILL.md', 'bifang-rust-file-operations/SKILL.md',
+    'bifang-package-nsh/references/package-form.json', 'desktop-configure-git-commits/SKILL.md']) {
+    assert.ok(fs.existsSync(path.join(root, managed, 'skills', filename)), filename);
+  }
   assert.equal(engine(root, 'verify', ...packs).inventorySha256, upgrade.after);
   assert.deepEqual(fs.readFileSync(product), original);
+
+  const runtime = 'skills/desktop-add-nsh-adapter/assets/runtime/check_nsh_toolchain.mjs';
+  const sourceRuntime = path.join(packs[1], 'bifang-skills-for-nsh', '.agents', runtime);
+  const backup = path.join(scratch, 'removed-runtime.mjs');
+  fs.renameSync(sourceRuntime, backup);
+  const broken = engine(root, 'upgrade', ...packs);
+  assert.ok(broken.operations.some(item => item.path === runtime && item.action === 'remove'));
+  failed(root, 'upgrade', /已恢复原受管层[\s\S]+缺失的受管脚本/u, ...packs, '--apply', broken.sha256);
+  assert.equal(engine(root, 'verify', ...packs).inventorySha256, upgrade.after);
+  assert.equal(fs.existsSync(path.join(root, '.harness/bifang', runtime)), true);
+  assert.ok(!fs.existsSync(path.join(root, '.harness/.bifang-write-lock')));
+  assert.deepEqual(fs.readFileSync(product), original);
+  fs.renameSync(backup, sourceRuntime);
 
   const edited = path.join(root, managed, 'SKILLS.md');
   fs.appendFileSync(edited, '\nLocal edit.\n');
@@ -403,7 +482,7 @@ test('NSH support pages use the shared brand assets through project creation', t
   assert.doesNotMatch(read('desktop.tsx'), /__AUTOSTART_IMPORT__|__[A-Z][A-Z_]+__/u);
 });
 
-test('initial Git baseline needs two kinds of source-bound evidence', t => {
+test('dev may record source-bound evidence when it is supplied for the Git baseline', t => {
   const { root, scratch, createArgs } = fixture(t, 'sealed_sample', 'tauri.adapter');
   engine(root, 'create', ...createArgs, '--apply');
   const snapshot = engine(root, 'verify', '--snapshot');
@@ -436,6 +515,7 @@ test('initial Git baseline needs two kinds of source-bound evidence', t => {
   assert.equal(result.status, 0, result.stderr || result.error?.message);
   const finalized = JSON.parse(result.stdout);
   assert.equal(finalized.status, 'finalized');
+  assert.equal(finalized.evidence, 'recorded');
   assert.equal(command(root, 'git', ['rev-parse', 'HEAD']), finalized.head);
   assert.equal(command(root, 'git', ['rev-list', '--count', 'HEAD']), '1');
   assert.equal(command(root, 'git', ['config', '--local', 'commit.template']),
@@ -452,6 +532,7 @@ test('release binds notes to a local source commit and independently verifies pu
   git('config', '--local', 'user.email', 'fixture@example.invalid');
   git('config', '--local', 'commit.gpgSign', 'false');
   git('config', '--local', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
+  registerFixtureUnit(root);
   git('add', '--all');
   git('commit', '-m', 'chore: 初始化隔离夹具');
   const remote = path.join(scratch, 'remote.git');
@@ -461,6 +542,7 @@ test('release binds notes to a local source commit and independently verifies pu
   const data = {
     version: '9.0.0', branch: 'main', date: '2026-11-29', channel: 'release',
     notes: { featureOptimizations: [{ 'zh-CN': '增加工作区状态', 'en-US': 'Added workspace status' }] },
+    gates: skipGates,
     after: { action: 'push', remote: 'fixture' },
   };
   fs.writeFileSync(request, JSON.stringify(data));
@@ -485,7 +567,98 @@ test('release binds notes to a local source commit and independently verifies pu
   const shipped = engine(root, 'ship', '--apply', ship.sha256);
   assert.equal(shipped.status, 'refs-verified');
   assert.equal(shipped.nextRole, undefined);
+  assert.equal(shipped.verification.unit.results[0].passed, 1);
+  assert.deepEqual(shipped.verification.e2e, { status: 'skipped' });
   assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/main', 'refs/heads/release', 'refs/tags/v0.1.0-20261129']);
   assert.ok(shipped.refs.every(item => item.actual === released.head));
   assert.equal(git('status', '--porcelain'), '');
+});
+
+test('dev establishes a local baseline while test and push require nonempty unit passes', t => {
+  const { root, scratch, createArgs } = fixture(t, 'staged_sample', 'tauri.adapter');
+  engine(root, 'create', ...createArgs, '--apply');
+  registerFixtureUnit(root);
+  const unit = path.join(root, '.harness/phase.unit.mjs');
+  const goodUnit = fs.readFileSync(unit);
+  fs.writeFileSync(unit, 'import "node:test";\n');
+  const gitConfig = path.join(scratch, 'git-config');
+  fs.writeFileSync(gitConfig, '[commit]\n\tgpgsign = false\n');
+  const baseline = engine(root, 'finalize');
+  assert.equal(baseline.stage, 'dev');
+  assert.equal(baseline.evidence, 'deferred');
+  assert.equal(engine(root, 'verify').stage, 'dev');
+  const applied = invoke(scratch, process.execPath, [harness, 'finalize', '--root', root, '--apply', baseline.sha256,
+    '--fallback-username', 'lifecycle-fixture'], {
+    env: { ...process.env, GIT_CONFIG_GLOBAL: gitConfig, GIT_CONFIG_NOSYSTEM: '1' },
+  });
+  assert.equal(applied.status, 0, applied.stderr);
+  const git = (...args) => command(root, 'git', args);
+  git('config', '--local', 'commit.gpgSign', 'false');
+  git('init', '--bare', '--template=', path.join(scratch, 'remote.git'));
+  git('remote', 'add', 'fixture', path.join(scratch, 'remote.git'));
+  git('switch', '-c', 'test');
+  failed(root, 'test', /单元测试未报告非空通过结果/u);
+  const blocked = engine(root, 'push', '--remote', 'fixture');
+  failed(root, 'push', /单元测试未报告非空通过结果/u, '--remote', 'fixture', '--apply', blocked.sha256);
+  assert.equal(git('ls-remote', 'fixture'), '');
+  fs.writeFileSync(unit, goodUnit);
+  git('add', '--all');
+  git('commit', '-m', 'test: 添加通过的单元测试');
+  assert.equal(engine(root, 'test').results[0].passed, 1);
+  git('config', '--local', 'push.followTags', 'true');
+  git('tag', '--no-sign', '-a', 'fixture-unreleased-tag', '-m', 'Fixture tag');
+  const push = engine(root, 'push', '--remote', 'fixture');
+  assert.equal(push.stage, 'test');
+  const pushed = engine(root, 'push', '--remote', 'fixture', '--apply', push.sha256);
+  assert.deepEqual(pushed.refs.map(item => item.ref), ['refs/heads/test']);
+  assert.equal(git('ls-remote', 'fixture'), pushed.head + '\trefs/heads/test');
+  git('switch', '-c', 'beta');
+  failed(root, 'push', /beta 和 release 渠道/u, '--remote', 'fixture');
+});
+
+test('local beta requires explicit gate choices and validates semantic evidence against source', t => {
+  const { root, scratch, createArgs } = fixture(t, 'beta_sample', 'tauri.adapter');
+  engine(root, 'create', ...createArgs, '--apply');
+  registerFixtureUnit(root);
+  const git = (...args) => command(root, 'git', args);
+  git('init', '--template=', '--initial-branch=dev');
+  git('config', 'user.name', 'Lifecycle Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgSign', 'false');
+  git('config', 'tag.gpgSign', 'false');
+  git('config', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
+  git('add', '--all');
+  git('commit', '-m', 'chore: 初始化 beta 夹具');
+  const head = git('rev-parse', 'HEAD');
+  const request = path.join(scratch, 'beta.json');
+  const data = { branch: 'dev', channel: 'beta', version: '0.1.0', date: '2026-11-29',
+    notes: { bugFixes: [{ 'zh-CN': '修复示例', 'en-US': 'Fixed the fixture' }] }, after: { action: 'none' } };
+  fs.writeFileSync(request, JSON.stringify(data));
+  failed(root, 'release', /gates 应为 JSON 对象/u, '--request', request);
+  const file = path.join(scratch, 'review.md');
+  fs.writeFileSync(file, 'Reviewed changed behavior against the fixture contract.\n');
+  const evidence = { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+    sourceHead: '0'.repeat(head.length), summary: 'Fixture semantic review' };
+  const gates = { e2e: { enabled: false, reason: 'Fixture', risk: 'Native UI unverified' },
+    semanticReview: { enabled: true, evidence } };
+  fs.writeFileSync(request, JSON.stringify({ ...data, gates }));
+  failed(root, 'release', /语义审查证据未绑定/u, '--request', request);
+  evidence.sourceHead = head;
+  fs.writeFileSync(request, JSON.stringify({ ...data, gates }));
+  const preview = engine(root, 'release', '--request', request);
+  const previous = fs.readFileSync(file);
+  fs.appendFileSync(file, '\nEdited\n');
+  failed(root, 'release', /语义审查证据文件缺失、为空或摘要不匹配/u, '--request', request, '--apply', preview.sha256);
+  assert.equal(git('tag', '--list'), '');
+  fs.writeFileSync(file, previous);
+  const released = engine(root, 'release', '--request', request, '--apply', preview.sha256);
+  assert.equal(released.release.channel, 'beta');
+  assert.equal(released.release.tag, 'v0.1.0-beta.20261129');
+  assert.equal(released.verification.unit.results[0].passed, 1);
+  assert.deepEqual(released.verification.semanticReview, { status: 'recorded' });
+  assert.equal(released.release.gates.e2e.risk, 'Native UI unverified');
+  assert.equal(released.release.gates.semanticReview.evidence.file, undefined);
+  fs.writeFileSync(request, JSON.stringify({ ...data, channel: 'release', gates: skipGates }));
+  const promoted = engine(root, 'release', '--request', request);
+  assert.equal(engine(root, 'release', '--request', request, '--apply', promoted.sha256).release.tag, 'v0.1.0-20261129');
 });

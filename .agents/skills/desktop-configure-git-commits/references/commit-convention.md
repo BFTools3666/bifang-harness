@@ -1,6 +1,6 @@
 # Git 提交消息规范
 
-本规范采用 Conventional Commits 主题，并在非简单变化中保留修改意图、行为变化、影响和验证事实。编辑器实际显示的注释模板以 [`../assets/commit-template.txt`](../assets/commit-template.txt) 为准。
+本规范采用 Conventional Commits 主题，并在非简单变化中保留修改意图、行为变化、影响和验证事实。编辑器实际显示的注释模板以 [`../assets/commit-template.txt`](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/desktop-configure-git-commits/assets/commit-template.txt) 为准。
 
 主题摘要和正文说明使用中文；Conventional Commit 的 type、scope、技术标识符、命令、Why/Changes/Impact/Test 标签和真实测试状态可保留。Git 必要语义不代替中文说明，普通合并显式写“合并开发分支 …”或“合并远端默认分支 …”。
 

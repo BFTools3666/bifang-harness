@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/catalog.mjs';
+import { engineArgs, engineFile as engine, resource, testCatalog } from './workspace.mjs';
+import { requireShipTarget } from '../scripts/workflow-forms.mjs';
 
-const engine = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
 const harnessRoot = path.dirname(path.dirname(engine));
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
-const tauriProfile = fileURLToPath(new URL('../../bifang-skills-for-tauri/.agents/skills/desktop-add-gui-adapter/scripts/tauri_profile_from_plan.mjs', import.meta.url));
+const tauriProfile = resource('tauri.adapter', 'scripts/tauri_profile_from_plan.mjs');
 const roleIds = ['product-manager', 'designer', 'project-manager', 'developer', 'tester', 'operations'];
 
 function temporary(t) {
@@ -19,6 +21,7 @@ function temporary(t) {
 }
 
 function invoke(file, args, cwd) {
+  if (file === engine) args = engineArgs(args);
   return spawnSync(process.execPath, [file, ...args], { cwd, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
 }
 
@@ -46,13 +49,15 @@ test('published map matches all discoverable capability entries', () => {
   assert.deepEqual(map.roles.map(role => role.id), roleIds);
   assert.ok(map.capabilities.some(item => item.id === 'nsh.develop'));
   assert.ok(map.capabilities.some(item => item.id === 'nsh.design'));
-  assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['git', 'ui']);
+  assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['git', 'ui', 'workflow']);
   assert.ok(!map.capabilities.some(item => /^(cli|mantine|mcp)\./u.test(item.id)));
   assert.ok(!map.packs.some(pack => pack.id === 'mantine'));
   const markdown = output(engine, ['map', '--format', 'markdown']);
-  for (const id of ['go-server', 'nsh', 'plasmo-extension', 'react', 'react-web', 'rust', 'tauri']) {
+  for (const { id, url, branch } of readPackRegistry()) {
     const pack = map.packs.find(pack => pack.id === id);
     const repository = 'https://github.com/BFTools3666/bifang-skills-for-' + id;
+    assert.equal(url, repository);
+    assert.equal(branch, 'main');
     assert.deepEqual(pack.repository, { url: repository, branch: 'main' });
     assert.ok(markdown.includes('](' + repository + ')'));
     for (const step of map.capabilities.filter(item => item.pack === id)) {
@@ -66,9 +71,10 @@ test('published map matches all discoverable capability entries', () => {
 });
 
 test('host adapters expand the applicable shared language standards', () => {
+  const { packSources } = testCatalog();
   const cases = [
-    ['tauri.adapter', ['react.foundation', 'rust.core', 'rust.dependency-review']],
-    ['nsh.web', ['rust.core', 'rust.dependency-review']],
+    ['tauri.adapter', ['react.foundation', 'rust.best-practices', 'rust.core', 'rust.dependency-review']],
+    ['nsh.web', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
     ['react-web.adapter', ['react.foundation']],
     ['plasmo-extension.adapter', ['react.foundation']],
     ['go-server.adapter', []],
@@ -78,12 +84,40 @@ test('host adapters expand the applicable shared language standards', () => {
     const shared = steps.filter(step => ['react', 'rust'].includes(step.pack));
     assert.deepEqual(shared.map(step => step.id).sort(), expected);
     for (const step of shared) {
-      assert.equal(step.content, fs.readFileSync(step.skill, 'utf8'));
+      assert.equal(step.content, pinSourceLinks(fs.readFileSync(step.skill, 'utf8'), packSources));
       assert.ok(steps.indexOf(step) < steps.findIndex(item => item.id === adapter));
     }
   }
   const strings = ids(harness('load', '--select', 'tauri.i18n'));
   assert.ok(strings.indexOf('react.i18n') < strings.indexOf('tauri.i18n'));
+});
+
+test('Rust writing is shared while reviews and migration load on demand', () => {
+  const core = harness('load', '--select', 'rust.core');
+  assert.deepEqual(ids(core), ['rust.best-practices', 'rust.core']);
+  assert.match(core.steps[0].content, /morganlinton\/BeautifulRust\/blob\/main\/skills\/rust-best-practices\/SKILL\.md/u);
+  const review = harness('load', '--role', 'developer', '--select', 'rust.review');
+  assert.deepEqual(ids(review), ['rust.best-practices', 'rust.review']);
+  const migration = harness('discover', '--pack', 'rust', '--query', 'rust-anything').matches;
+  assert.deepEqual(migration.map(item => item.id), ['rust.migration']);
+  const port = harness('load', '--role', 'developer', '--select', migration[0].id);
+  assert.deepEqual(ids(port), ['rust.best-practices', 'rust.migration']);
+  assert.match(port.steps.at(-1).content, /erkamyaman\/rust-anything\/blob\/main\/skills\/rust-anything\/SKILL\.md/u);
+  assert.match(port.steps.at(-1).content, /共享 Cargo 目标目录/u);
+});
+
+test('designer can find Taste Skill offline and combine it with native platform guidance', t => {
+  const cold = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
+  const search = harness('discover', '--pack', 'ui', '--query', 'taste-skill', ...cold);
+  assert.deepEqual(search.matches.map(item => item.id), ['ui.visual-design']);
+  const designer = harness('load', '--role', 'designer', '--select', 'ui.visual-design', ...cold);
+  assert.deepEqual(ids(designer), ['ui.foundation', 'ui.visual-design']);
+  assert.match(designer.role.content, /load --role designer --select ui\.visual-design/u);
+  assert.match(designer.steps.at(-1).content, /Leonxlnx\/taste-skill\/blob\/main\/skills\/taste-skill\/SKILL\.md/u);
+  const native = ids(harness('plan', '--role', 'designer', '--select', 'nsh.desktop', '--select', 'ui.visual-design'));
+  assert.ok(native.includes('nsh.design') && native.includes('ui.visual-design'));
+  assert.ok(!native.some(id => id.startsWith('react.')));
+  assert.ok(!ids(harness('plan', '--role', 'designer', '--select', 'go-server.adapter')).includes('ui.visual-design'));
 });
 
 test('existing React Web selections and focus resolve to shared React capabilities', t => {
@@ -137,21 +171,58 @@ test('the operations role loads the packaging guide and form from each selected 
     assert.equal(role.id, 'operations');
     const delivery = steps.filter(step => step.packageForm);
     assert.deepEqual(delivery.map(step => step.id), [packaging]);
-    const [{ skill, content, packageForm: { file, ...form } }] = delivery;
+    const [{ skill, content, packageForm: { file, source, ...form } }] = delivery;
     assert.ok(content.includes('references/package-form.json'));
     assert.equal(path.dirname(skill), path.dirname(path.dirname(file)));
     assert.deepEqual(form, JSON.parse(fs.readFileSync(file, 'utf8')));
+    assert.ok(source.url.endsWith('/references/package-form.json'));
     assert.ok(form.targets.some(({ value, workflow }) => value === target && workflow === 'ship'));
     if (projectTarget) assert.ok(form.targets.some(({ value, workflow }) => value === projectTarget && workflow === 'project'));
   }
 });
 
+test('Harness owns form order and derives package choices from the selected adapter', t => {
+  const cache = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
+  const base = harness('form', 'create', ...cache);
+  assert.deepEqual(base.fields.map(field => field.id),
+    ['projectId', 'nameZh', 'nameEn', 'owner', 'targetPlatforms', 'adapterOptions']);
+  assert.deepEqual(base.adapterPacks, []);
+  const search = harness('discover', '--pack', 'workflow', '--query', '版本管理', ...cache);
+  assert.deepEqual(search.matches.map(item => item.id), ['workflow.version']);
+  assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'Harness 升级', ...cache).matches.map(item => item.id),
+    ['workflow.workspace']);
+  const args = ['--select', 'tauri.adapter'];
+  assert.deepEqual(harness('form', 'create', ...args).adapterPacks, ['tauri']);
+  const release = harness('form', 'release', ...args);
+  assert.deepEqual(release.fields.map(field => field.id), ['branch', 'channel', 'version', 'date', 'notes', 'gates', 'after']);
+  assert.deepEqual(release.fields.find(field => field.id === 'gates').choices.map(choice => choice.id), ['e2e', 'semanticReview']);
+  assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'BIFANG_STAGE', ...cache).matches.map(item => item.id),
+    ['workflow.stages']);
+  assert.deepEqual(release.fields.find(field => field.id === 'after').actions.map(({ value, fields }) => [value, fields]),
+    [['none', []], ['package', ['capability', 'target']], ['push', ['remote']]]);
+  const [form] = harness('form', 'package', ...args).forms;
+  assert.equal(form.capability, 'tauri.package');
+  assert.ok(form.targets.some(option => option.value === 'linux' && option.workflow === 'project'));
+  assert.deepEqual(release.packageTargets, [
+    { capability: form.capability, targets: form.targets.filter(option => option.workflow === 'ship') },
+  ]);
+  const web = ['--select', 'nsh.web'];
+  const [webForm] = harness('form', 'package', ...web).forms;
+  assert.deepEqual(webForm.targets.map(target => target.value), ['web']);
+  const webRelease = harness('form', 'release', ...web);
+  assert.deepEqual(webRelease.packageTargets, []);
+  assert.deepEqual(webRelease.fields.find(field => field.id === 'after').actions.map(action => action.value), ['none', 'push']);
+  const webPlan = harness('plan', ...web);
+  const nshPackage = webPlan.steps.find(step => step.id === 'nsh.package');
+  assert.throws(() => requireShipTarget(nshPackage, 'macos', webPlan), /未提供此 ship 目标：macos/u);
+});
+
 test('Git and the shared UI load from the Harness without external packs', t => {
   const root = temporary(t);
-  for (const id of ['cli', 'mantine', 'mcp', 'git', 'ui']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
+  for (const id of ['cli', 'mantine', 'mcp', 'git', 'ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
   const args = ['--packs-dir', root, '--select', 'git.release', '--select', 'ui.foundation'];
   const plan = harness('plan', ...args);
-  assert.deepEqual(ids(plan), ['git.commits', 'ui.foundation', 'git.release']);
+  assert.deepEqual(ids(plan), ['git.commits', 'workflow.forms', 'workflow.stages', 'workflow.version', 'ui.foundation', 'git.release']);
   const loaded = harness('load', ...args);
   assert.deepEqual(ids(loaded), ids(plan));
   for (const step of loaded.steps) {
@@ -235,7 +306,8 @@ test('saved NSH selection works from a different cwd and focus preserves require
   const web = harness('load', '--selection', file, '--focus', 'nsh.web');
   assert.ok(ids(web).includes('nsh.design') && ids(web).includes('nsh.web'));
   assert.ok(!ids(web).includes('nsh.desktop') && !ids(web).includes('nsh.deep-link') && !ids(web).includes('git.release'));
-  assert.deepEqual(ids(harness('load', '--selection', file, '--focus', 'git.release')), ['git.commits', 'git.release']);
+  assert.deepEqual(ids(harness('load', '--selection', file, '--focus', 'git.release')),
+    ['git.commits', 'workflow.forms', 'workflow.stages', 'workflow.version', 'git.release']);
   const deepLink = ids(harness('plan', '--selection', file, '--focus', 'nsh.deep-link'));
   assert.ok(deepLink.indexOf('nsh.desktop') < deepLink.indexOf('nsh.single-instance'));
   assert.ok(deepLink.indexOf('nsh.single-instance') < deepLink.indexOf('nsh.deep-link'));
@@ -307,28 +379,50 @@ test('shipping capability validation requires a locally retained form with uniqu
 
   fs.writeFileSync(file, JSON.stringify({ ...form, targets: [target] }));
   assert.equal(validate().status, 0);
+  fs.writeFileSync(file, JSON.stringify({ ...form, targets: [{ ...target, requires: ['demo.missing'] }] }));
+  assert.match(validate().stderr, /打包目标 web 引用了缺失能力 demo\.missing/u);
+  fs.writeFileSync(file, JSON.stringify({ ...form, targets: [target] }));
   capability.omitFromDownstream = ['references'];
   saveManifest();
   assert.match(validate().stderr, /应为可随 Skill 装入下游/u);
 });
 
-test('pack references and templates remain locally reachable', () => {
-  const map = harness('map', '--format', 'json');
-  const missing = [];
-  function inspect(directory) {
-    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
-      const file = path.join(directory, entry.name);
-      // 官方原文内的部分相对路径按其官网根解析，保留逐字节原文。
-      if (entry.isDirectory() && entry.name !== 'vendor') inspect(file);
-      if (!entry.isFile() || !entry.name.endsWith('.md')) continue;
-      const markdown = fs.readFileSync(file, 'utf8');
-      for (const [, link] of markdown.matchAll(/\]\(([^()\s]+)\)/gu)) {
-        if (/^(?:#|[a-zA-Z][\w+.-]*:)/u.test(link)) continue;
-        const target = path.resolve(path.dirname(file), decodeURIComponent(link.split('#')[0]));
-        if (!fs.existsSync(target)) missing.push(`${path.relative(workspace, file)} → ${link}`);
+test('owned Skill references use Git URLs with materialized targets', () => {
+  const catalog = testCatalog();
+  const invalid = [];
+  function check(file) {
+    const markdown = fs.readFileSync(file, 'utf8');
+    for (const [, link] of markdown.matchAll(/(?<!!)\[[^\]\n]+\]\(([^()\s]+)\)/gu)) {
+      if (link.startsWith('#')) continue;
+      const target = sourceReference(link, catalog);
+      if ((target && !fs.existsSync(target)) || !/^[a-zA-Z][\w+.-]*:/u.test(link)) {
+        invalid.push(`${path.relative(workspace, file)} → ${link}`);
       }
     }
   }
-  for (const root of new Set(map.packs.map(pack => pack.root))) inspect(path.join(root, '.agents', 'skills'));
-  assert.deepEqual(missing, []);
+  function inspect(directory) {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name);
+      if (entry.isDirectory() && !['vendor', 'assets'].includes(entry.name)) inspect(file);
+      if (entry.isFile() && entry.name.endsWith('.md')) check(file);
+    }
+  }
+  for (const root of new Set(catalog.packs.map(pack => pack.root))) {
+    check(path.join(root, 'README.md'));
+    inspect(path.join(root, '.agents', 'skills'));
+  }
+  for (const file of ['AGENTS.md', 'CAPABILITIES.md', 'MIGRATION.md', 'WORKFLOWS.md']) check(path.join(harnessRoot, file));
+  assert.deepEqual(invalid, []);
+});
+
+test('search finds skill triggers and old IDs, then load resolves Git resources', () => {
+  const found = harness('discover', '--query', '浏览器存储 IndexedDB', '--pack', 'react', '--phase', 'implement').matches;
+  assert.deepEqual(found.map(item => item.id), ['react.browser-storage']);
+  assert.match(found[0].description, /Web Storage/u);
+  const alias = harness('discover', '--query', 'REACT-WEB.AUTH-SESSION').matches;
+  assert.deepEqual(alias.map(item => item.id), ['react.auth-session']);
+  const host = harness('load', '--select', 'nsh.rust-core').steps.find(item => item.id === 'nsh.rust-core');
+  const crossPack = host.resources.find(item => item.url.includes('/bifang-skills-for-rust/'));
+  assert.equal(crossPack.file, testCatalog().capabilities.get('rust.core').skill);
+  assert.match(host.source.url, /github\.com\/BFTools3666\/bifang-skills-for-nsh\/blob\//u);
 });

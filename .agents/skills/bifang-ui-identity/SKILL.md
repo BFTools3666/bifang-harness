@@ -9,7 +9,7 @@ description: 为项目或下游调用者准备应用身份、Logo 母版及 PNG�
 
 ## 从已选母版生成
 
-使用 [generate-icons.mjs](scripts/generate-icons.mjs)。传入已确认的正方形 8 位 RGB/RGBA 非交错 PNG，建议边长为 1024 像素。输出目录使用当前任务的新路径。
+使用 [generate-icons.mjs](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/scripts/generate-icons.mjs)。传入已确认的正方形 8 位 RGB/RGBA 非交错 PNG，建议边长为 1024 像素。输出目录使用当前任务的新路径。
 
 ```sh
 node <本-Skill-目录>/scripts/generate-icons.mjs --source <已选母版.png> --out <新目录>

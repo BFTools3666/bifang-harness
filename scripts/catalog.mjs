@@ -61,9 +61,7 @@ function skillFile(root, relative, id) {
   }
   const file = path.join(root, ...segments);
   if (!fs.existsSync(file)) throw new Error(`${id} 的 Skill 缺失：${file}`);
-  const resolved = fs.realpathSync(file);
-  const inside = path.relative(root, resolved);
-  if (inside === '..' || inside.startsWith(`..${path.sep}`) || path.isAbsolute(inside) || !fs.statSync(resolved).isFile()) {
+  if (!fs.statSync(ordinaryPackPath(root, relative, id + ' Skill')).isFile()) {
     throw new Error(`${id} 的 Skill 必须是包内的普通文件：${file}`);
   }
   return file;
@@ -86,8 +84,9 @@ function readPackageForm(skill, relative, id, omitted) {
   const targets = new Set();
   for (const target of form.targets) {
     const keys = ['value', 'label', 'workflow', 'guidance'];
-    assertFields(target, keys, label + '目标');
+    assertFields(target, [...keys, 'requires'], label + '目标');
     for (const key of keys) assertTitle(target[key], label + ' ' + key);
+    if (target.requires !== undefined) assertIds(target.requires, label + ' ' + target.value + ' requires');
     if (targets.has(target.value) || !['ship', 'project'].includes(target.workflow)) {
       throw new Error(label + ' 目标值须唯一，且工作流须为 ship 或 project');
     }
@@ -98,7 +97,7 @@ function readPackageForm(skill, relative, id, omitted) {
   return { ...form, file };
 }
 
-function readRoles(definitions) {
+function readRoles(definitions, repository) {
   if (!Array.isArray(definitions) || !definitions.length) throw new Error('目录须登记角色');
   const roles = new Map();
   for (const item of definitions) {
@@ -108,7 +107,8 @@ function readRoles(definitions) {
       throw new Error('角色 ID 无效或重复：' + id);
     }
     assertTitle(title, id);
-    roles.set(id, { id, title, skill: skillFile(harnessRoot, skill, id) });
+    roles.set(id, { id, title, skill: skillFile(harnessRoot, skill, id),
+      source: sourceLocation(repository, skill) });
   }
   return roles;
 }
@@ -118,27 +118,76 @@ function readRepository(repository, file) {
   assertFields(repository, ['url', 'branch'], file + ' repository');
   const { url, branch } = repository;
   if (typeof url !== 'string' || !/^https:\/\/github\.com\/[a-z0-9-]+\/[a-z0-9_.-]+$/iu.test(url) ||
-      typeof branch !== 'string' || !/^[a-z0-9_.-]+(?:\/[a-z0-9_.-]+)*$/iu.test(branch)) {
+      url.endsWith('.git') || typeof branch !== 'string' ||
+      !/^[a-z0-9][a-z0-9_.-]*(?:\/[a-z0-9][a-z0-9_.-]*)*$/iu.test(branch) ||
+      branch.includes('..') || branch.endsWith('.') || branch.split('/').some(part => part.endsWith('.lock'))) {
     throw new Error(file + ' repository 应提供 GitHub 仓库主页和默认分支');
   }
   return { url, branch };
 }
 
+export function readPackRegistry() {
+  const { externalPacks, disabledPacks, builtInPacks } = readJson(catalogFile);
+  const reserved = new Set([...disabledPacks, ...builtInPacks.map(({ id }) => id)]);
+  const entries = Object.entries(externalPacks);
+  for (const [id, repository] of entries) {
+    if (!packName.test('bifang-skills-for-' + id) || reserved.has(id)) {
+      throw new Error('无效的远端能力包 ID：' + id);
+    }
+    readRepository(repository, id);
+  }
+  return entries.map(([id, repository]) => ({ id, ...repository }));
+}
+
+export function sourceLocation(repository, relative, commit) {
+  const ref = commit ?? repository.branch;
+  const file = relative.split('/').map(encodeURIComponent).join('/');
+  return { repository, path: relative, ...(commit ? { commit } : {}),
+    url: repository.url + '/blob/' + ref.split('/').map(encodeURIComponent).join('/') + '/' + file };
+}
+
+export function pinSourceLinks(markdown, sources = []) {
+  return sources.reduce((content, { url, branch, commit }) =>
+    content.replaceAll(url + '/blob/' + branch + '/', url + '/blob/' + commit + '/')
+      .replaceAll(url + '/tree/' + branch + '/', url + '/tree/' + commit + '/'), markdown);
+}
+
+export function sourceReference(target, catalog) {
+  const link = target.split('#', 1)[0];
+  for (const { root, repository, commit } of catalog.packs) {
+    if (!repository) continue;
+    const refs = commit ? [commit, repository.branch] : [repository.branch];
+    for (const ref of refs) {
+      const sourceRoot = repository.url + '/blob/' + ref + '/';
+      const treeRoot = repository.url + '/tree/' + ref + '/';
+      const prefix = link.startsWith(sourceRoot) ? sourceRoot : link.startsWith(treeRoot) ? treeRoot : undefined;
+      if (prefix === undefined) continue;
+      const file = path.resolve(root, decodeURIComponent(link.slice(prefix.length)));
+      const relative = path.relative(root, file);
+      if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return undefined;
+      return file;
+    }
+  }
+  return undefined;
+}
+
 /** 能力包只提供数据和文件路径，读取地图时不执行包内代码。 */
-export function readCatalog(directory) {
-  const root = fs.realpathSync(directory);
-  const { roles, builtInPacks, disabledPacks, capabilityAliases } = readJson(catalogFile);
+export function readCatalog(directory, packSources) {
+  const root = directory === undefined ? undefined : fs.realpathSync(directory);
+  const { roles, builtInPacks, disabledPacks, capabilityAliases, harnessRepository } = readJson(catalogFile);
+  const ownRepository = readRepository(harnessRepository, catalogFile);
   const aliases = new Map(Object.entries(capabilityAliases ?? {}));
   assertIds([...aliases.keys()], '能力别名');
   assertIds([...new Set(aliases.values())], '能力别名目标');
   const managedIds = new Set([...disabledPacks, ...builtInPacks.map(pack => pack.id)]);
   const sources = builtInPacks.map(manifest => ({ id: manifest.id, packRoot: harnessRoot, file: catalogFile, manifest }));
-  for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-    const match = packName.exec(entry.name);
-    if (!match || !entry.isDirectory() || managedIds.has(match[1])) continue;
-    const packRoot = path.join(root, entry.name);
-    const file = path.join(packRoot, 'pack.json');
-    sources.push({ id: match[1], packRoot, file, manifest: readJson(file) });
+  const localIds = root ? fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory()).map(entry => packName.exec(entry.name)?.[1])
+    .filter(id => id && !managedIds.has(id)) : [];
+  for (const id of packSources?.map(source => source.id) ?? localIds) {
+    const packRoot = ordinaryPackPath(root, 'bifang-skills-for-' + id, id);
+    const file = ordinaryPackPath(packRoot, 'pack.json', id);
+    sources.push({ id, packRoot, file, manifest: readJson(file) });
   }
 
   const packs = [];
@@ -150,17 +199,27 @@ export function readCatalog(directory) {
       throw new Error(`${file} 应声明 schemaVersion 1、目录对应的 id 和至少一项能力`);
     }
     assertTitle(manifest.title, `${file} title`);
-    const repository = readRepository(manifest.repository, file);
+    const repository = file === catalogFile ? ownRepository : readRepository(manifest.repository, file);
+    const revision = packSources?.find(source => source.id === id);
+    if (revision && (revision.url !== repository?.url || revision.branch !== repository.branch)) {
+      throw new Error(id + ' 的 pack.json 仓库声明与 Harness 登记不一致');
+    }
     const ids = [];
     for (const item of manifest.capabilities) {
       assertFields(item, ['id', 'title', 'phase', 'skill', 'hooks', 'projectEntry', 'omitFromDownstream', 'downstreamSkill',
-        'packageForm', ...relationFields], file);
+        'packageForm', 'keywords', ...relationFields], file);
       if (item.projectEntry !== undefined && typeof item.projectEntry !== 'boolean') throw new Error('projectEntry 应为布尔值');
       assertIds([item.id], file);
       if (!item.id.startsWith(`${manifest.id}.`) || capabilities.has(item.id)) {
         throw new Error(`${file} 的能力 ID 前缀不匹配或已重复：${item.id}`);
       }
       assertTitle(item.title, item.id);
+      if (item.keywords !== undefined) {
+        if (!Array.isArray(item.keywords) || new Set(item.keywords).size !== item.keywords.length) {
+          throw new Error(item.id + ' 的 keywords 应为不重复的检索词数组');
+        }
+        for (const keyword of item.keywords) assertTitle(keyword, item.id + ' keyword');
+      }
       if (!phases.includes(item.phase)) throw new Error(`${item.id} 的 phase 无效`);
       const relations = {};
       for (const field of relationFields) {
@@ -187,25 +246,71 @@ export function readCatalog(directory) {
       }
       const packageForm = item.packageForm === undefined
         ? undefined : readPackageForm(skill, item.packageForm, item.id, omitFromDownstream);
+      if (packageForm && repository) {
+        const relative = path.posix.join(path.posix.dirname(item.skill), item.packageForm);
+        packageForm.source = sourceLocation(repository, relative, revision?.commit);
+      }
       capabilities.set(item.id, { ...item, ...relations, skill, pack: manifest.id, hooks: resolvedHooks,
-        omitFromDownstream, downstreamSkill, ...(packageForm ? { packageForm } : {}) });
+        omitFromDownstream, downstreamSkill, ...(packageForm ? { packageForm } : {}),
+        ...(repository ? { source: sourceLocation(repository, item.skill, revision?.commit) } : {}) });
       ids.push(item.id);
     }
     packs.push({ id: manifest.id, title: manifest.title, root: packRoot, capabilities: ids,
-      ...(repository ? { repository } : {}) });
+      ...(repository ? { repository } : {}), ...(revision ? { commit: revision.commit } : {}) });
   }
-  return { packs, capabilities, roles: readRoles(roles), aliases };
+  return { packs, capabilities, roles: readRoles(roles, ownRepository), aliases, packSources, repository: ownRepository };
 }
 
-export function readSkill(capability) {
-  const content = fs.readFileSync(capability.skill, 'utf8');
+function skillMetadata(capability, content) {
   const header = /^---\r?\n([\s\S]+?)\r?\n---(?:\r?\n|$)/u.exec(content)?.[1];
   const name = header?.match(/^name:\s*([a-z0-9-]+)\s*$/mu)?.[1];
-  if (!name || name !== path.basename(path.dirname(capability.skill)) ||
-      !/^description:[ \t]*\S/mu.test(header)) {
+  const value = header?.match(/^description:[ \t]*(.*(?:\r?\n[ \t]+[^\r\n]*)*)/mu)?.[1].trim();
+  const description = value?.replace(/^[|>][-+]?(?:\r?\n|$)/u, '').trim().replace(/\s+/gu, ' ')
+    .replace(/^(["'])(.*)\1$/u, '$2').trim();
+  if (!name || name !== path.basename(path.dirname(capability.skill)) || !description) {
     throw new Error(`${capability.id} 的 SKILL.md 应声明与目录同名的 name 和有效 description`);
   }
-  return { name, content };
+  return { name, description };
+}
+
+function* skillReferences(markdown, catalog) {
+  for (const [, url] of markdown.matchAll(/\]\(([^()\s]+)\)/gu)) {
+    const file = sourceReference(url, catalog);
+    if (file) yield [url, file];
+  }
+}
+
+export function readSkill(capability, catalog) {
+  const content = fs.readFileSync(capability.skill, 'utf8');
+  const markdown = pinSourceLinks(content, catalog?.packSources);
+  const resources = new Map();
+  if (catalog) {
+    for (const [url, file] of skillReferences(markdown, catalog)) if (fs.existsSync(file)) resources.set(url, file);
+  }
+  return { ...skillMetadata(capability, content), content: markdown,
+    ...(resources.size ? { resources: [...resources].map(([url, file]) => ({ url, file })) } : {}) };
+}
+
+export function discoverSkills(catalog, { query = '', pack, phase }) {
+  if (pack !== undefined && !catalog.packs.some(item => item.id === pack)) throw new Error('未知能力包：' + pack);
+  if (phase !== undefined && !phases.includes(phase)) throw new Error('无效的阶段：' + phase);
+  const terms = query.trim().normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
+  const matches = [];
+  for (const { id, title, ...entry } of catalog.capabilities.values()) {
+    if ((pack !== undefined && entry.pack !== pack) || (phase !== undefined && entry.phase !== phase)) continue;
+    const { name, description } = readSkill({ id, ...entry });
+    const aliases = [...catalog.aliases].filter(([, target]) => target === id).map(([alias]) => alias);
+    const keywords = entry.keywords ?? [];
+    const fields = [id, title, name, ...keywords, ...aliases].map(value => value.normalize('NFKC').toLowerCase());
+    const detail = description.normalize('NFKC').toLowerCase();
+    if (!terms.every(term => fields.some(value => value.includes(term)) || detail.includes(term))) continue;
+    const score = terms.reduce((sum, term) => sum + (fields.includes(term) ? 2 :
+      fields.some(value => value.includes(term)) ? 1 : 0), 0);
+    matches.push({ score, item: { id, title, pack: entry.pack, phase: entry.phase, name, description, keywords,
+      ...(aliases.length ? { aliases } : {}), ...Object.fromEntries(relationFields.map(field => [field, entry[field]])),
+      ...(entry.source ? { source: entry.source } : {}) } });
+  }
+  return matches.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id)).map(({ item }) => item);
 }
 
 /** 源工作区验收同时检查所有入口的可达性与互相引用。 */
@@ -218,14 +323,32 @@ export function validateCatalog(catalog) {
   }
   const names = new Set();
   const registered = new Set();
+  function checkReferences(owner, content) {
+    for (const [url, file] of skillReferences(content, catalog)) {
+      if (!fs.existsSync(file)) throw new Error(owner + ' 引用了缺失的 Git 文件：' + url);
+    }
+  }
   for (const entry of [...catalog.roles.values(), ...catalog.capabilities.values()]) {
-    const { name } = readSkill(entry);
+    const { name, content } = readSkill(entry);
     if (names.has(name)) throw new Error(`Skill 名称重复：${name}`);
     names.add(name);
     registered.add(entry.skill);
+    checkReferences(entry.id, content);
   }
   for (const capability of catalog.capabilities.values()) {
+    if (capability.downstreamSkill !== capability.skill) {
+      const content = fs.readFileSync(capability.downstreamSkill, 'utf8');
+      skillMetadata(capability, content);
+      checkReferences(capability.id, content);
+    }
     if (capability.hooks.ship && !capability.packageForm) throw new Error(capability.id + ' 缺少打包指引表单');
+    for (const target of capability.packageForm?.targets ?? []) {
+      for (const required of target.requires ?? []) {
+        if (!catalog.capabilities.has(required)) {
+          throw new Error(capability.id + ' 的打包目标 ' + target.value + ' 引用了缺失能力 ' + required);
+        }
+      }
+    }
     for (const field of relationFields) {
       for (const id of capability[field]) {
         if (field === 'conflicts' && !installedPacks.has(id.split('.')[0])) continue;
@@ -255,17 +378,19 @@ export function renderMap(catalog, harnessRoot) {
     '# 能力地图',
     '',
     '本页由 `node scripts/harness.mjs map --format markdown` 生成。',
+    '首次使用运行 `packs sync`，按主题运行 `discover --query <检索词>`。',
     '项目适配器默认带入 `git.commits`、`git.release` 和 `ui.identity`。各端的打包能力随适配器加载。',
     '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查。',
     '',
     '## 角色',
     '',
-    '按 [角色与工作流程](WORKFLOWS.md) 使用 `load --role <ID>` 读取当前角色。',
+    '按 [角色与工作流程](' + sourceLocation(catalog.repository, 'WORKFLOWS.md').url +
+      ') 使用 `load --role <ID>` 读取当前角色。',
     '',
     '| 角色 ID | Skill |',
     '| --- | --- |',
   ];
-  for (const role of catalog.roles.values()) lines.push(`| \`${role.id}\` | [${role.title}](${link(role.skill)}) |`);
+  for (const role of catalog.roles.values()) lines.push(`| \`${role.id}\` | [${role.title}](${role.source.url}) |`);
   lines.push('');
   for (const pack of catalog.packs) {
     const heading = pack.repository ? `[${pack.title}](${pack.repository.url})` : pack.title;

@@ -1,0 +1,119 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { constants } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawnStage, stageRunnerName } from './stage-runner.mjs';
+
+export const workspaceManifest = 'workspace.json';
+const projectId = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u;
+const routeId = /^[a-z][a-z0-9-]*$/u;
+const executable = /^[a-z0-9][a-z0-9._-]*$/iu;
+const text = value => typeof value === 'string' && value.trim().length > 0;
+const safePart = part => executable.test(part);
+
+function projectDirectory(value) {
+  return typeof value === 'string' && value.length <= 48 && projectId.test(value);
+}
+
+function routeDirectory(value) {
+  return value === '.' || (typeof value === 'string' && value.split('/').every(safePart));
+}
+
+export function validateWorkspace(manifest) {
+  if (manifest?.schemaVersion !== 1 || !text(manifest.name) || !Array.isArray(manifest.projects)) {
+    throw new Error(workspaceManifest + ' 应声明版本 1、名称和项目清单');
+  }
+  const ids = new Set();
+  for (const project of manifest.projects) {
+    if (!projectDirectory(project?.id) || project.directory !== project.id || ids.has(project.id) ||
+        !text(project.name) || !text(project.purpose) || !Array.isArray(project.technologies) ||
+        !project.technologies.length || !project.technologies.every(text) ||
+        !Array.isArray(project.development) || !project.development.length) {
+      throw new Error(workspaceManifest + ' 中的项目条目无效或重复：' + project?.id);
+    }
+    ids.add(project.id);
+    const entries = new Set();
+    for (const entry of project.development) {
+      if (typeof entry?.id !== 'string' || !routeId.test(entry.id) || entries.has(entry.id) ||
+          !routeDirectory(entry.cwd) || typeof entry.command !== 'string' || !executable.test(entry.command) ||
+          !Array.isArray(entry.args) || !entry.args.every(arg => typeof arg === 'string' && !arg.includes('\0'))) {
+        throw new Error(project.id + ' 的开发入口无效或重复：' + entry?.id);
+      }
+      entries.add(entry.id);
+    }
+  }
+  return manifest;
+}
+
+export function readWorkspace(root) {
+  const file = path.join(root, workspaceManifest);
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+    throw new Error('需要普通的 Workspace 清单：' + file);
+  }
+  const bytes = fs.readFileSync(file);
+  return { file, bytes, manifest: validateWorkspace(JSON.parse(bytes.toString('utf8'))) };
+}
+
+function workingDirectory(root, project, entry) {
+  let cwd = root;
+  for (const part of [project.directory, ...(entry.cwd === '.' ? [] : entry.cwd.split('/'))]) {
+    cwd = path.join(cwd, part);
+    if (!fs.lstatSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
+      throw new Error('开发目录不存在或不是普通目录：' + cwd);
+    }
+  }
+  return cwd;
+}
+
+function listProjects(projects) {
+  if (!projects.length) return 'Workspace 尚未添加子项目。';
+  return projects.map(project => project.directory + '/  ' + project.name + '\n' +
+    '  用途 ' + project.purpose + '\n' +
+    '  技术 ' + project.technologies.join(' / ') + '\n' +
+    '  开发入口 ' + project.development.map(entry => entry.id).join('、')).join('\n\n');
+}
+
+function launch(cwd, entry, stage, env) {
+  const result = spawnStage(entry, cwd, stage, env, { stdio: 'inherit' });
+  if (result.error) throw new Error('启动 ' + entry.command + ' 失败：' + result.error.message);
+  return result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1);
+}
+
+function run(root, [mode, id, route, ...extra]) {
+  if (!['list', 'dev', 'debug', 'test'].includes(mode) || extra.length ||
+      (mode === 'list' && id !== undefined) || (mode === 'test' && route !== undefined)) {
+    throw new Error('用法 pnpm run projects，pnpm run dev|debug <项目 ID> [开发入口]，或 pnpm run test <项目 ID>');
+  }
+  const { manifest: { projects } } = readWorkspace(root);
+  if (mode === 'list' || id === undefined && projects.length !== 1) {
+    process.stdout.write(listProjects(projects) + '\n');
+    if (mode === 'test' || (mode !== 'list' && projects.length)) throw new Error('请选择要启动或测试的项目 ID');
+    return 0;
+  }
+  const project = id === undefined ? projects[0] : projects.find(item => item.id === id);
+  if (!project) throw new Error('未登记子项目：' + id);
+  if (mode === 'test') {
+    const directory = workingDirectory(root, project, { cwd: '.harness/bifang' });
+    const entry = path.join(directory, stageRunnerName);
+    if (!fs.lstatSync(entry, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('子项目缺少 test 入口：' + entry);
+    }
+    return launch(path.resolve(directory, '../..'), { command: process.execPath, args: [entry] }, 'test');
+  }
+  const entry = route === undefined && project.development.length === 1
+    ? project.development[0] : project.development.find(item => item.id === route);
+  if (!entry) throw new Error(project.id + ' 的可选开发入口：' + project.development.map(item => item.id).join('、'));
+  const env = mode === 'debug' ? { RUST_BACKTRACE: '1', GOTRACEBACK: 'all', ...process.env } : {};
+  if (entry.command === 'go') env.APP_ENV = 'dev';
+  return launch(workingDirectory(root, project, entry), entry, 'dev', env);
+}
+
+if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
+  try {
+    const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+    process.exitCode = run(root, process.argv.slice(2));
+  } catch (error) {
+    process.stderr.write('bifang-workspace: ' + error.message + '\n');
+    process.exitCode = 1;
+  }
+}

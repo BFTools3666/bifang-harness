@@ -2,14 +2,14 @@
 
 毕方 Harness 统一维护项目 SOP、门禁、角色、Git 和共用设计能力。Rust 与 React 的工程标准独立维护，各端能力包通过前置关系使用所需标准，并维护宿主接线、验证和打包。
 
-- [工作入口](AGENTS.md)
-- [角色与流程](WORKFLOWS.md)
-- [能力地图](CAPABILITIES.md)
-- [提取范围与对应关系](MIGRATION.md)
+- [工作入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)
+- [角色与流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md)
+- [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)
+- [提取范围与对应关系](https://github.com/BFTools3666/bifang-harness/blob/main/MIGRATION.md)
 
-## 工作区能力包
+## 远端能力包
 
-把项目需要的能力包和共用标准放到 Harness 的同级目录，也可用 `--packs-dir` 指定它们的共同父目录。[能力地图](CAPABILITIES.md) 链接各包的 Skill 和打包表单。
+首次使用，在 Harness 目录运行 `node scripts/harness.mjs packs sync`。[能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 提供各包的 GitHub 源文件和表单。
 
 | 项目 | 仓库 |
 | --- | --- |
@@ -24,11 +24,13 @@
 
 Tauri 需要 Rust 与 React 两个共用包。NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
 
+Rust 共用 Core 带入 BeautifulRust 写法指引。专项审查与迁移可通过 `rust.review`、`rust.migration` 选择。React 共用包维护组件、状态、请求和验证等实现契约。
+
 `react-web.http-service` 等已迁出的共享能力可按旧 ID 读取，能力计划与受管层使用对应的 `react.*` ID。`react-web.adapter`、`react-web.list-view`、`react-web.build` 是 Web 专用入口。需要真实 HTTP、会话或事件流时按能力地图选择对应的 `react.*` 能力。
 
 ## 角色协作
 
-产品经理提出并澄清需求，设计人员交付可审阅的原型，项目经理把规划、原型和实施材料提交用户确认。确认后由开发人员按各端 Skill 实施，发布阶段由测试人员验收。项目经理根据测试反馈组织修正和复测。用户指定发布与构建时，运维在源码发布后按所选端的表单和指南调用打包，并收集成功生成的制品。分工和交接条件见 [角色与工作流程](WORKFLOWS.md)。
+产品经理提出并澄清需求，设计人员交付可审阅的原型，项目经理把规划、原型和实施材料提交用户确认。确认后由开发人员按各端 Skill 实施，发布阶段由测试人员验收。项目经理根据测试反馈组织修正和复测。用户指定发布与构建时，运维在源码发布后按所选端的表单和指南调用打包，并收集成功生成的制品。分工和交接条件见 [角色与工作流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md)。
 
 ```sh
 node scripts/harness.mjs load --role project-manager
@@ -37,51 +39,139 @@ node scripts/harness.mjs load --role developer --select react-web.adapter --sele
 
 `map` 列出六个角色 ID。`plan --role <ID>` 返回角色入口和本次能力步骤，`load --role <ID>` 还返回 Skill 正文。可沿用项目的 `--selection` 和 `--focus`，从同一次加载取得角色指引和框架资源。
 
-## 内置 Git 与共用 UI
+## Harness 工程规则
 
-- 含项目适配器的计划自动加载 `git.commits` 和 `git.release`。Harness 用同一套 Git 实现建立本地基线、创建源码发布标签和复核选定远端的引用。
+含项目适配器的计划自动加载表单、阶段、版本和 Git 能力。
+
+| 能力 | Harness 维护 | 项目与适配器提供 |
+| --- | --- | --- |
+| `workflow.forms` | 创建和发布字段顺序、请求校验、打包目标的路由规则 | 已选能力、适配参数、目标选项及适用性检查 |
+| `workflow.workspace` | 初始化外层、追加子项目、生成目录清单与统一开发入口 | 各子项目的用途、实际技术栈及开发命令 |
+| `workflow.stages` | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
+| `workflow.version` | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
+| `git.commits`、`git.release` | 独立仓库、提交模板、基线、发布分支、标签和远端引用复核 | 实际仓库状态、已确认分支和发布后动作 |
+
+## 共用 UI
 - 共用 UI 包括主题与控件规范、数据网格，以及关于页与赞助页可复用的双语文案和本地品牌素材。适配器按需加载 `ui.foundation` 和 `ui.brand-support`。
-- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。项目适配器自动分发该 Skill，服务端也可以按需为调用者生成资源。图形端的资源落点和实际配置由端适配器处理。[Logo 与图标生成](.agents/skills/bifang-ui-identity/SKILL.md)
+- 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
+- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。项目适配器自动分发该 Skill，服务端也可以按需为调用者生成资源。图形端的资源落点和实际配置由端适配器处理。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 - React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 提供 Mantine 列表实现与验证资料。打包入口由选定的端提供。
-- 独立 Rust CLI 和 stdio MCP 的源码归档在 [deferred](deferred/README.md)，目前暂停加载。
+- 独立 Rust CLI 和 stdio MCP 的源码归档在 [deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md)，目前暂停加载。
 
 ## 查看、选择和加载
 
-使用 Node.js 20 或更新版本。在本目录执行。脚本用标准库读取内置能力及同级以 `bifang-skills-for-` 开头的项目目录。`--packs-dir` 可指定其他外部能力包目录，内置能力始终从当前 Harness 读取。
+需要 Node.js 20 或更新版本和 Git。在 Harness 目录执行。
 
 ```sh
 node scripts/harness.mjs map
+node scripts/harness.mjs discover --query "浏览器存储" --pack react
 node scripts/harness.mjs plan --select react-web.adapter
 node scripts/harness.mjs load --select tauri.single-instance --select tauri.deep-link
 ```
 
-`map` 展示可选项和依赖，`plan` 输出经过检查的步骤与 Skill 路径，`load` 按相同步骤返回选定的 `SKILL.md` 正文。Skill 引用中的相对路径从对应的 Skill 或引用文件所在目录解析。
+`discover` 按能力 ID、旧 ID、Skill 名称、标题、描述和包登记的检索词搜索。用空格组合多个词，可用 `--pack` 和 `--phase` 筛选。用结果的 `id` 选择能力，计划会展开前置能力和固定随附项。
+
+`map` 展示可选项和依赖。`plan` 输出执行步骤，`load` 还返回正文和可从当前检出读取的 `resources`。JSON 输出的 `source.url` 是源文件链接，`skill` 和 `resources[].file` 是本机使用路径。
 
 将选择交给项目时，可先用 `select` 输出 JSON 供审阅。确认后用 `--out` 创建新的项目选择文件，目录需已存在。持续维护由项目审阅并编辑该文件。
 
 ```sh
 node scripts/harness.mjs select --select nsh.desktop --select nsh.web --out /path/to/project/.harness/capabilities.json
-node scripts/harness.mjs plan --selection /path/to/project/.harness/capabilities.json
-node scripts/harness.mjs load --selection /path/to/project/.harness/capabilities.json --focus nsh.web
+node scripts/harness.mjs plan --selection /path/to/project/.harness/bifang/capabilities.json
+node scripts/harness.mjs load --selection /path/to/project/.harness/bifang/capabilities.json --focus nsh.web
+node scripts/harness.mjs load --root /path/to/project --role developer --focus nsh.web
 ```
 
 `--focus` 从已启用的能力取子集，仍会补齐前置和固定随附。需要显式同选的能力须出现在完整选择中。已有项目的接口、目标和产品设置由原有权威配置决定，选择文件供 Harness 重放已确认的能力 ID。接线、运行和发布由对应流程与 Skill 处理。
+
+## 检查与更新 Skill
+
+```sh
+node scripts/harness.mjs packs status
+node scripts/harness.mjs packs sync
+node scripts/harness.mjs upgrade --root /path/to/project
+```
+
+1. `packs status` 比对各仓库已缓存的提交与登记分支的最新提交。它报告可更新、缺失或远端不可达的包。用 `packs status --root /path/to/project` 对照项目清单。
+2. `packs sync` 检出各包的精确提交，核对仓库身份、Skill 入口、表单和依赖关系，通过后激活整套缓存供新计划使用。已有缓存可以离线用于发现、加载和项目操作。缓存默认位于 `~/.cache/bifang-harness/packs`，可用 `--cache-dir` 或 `BIFANG_PACKS_CACHE` 指定。内置角色和能力可直接使用 `plan` 或 `load`，按 `--pack ui` 或 `--pack git` 搜索也可直接运行。
+3. 已有项目继续使用受管清单中的提交。默认从 `--root` 或标准受管选择文件识别项目。`upgrade` 预览列出文件差异和提交变更，应用后验证实际安装和接线。旧清单可继续读取，并在下次使用远端能力包完成升级时获得提交记录。
+4. 换设备或缺少项目锁定的版本时，执行 `packs restore --root /path/to/project` 取得原提交。当前远端缓存清单仍供新项目和下一次升级选择。
+
+## Workspace 创建与追加
+
+Workspace 从一个空目录开始。外层的 `workspace.json` 登记每个子项目的目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本。NSH、Tauri、Web、扩展和服务都可以放在独立子目录，同一技术可以用于多个独立项目。每个子项目的当前能力选择以其 `.harness/bifang/capabilities.json` 为准。
+
+```sh
+node scripts/harness.mjs create --root /path/to/product_workspace --apply
+node scripts/harness.mjs form add --select go-server.adapter
+node scripts/harness.mjs add --root /path/to/product_workspace --request /path/to/billing_api.json \
+  --select go-server.adapter --apply
+node scripts/harness.mjs add --root /path/to/product_workspace --request /path/to/infra_api.json \
+  --select go-server.adapter --apply
+```
+
+省略 `--apply` 可查看预览。Workspace 名称默认取目录名，可在创建请求中提供 `{"name":"产品工作区"}`。每份追加请求指定独立的 `projectId`，也是子目录名称。业务服务和基础设施服务分别填写自己的 `purpose`。
+
+```json
+{
+  "projectId": "billing_api",
+  "nameZh": "账单服务",
+  "nameEn": "Billing API",
+  "owner": "Sample Team",
+  "purpose": "负责账单和对账业务",
+  "targetPlatforms": ["server"]
+}
+```
+
+桌面项目可分别用 `--select nsh.desktop` 和 `--select tauri.adapter`，请求中的目标平台按各自适配器填写。应用、更新和发布都在子项目边界内运行，各自维护 Cargo、Node 或 Go 的依赖、版本和本地 Git 流程。
+
+在 Workspace 根查看清单并启动。
+
+```sh
+pnpm run projects
+pnpm run dev billing_api
+pnpm run debug nsh_desktop
+pnpm run dev tauri_desktop
+pnpm run test billing_api
+```
+
+单个子项目有多个开发入口时，通过 `pnpm run projects` 查看入口 ID，再传入 `pnpm run dev <项目 ID> <入口 ID>`。`debug` 沿用该端开发命令并提供 Rust 和 Go 的调试栈输出。各子项目按自身清单准备依赖。并行启动使用各项目的开发端口，例如在支持 POSIX 环境变量赋值的终端运行 `APP_SERVER_PORT=8081 pnpm run dev infra_api`。
 
 ## 下游生命周期
 
 | 命令 | 处理结果 |
 | --- | --- |
-| `create --root <项目根> --request <项目.json> --selection <能力.json>` | 查看身份、接线路由和将保留的 Skill。加 `--apply` 实际创建 |
+| `form workspace` | 读取 Workspace 初始化字段 |
+| `form add --select <能力 ID>` | 读取子项目字段及适配参数所属包 |
+| `form release --root <项目根>` | 读取发布阶段、门禁选择、后续动作及适用的 `ship` 目标 |
+| `form package --root <项目根>` | 读取已选端的打包目标和核对项 |
+| `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取指定发布阶段的实际版本，检查组合项目一致性 |
+| `create --root <Workspace>` | 预览 Workspace 外层。加 `--apply` 创建 |
+| `add --root <Workspace> --request <子项目.json> --selection <能力.json>` | 预览新成员。加 `--apply` 创建并登记 |
 | `verify --root <项目根>` | 检查受管层和所选适配器。初始化收尾前可加 `--snapshot` 取得源码摘要 |
-| `finalize --root <项目根> --evidence <证据.json>` | 复核测试和宿主证据。使用 `--apply <sha256>` 建立唯一 Git 基线 |
-| `prune --root <项目根> --selection <能力.json>` | 预览裁剪不适用的受管文件 |
-| `upgrade --root <项目根>` | 核对完整受管清单与适配器兼容性。首次接入已有项目加 `--adopt --selection <能力.json>` |
-| `release --root <项目根> --request <发布.json>` | 从已提交的发布分支冻结版本、双语更新日志和后续动作，然后创建本地标签 |
+| `finalize --root <项目根> [--evidence <证据.json>]` | 在 `dev` 阶段建立本地 Git 基线。使用 `--apply <sha256>` 应用，可附已有证据 |
+| `test --root <项目根>` | 执行各适配器单元测试，每条已登记的单元测试命令须报告非空通过结果 |
+| `push --root <项目根> --remote <远端名>` | 应用预览时运行单元测试，推送当前工作分支并复读远端引用 |
+| `upgrade --root <项目根> [--select <能力 ID>]` | 按已保存的选择更新工程层，可追加能力。应用后核对安装、Skill 入口和适配器接线 |
+| `release --root <项目根> --request <发布.json>` | 冻结源码、版本、双语更新日志、门禁选择和后续动作，创建本地标签 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选打包或推送。打包由运维调用对应端的能力 |
 
-`prune`、`upgrade`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 消费本次预览摘要。`create` 的输入包括 `projectId`、`nameZh`、`nameEn`、`owner`、`targetPlatforms` 及可选的 `adapterOptions`。项目根必须为空或待创建，末段与 ID 一致。能力与模板只在所属包声明。
+`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。`add` 的输入包括 `projectId`、`nameZh`、`nameEn`、`owner`、`purpose`、`targetPlatforms` 及可选的 `adapterOptions`。旧单项目调用可继续组合 `form create` 和 `create --root <项目根> --request <项目.json> --select <能力 ID>`，其项目根末段与 ID 一致。
 
-下游指通过 Harness 创建或接入的实际项目，位置由 `--root` 指定。受管层位于项目的 `.harness/bifang/`，六个角色和本项目适用的能力均可从 `SKILLS.md` 打开。新建项目的 `AGENTS.md` 直接链接受管入口。已有项目通过 `upgrade` 装入角色及工作流程。升级与裁剪会检查整份当前清单。发现用户修改、未知文件或适配器不一致时保留现场，按需审阅。接入已有项目后，可在该项目的 `AGENTS.md` 链接至 `.harness/bifang/SKILLS.md`。
+对已有成员运行验证、版本、发布或升级时，`--root` 指向实际子项目目录。受管层位于项目的 `.harness/bifang/`，从 `SKILLS.md` 打开六个角色和适用能力。新建项目的 `AGENTS.md` 直接链接受管入口。
+
+### 按需安装与升级
+
+`create` 和 `add` 按已确认的选择、前置关系和固定随附能力生成受管层。已有子项目可以更新锁定版本，也可以追加新的 Skill。
+
+```sh
+node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view
+node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view --apply '<预览摘要>'
+```
+
+`--select` 可重复使用，也可通过 `--selection <能力.json>` 提供新增能力。两者都与子项目已安装的选择合并。首次接入已有工程时，用 `upgrade --adopt --selection <能力.json>` 提供完整选择。所选的宿主及产品设置须已经接好。
+
+预览先检查项目是否满足目标适配器的接线合同，并列出文件差异。应用后重新读取整份受管清单与文件摘要，核对已选 Skill、角色和打包表单入口，复查项目中的受管 Node 脚本路径及各适配器接线。结果见 `verification`，即使文件没有变化也会复查。应用后检查失败会恢复原受管层，首次接入失败会撤回新装的工程层。产品的单元测试、运行验收和 E2E 按 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁) 执行。
 
 ### React Web、Plasmo Extension 与 Go Server
 
@@ -89,11 +179,11 @@ node scripts/harness.mjs load --selection /path/to/project/.harness/capabilities
 
 ```sh
 node scripts/harness.mjs plan --select react-web.adapter --select go-server.adapter
-node scripts/harness.mjs create --root /path/to/sample_app --request /path/to/sample_app.json \
+node scripts/harness.mjs add --root /path/to/product_workspace --request /path/to/sample_app.json \
   --select react-web.adapter --select go-server.adapter --apply
 ```
 
-请求示例中的项目 ID 与目录名称一致。扩展在 `targetPlatforms` 选择 `extension` 启用双目标，或列出 `chrome-mv3`、`firefox-mv2` 中需要的目标。
+Harness 按请求中的项目 ID 创建目录。扩展在 `targetPlatforms` 选择 `extension` 启用双目标，或列出 `chrome-mv3`、`firefox-mv2` 中需要的目标。
 
 ```json
 {
@@ -101,6 +191,7 @@ node scripts/harness.mjs create --root /path/to/sample_app --request /path/to/sa
   "nameZh": "示例应用",
   "nameEn": "Sample App",
   "owner": "Sample Team",
+  "purpose": "提供由本地服务支持的 Web 应用",
   "targetPlatforms": ["web", "server"],
   "adapterOptions": {
     "react-web": { "serverMode": "create" },
@@ -109,19 +200,38 @@ node scripts/harness.mjs create --root /path/to/sample_app --request /path/to/sa
 }
 ```
 
-前端服务模式为 `none`、`existing` 或 `create`。同选 Go Server 时默认接入本项目服务，开发地址为 `http://127.0.0.1:8080`，也可显式覆盖。独立前端默认纯本地。已有服务须填写 `developmentBaseUrl`，正式构建使用 `releaseBaseUrl` 对应的环境配置。更多参数见 [能力地图](CAPABILITIES.md)。
+前端服务模式为 `none`、`existing` 或 `create`。同选 Go Server 时默认接入本项目服务，开发地址为 `http://127.0.0.1:8080`，也可显式覆盖。独立前端默认纯本地。联机前端使用 `devBaseUrl`、`testBaseUrl`、`betaBaseUrl` 和 `releaseBaseUrl` 写入对应阶段的公开配置。已有服务的创建请求须提供 `devBaseUrl`，旧字段 `developmentBaseUrl` 仍可读取。更多参数见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
 
-源码发布读取所选适配器的版本。Web 和扩展使用成员 `package.json.version`，Go 使用合并后生产配置的 `app.version`。组合项目的所有版本须一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
+Harness 的 `version`、`release` 和 `ship` 使用同一套版本读取。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。组合项目的所有版本须一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
+
+### 阶段与门禁
+
+维护本 Harness 仓库时，复核能力地图和直接受影响的自动化测试。E2E、语义审查和终端打包由具体任务决定。Workspace 中的下游项目按下表执行。
+
+| 阶段 | 门禁和 Git 行为 |
+| --- | --- |
+| `dev` | 启动、调试、接线验证和本地提交。可延后单元测试、E2E 与宿主验收，交接时记录待验证项。 |
+| `test` | 各所选适配器至少有一条单元测试入口，且登记的命令都要通过并报告实际用例。普通工作分支用 `push` 推送前执行。 |
+| `beta` | 候选发布。当次分别确认 E2E 和语义审查。远端渠道分支为 `beta`，新标签格式为 `v<x.y.z>-beta.<YYYYMMDD>`。 |
+| `release` | 正式发布。单独确认本次 E2E 和语义审查。远端渠道分支为 `release`，标签格式为 `v<x.y.z>-<YYYYMMDD>`，可沿用已发 beta 的产品版本。 |
+
+Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和打包进程。普通推送支持 `dev`、`test`、`main` 和其他工作分支。发布同时验证选定源码分支、渠道分支和标签。使用框架自身的 `NODE_ENV` 或编译模式时保留其工具语义。
+
+新建子项目有 `.harness/stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
+
+在 `beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。仅本地发布在打标签前完成验证，远端发布在实际推送前完成验证。本地打包在单元测试完成后构建，E2E 随后核对制品，命令可从 `BIFANG_ARTIFACTS` 读取适配器提供的制品路径数组。
 
 ### 验证证据与发布请求
 
-收尾证据 JSON 包含 `sourceSha256` 和 `checks`。每项使用 `capability`、`kind`、`file`（实际日志的绝对路径）、`sha256` 和 `summary`。每个初始化适配器须各有一项 `tests` 与 `native`。测试及运行结果由执行者如实确认。已有有效 Git 身份会复用，缺失时可以按 Git Skill 传入 `--fallback-username`。
+可在 `dev` 收尾附上已有证据。证据 JSON 包含 `sourceSha256` 和 `checks`。每项使用 `capability`、`kind`、`file`（实际日志的绝对路径）、`sha256` 和 `summary`。选择记录完整初始化证据时，每个适配器各提供一项 `tests` 与 `native`。已有有效 Git 身份会复用，缺失时可以按 Git Skill 传入 `--fallback-username`。
 
-发布 JSON 包含 `branch`、`channel`（`release` 或 `beta`）、`version`、`date`、`notes`、`after`。使用实际已提交的版本，日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
+发布 JSON 包含 `branch`、`channel`、`version`、`date`、`notes`、`gates` 和 `after`。使用实际已提交的版本，日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
+
+`gates.e2e.enabled` 和 `gates.semanticReview.enabled` 均由本次用户决定。两项都选择启用时执行全部发布门禁。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，发布记录保存摘要与结论。执行结果从发布或交付命令的 `verification` 查看。
 
 ### 打包指引表单
 
-项目选中适配器时自动带入该端打包 Skill 和表单。源能力地图和下游 `.harness/bifang/SKILLS.md` 都可打开表单。`load` 在对应能力的 `packageForm` 返回目标选项和需核对的项目设置。
+项目选中适配器时自动带入该端打包 Skill 和表单数据。用 Harness 的 `form package` 统一读取，按当前项目和宿主复核适用性。源能力地图和下游 `.harness/bifang/SKILLS.md` 都可打开数据文件。`load` 也会返回对应能力的 `packageForm`。
 
 ```sh
 node scripts/harness.mjs load --role operations --selection /path/to/project/.harness/bifang/capabilities.json \
@@ -134,27 +244,29 @@ node scripts/harness.mjs load --role operations --selection /path/to/project/.ha
 
 ## 登记能力包
 
-同级目录为 `bifang-skills-for-<id>`。在包根建立 `pack.json`，包含 `schemaVersion: 1`、`id`、`title` 和 `capabilities` 数组。已发布的包可用 `repository.url`、`repository.branch` 指定 GitHub 仓库及默认分支，供源能力地图生成链接。每项能力声明 `id`（`<id>.<能力名>`）、`title`、`phase` 和包内 `.agents/skills/.../SKILL.md` 的 `skill` 路径。
+正式能力包在 [远端登记](https://github.com/BFTools3666/bifang-harness/blob/main/scripts/catalog.json) 声明 GitHub 仓库和跟踪分支。包根的 `pack.json` 包含 `schemaVersion: 1`、`id`、`title`、相符的 `repository.url`、`repository.branch` 和 `capabilities` 数组。每项能力声明 `id`（`<id>.<能力名>`）、`title`、`phase` 和包内 `.agents/skills/.../SKILL.md` 的 `skill` 路径。Skill 的 `name` 与目录同名，`description` 用实际触发场景说明用途。Skill 和文档的毕方来源链接使用对应 GitHub 文件地址。
 
 | 字段 | 解析行为 |
 | --- | --- |
 | `phase` | 按 `prepare`、`implement`、`verify`、`deliver` 安排交接 |
+| `keywords` | 可选的常用术语、别名或产品入口名称，供 `discover` 搜索 |
 | `requires` | 自动加载的前置能力，排在本能力之前 |
 | `includes` | 自动加载的固定随附能力，顺序由阶段和前置关系决定 |
 | `requiresSelection` | 需要显式选择的前置能力，排在本能力之前 |
 | `conflicts` | 组合在同一次计划中会被拒绝的能力 ID。目标包已安装时校验其 ID |
 
-适配器可声明 `projectEntry: true` 和 `hooks.initialize`、`hooks.check`。版本来源通过 `hooks.version`。各端适配器通过 `includes` 带入交付能力，交付能力登记 `hooks.ship` 和相对其 Skill 的 `packageForm` 路径。Hook 路径由能力包维护，可用 `omitFromDownstream` 裁掉一次性资源，用 `downstreamSkill` 指定终端项目的本地入口。
+适配器可声明 `projectEntry: true` 和 `hooks.initialize`、`hooks.check`。`check` 读取项目文件校验接线，创建和升级都会使用该入口。版本来源通过 `hooks.version`。各端适配器通过 `includes` 带入交付能力，交付能力登记 `hooks.ship` 和相对其 Skill 的 `packageForm` 路径。版本与交付 Hook 的 `stage` 参数为当次发布阶段。Hook 通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 
-表单放在打包 Skill 的 `references/`，与打包指南一起安装到下游。JSON 包含 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow`（`ship` 或 `project`）和 `guidance`。表单的 `confirmations` 供执行者填写或核对项目设置，发布请求仍使用原有字段。
+适配器可以在 `check` 返回 `workspace`，提供 `technologies` 和 `development`。开发入口声明 `id`、相对子项目根的 `cwd`、可执行文件名 `command` 和参数数组 `args`。Harness 的 Workspace 启动器使用这些入口。已登记的 NSH、Tauri、Go、React Web 和 Plasmo 适配器也可从其生成的开发脚本解析入口。
 
-能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序。登记有变化时生成地图后复核。
+打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow`（`ship` 或 `project`）和 `guidance`。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于表单筛选和 `ship` 验证。执行者按 `confirmations` 核对项目配置。创建和发布请求采用 Harness 表单给出的字段。
+
+开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序。登记有变化时生成地图后复核。
 
 ```sh
-node scripts/harness.mjs map --format markdown > CAPABILITIES.md
-node scripts/harness.mjs validate --check-map
-node --test test/harness.test.mjs
-node --test test/lifecycle.test.mjs test/nsh-adapter.test.mjs
+node scripts/harness.mjs map --packs-dir .. --format markdown > CAPABILITIES.md
+node scripts/harness.mjs validate --packs-dir .. --check-map
+BIFANG_TEST_PACKS_DIR=.. node --test test/*.test.mjs
 ```
 
 涉及工作区生成的测试使用本机 Cargo 和 rustfmt。

@@ -1,4 +1,17 @@
 {
+  "harnessRepository": {
+    "url": "https://github.com/BFTools3666/bifang-harness",
+    "branch": "main"
+  },
+  "externalPacks": {
+    "go-server": { "url": "https://github.com/BFTools3666/bifang-skills-for-go-server", "branch": "main" },
+    "nsh": { "url": "https://github.com/BFTools3666/bifang-skills-for-nsh", "branch": "main" },
+    "plasmo-extension": { "url": "https://github.com/BFTools3666/bifang-skills-for-plasmo-extension", "branch": "main" },
+    "react": { "url": "https://github.com/BFTools3666/bifang-skills-for-react", "branch": "main" },
+    "react-web": { "url": "https://github.com/BFTools3666/bifang-skills-for-react-web", "branch": "main" },
+    "rust": { "url": "https://github.com/BFTools3666/bifang-skills-for-rust", "branch": "main" },
+    "tauri": { "url": "https://github.com/BFTools3666/bifang-skills-for-tauri", "branch": "main" }
+  },
   "roles": [
     {
       "id": "product-manager",
@@ -40,15 +53,17 @@
         {
           "id": "git.commits",
           "title": "Git 提交模板与消息验证",
+          "keywords": ["Git 管理", "仓库身份", "基线提交", "提交模板"],
           "phase": "prepare",
           "skill": ".agents/skills/desktop-configure-git-commits/SKILL.md"
         },
         {
           "id": "git.release",
           "title": "Git 源码发布与渠道引用",
+          "keywords": ["Git 管理", "发布分支", "标签", "远端推送"],
           "phase": "deliver",
           "skill": ".agents/skills/bifang-git-release/SKILL.md",
-          "requires": ["git.commits"]
+          "requires": ["git.commits", "workflow.forms", "workflow.stages", "workflow.version"]
         }
       ]
     },
@@ -64,6 +79,14 @@
           "skill": ".agents/skills/bifang-ui-foundation/SKILL.md"
         },
         {
+          "id": "ui.visual-design",
+          "title": "跨平台视觉与交互设计",
+          "phase": "prepare",
+          "keywords": ["Taste Skill", "taste-skill", "design-taste-frontend", "原生 GUI", "视觉设计", "交互原型"],
+          "skill": ".agents/skills/bifang-ui-visual-design/SKILL.md",
+          "requires": ["ui.foundation"]
+        },
+        {
           "id": "ui.identity",
           "title": "共用 Logo、应用身份与图标生成",
           "phase": "prepare",
@@ -74,6 +97,42 @@
           "title": "双语品牌与本地支持页资产",
           "phase": "prepare",
           "skill": ".agents/skills/bifang-ui-brand-support/SKILL.md"
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "id": "workflow",
+      "title": "Harness 表单、阶段与版本规则",
+      "capabilities": [
+        {
+          "id": "workflow.forms",
+          "title": "创建、发布和打包表单",
+          "phase": "prepare",
+          "keywords": ["初始化表单", "发布表单", "打包表单", "表单顺序"],
+          "skill": ".agents/skills/bifang-workflow-forms/SKILL.md"
+        },
+        {
+          "id": "workflow.workspace",
+          "title": "Workspace 创建、子项目与工程层升级",
+          "phase": "prepare",
+          "keywords": ["Workspace", "多项目", "子项目", "目录清单", "启动调试", "按需安装 Skill", "Harness 升级", "upgrade"],
+          "skill": ".agents/skills/bifang-workflow-workspace/SKILL.md",
+          "requires": ["workflow.forms"]
+        },
+        {
+          "id": "workflow.stages",
+          "title": "开发、测试与发布门禁",
+          "phase": "prepare",
+          "keywords": ["dev test beta release", "BIFANG_STAGE", "E2E", "语义审查", "推送前单元测试"],
+          "skill": ".agents/skills/bifang-workflow-stages/SKILL.md"
+        },
+        {
+          "id": "workflow.version",
+          "title": "项目版本与镜像一致性",
+          "phase": "prepare",
+          "keywords": ["版本管理", "版本镜像", "产品版本", "发布版本"],
+          "skill": ".agents/skills/bifang-workflow-version/SKILL.md"
         }
       ]
     }

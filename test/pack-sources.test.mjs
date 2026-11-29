@@ -1,0 +1,153 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { readPackRegistry } from '../scripts/catalog.mjs';
+
+const engine = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
+const registry = readPackRegistry();
+const aliases = ['http-service', 'api-contract', 'api-documentation', 'i18n', 'auth-session',
+  'access-control', 'write-recovery', 'event-stream'];
+
+function write(root, relative, bytes) {
+  const file = path.join(root, relative);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, bytes);
+}
+
+function fixture(t) {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-pack-sources-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const config = path.join(scratch, 'gitconfig');
+  const cache = path.join(scratch, 'cache');
+  const marker = path.join(scratch, 'hook-ran');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' };
+
+  function run(bin, args, settings = {}) {
+    return spawnSync(bin, args, { cwd: scratch, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, ...settings });
+  }
+  function git(...args) {
+    const result = run('git', args);
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  }
+  function commit(directory) {
+    git('-C', directory, 'add', '--all');
+    git('-C', directory, '-c', 'user.name=Skill Fixture', '-c', 'user.email=fixture@example.invalid',
+      'commit', '--quiet', '-m', 'Fixture snapshot');
+    return git('-C', directory, 'rev-parse', 'HEAD');
+  }
+  function engineRun(args, settings) {
+    const options = args.includes('--cache-dir') ? args : [...args, '--cache-dir', cache];
+    return run(process.execPath, [engine, ...options], settings);
+  }
+  function harness(...args) {
+    const result = engineRun(args);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  }
+  function worktree({ id }) {
+    return path.join(scratch, 'remotes', id);
+  }
+  function goHook(directory, version) {
+    write(directory, 'workspace.mjs', "import fs from 'node:fs';\n" +
+      "import path from 'node:path';\n" +
+      "fs.writeFileSync(" + JSON.stringify(marker) + ", 'hook imported');\n" +
+      "export function initialize({root}) { fs.writeFileSync(path.join(root, 'product.txt'), 'product'); }\n" +
+      "export function check() { return {status: " + JSON.stringify(version) + "}; }\n");
+  }
+
+  const initial = new Map();
+  for (const { id, url, branch } of registry) {
+    const directory = worktree({ id });
+    git('init', '--quiet', '--initial-branch=' + branch, directory);
+    git('config', '--file', config, '--add', 'url.' + pathToFileURL(directory).href + '.insteadOf', url);
+    const entries = id === 'react' ? aliases : [id === 'go-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
+    const capabilities = entries.map(name => {
+      const slug = id + '-' + name;
+      const skill = '.agents/skills/' + slug + '/SKILL.md';
+      const rustUrl = registry.find(repo => repo.id === 'rust').url + '/blob/main/.agents/skills/rust-core/SKILL.md';
+      const reference = id === 'go-server' ? '\n[Shared Rust Core](' + rustUrl + ')\n' : '';
+      write(directory, skill, '---\nname: ' + slug + '\ndescription: Use ' + slug + ' for this fixture.\n---\n# Skill\n' + reference);
+      return { id: id + '.' + name, title: slug, phase: id === 'rust' ? 'prepare' : 'implement', skill,
+        ...(id === 'go-server' ? { projectEntry: true, keywords: ['SQLite'], requires: ['rust.core'],
+          hooks: { initialize: 'workspace.mjs', check: 'workspace.mjs' } } : {}) };
+    });
+    write(directory, 'pack.json', JSON.stringify({ schemaVersion: 1, id, title: id, repository: { url, branch }, capabilities }));
+    if (id === 'go-server') goHook(directory, 'initial');
+    initial.set(id, commit(directory));
+  }
+  return { scratch, cache, marker, initial, harness, engineRun, env, commit, goHook, go: worktree({ id: 'go-server' }) };
+}
+
+test('registered Git sources sync atomically and projects keep using their adopted revisions', t => {
+  const { scratch, cache, marker, initial, harness, engineRun, env, commit, goHook, go } = fixture(t);
+  const root = path.join(scratch, 'sample_project');
+  const request = path.join(scratch, 'request.json');
+  write(scratch, 'request.json', JSON.stringify({
+    projectId: 'sample_project', nameZh: '夹具', nameEn: 'Fixture', owner: 'Tester', targetPlatforms: ['server'],
+  }));
+  assert.match(engineRun(['map']).stderr, /packs sync/u);
+  assert.ok(harness('packs', 'status').packs.every(pack => pack.status === 'missing'));
+  assert.equal(harness('packs', 'sync').sources.length, registry.length);
+  assert.ok(!fs.existsSync(marker), 'catalog validation must not run pack hooks');
+  assert.ok(harness('packs', 'status').packs.every(pack => pack.status === 'current'));
+  const matches = harness('discover', '--query', 'sqlite', '--pack', 'go-server').matches;
+  assert.deepEqual(matches.map(item => item.id), ['go-server.adapter']);
+
+  const created = harness('create', '--root', root, '--request', request, '--select', 'go-server.adapter', '--apply');
+  assert.equal(created.verified[0].status, 'initial');
+  assert.ok(fs.existsSync(marker));
+  const selection = path.join(root, '.harness/bifang/capabilities.json');
+  const selectionArgs = ['load', '--selection', selection];
+  const loadAdapter = steps => steps.find(step => step.id === 'go-server.adapter');
+  const first = loadAdapter(harness(...selectionArgs).steps);
+  assert.equal(first.source.commit, initial.get('go-server'));
+  assert.equal(first.source.url.includes('/blob/' + first.source.commit + '/'), true);
+  assert.equal(first.resources[0].url.includes('/blob/' + initial.get('rust') + '/'), true);
+  assert.ok(fs.existsSync(first.resources[0].file));
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(go, 'pack.json'), 'utf8'));
+  manifest.capabilities[0].requires = ['rust.missing'];
+  write(go, 'pack.json', JSON.stringify(manifest));
+  const invalid = commit(go);
+  let current = harness('packs', 'status').packs.find(pack => pack.id === 'go-server');
+  assert.equal(current.status, 'update-available');
+  assert.equal(current.latest, invalid);
+  assert.match(engineRun(['packs', 'sync']).stderr, /rust\.missing/u);
+  assert.equal(loadAdapter(harness('load', '--select', 'go-server.adapter').steps).source.commit, first.source.commit);
+  assert.deepEqual(fs.readdirSync(path.join(cache, 'snapshots')).filter(name => name.startsWith('.incoming-')), []);
+
+  manifest.capabilities[0].requires = ['rust.core'];
+  write(go, 'pack.json', JSON.stringify(manifest));
+  goHook(go, 'updated');
+  const latest = commit(go);
+  assert.equal(harness('packs', 'sync').sources.find(pack => pack.id === 'go-server').commit, latest);
+  current = harness('packs', 'status', '--root', root).packs.find(pack => pack.id === 'go-server');
+  assert.equal(current.status, 'update-available');
+  assert.equal(current.installed, first.source.commit);
+  assert.equal(loadAdapter(harness(...selectionArgs).steps).source.commit, first.source.commit);
+  assert.equal(harness('verify', '--root', root).evidence[0].status, 'initial');
+
+  const freshCache = ['--cache-dir', path.join(scratch, 'other-cache')];
+  assert.match(engineRun(['load', '--root', root, ...freshCache]).stderr, /packs restore/u);
+  assert.equal(harness('packs', 'restore', '--root', root, ...freshCache).status, 'restored');
+  assert.equal(loadAdapter(harness('load', '--root', root, ...freshCache).steps).source.commit, first.source.commit);
+  assert.match(engineRun(['map', ...freshCache]).stderr, /packs sync/u);
+  const offline = { env: { ...env, GIT_ALLOW_PROTOCOL: '' } };
+  assert.equal(engineRun(['packs', 'status'], offline).status, 1);
+  assert.equal(engineRun(['load', '--select', 'go-server.adapter'], offline).status, 0);
+
+  const upgrade = harness('upgrade', '--root', root);
+  assert.deepEqual(upgrade.packUpdates.map(({ id, before, after }) => [id, before, after]),
+    [['go-server', first.source.commit, latest]]);
+  const applied = harness('upgrade', '--root', root, '--apply', upgrade.sha256);
+  assert.equal(applied.status, 'applied');
+  assert.equal(applied.verification.adapters[0].status, 'updated');
+  assert.equal(applied.verification.inventorySha256, upgrade.after);
+  assert.equal(harness('verify', '--root', root).evidence[0].status, 'updated');
+  assert.equal(fs.readFileSync(path.join(root, 'product.txt'), 'utf8'), 'product');
+});

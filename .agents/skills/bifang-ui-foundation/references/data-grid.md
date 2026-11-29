@@ -2,7 +2,7 @@
 
 `standard_id = data-grid-v1`
 
-匹配所有图形 GUI 中按行列浏览重复记录的数据网格，先遵守 [UI 基座](ui-foundation.md)。本标准定义跨框架可观察行为；有框架专用表格时叠加对应组件标准。它不要求无列表的中性 GUI 预建网格、数据源或业务动作。
+匹配所有图形 GUI 中按行列浏览重复记录的数据网格，先遵守 [UI 基座](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/ui-foundation.md)。本标准定义跨框架可观察行为；有框架专用表格时叠加对应组件标准。它不要求无列表的中性 GUI 预建网格、数据源或业务动作。
 
 ## 密度、排版与回流
 

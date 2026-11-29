@@ -68,5 +68,11 @@ export function writeTree(root, files) {
 export async function hook(step, action) {
   const module = await import(pathToFileURL(step.hooks[action]).href);
   if (typeof module[action] !== 'function') throw new Error(step.id + ' 缺少 ' + action + ' hook');
-  return module[action];
+  return context => module[action]({ ...context, skillResource(id, relative) {
+    const source = context.plan.steps.find(item => item.id === id);
+    if (!source) throw new Error(step.id + ' 的能力计划缺少 ' + id);
+    const file = ordinaryPath(path.dirname(source.skill), relative);
+    if (!fs.lstatSync(file).isFile()) throw new Error(id + ' 的资源应为普通文件：' + relative);
+    return pathToFileURL(file);
+  } });
 }

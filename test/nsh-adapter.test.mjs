@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { hook } from '../scripts/lifecycle-io.mjs';
+import { planSelection } from '../scripts/selection.mjs';
+import { engineArgs, engineFile as engine, resource, testCatalog } from './workspace.mjs';
 
-const engine = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
-const adapter = fileURLToPath(new URL('../../bifang-skills-for-nsh/.agents/skills/desktop-add-nsh-adapter/scripts/add_nsh_adapter.mjs', import.meta.url));
-const template = fileURLToPath(new URL('../../bifang-skills-for-rust/.agents/skills/bifang-rust-core/assets/core-workspace/', import.meta.url));
-const coreAudit = fileURLToPath(new URL('../../bifang-skills-for-rust/.agents/skills/bifang-rust-core-review/scripts/check_core_first.mjs', import.meta.url));
+const adapter = resource('nsh.adapter', 'scripts/add_nsh_adapter.mjs');
+const template = resource('rust.core', 'assets/core-workspace');
+const coreAudit = resource('rust.core-review', 'scripts/check_core_first.mjs');
 const localHelpers = '.agents/skills/desktop-add-nsh-adapter/scripts/';
 const identity = {
   projectId: 'example_tool', nameZh: '示例工具', nameEn: 'Example Tool', owner: 'Fixture Owner',
@@ -32,7 +33,8 @@ function fixture(t, targetPlatforms, selections) {
   const options = path.join(scratch, 'options.json');
   const plan = path.join(scratch, 'plan.json');
   fs.writeFileSync(options, JSON.stringify({ ...identity, targetPlatforms }));
-  fs.writeFileSync(plan, execute(process.execPath, [engine, 'plan', ...selections.flatMap(id => ['--select', id])], root));
+  const chosen = selections.flatMap(id => ['--select', id]);
+  fs.writeFileSync(plan, execute(process.execPath, [engine, ...engineArgs(['plan', ...chosen])], root));
   const args = [adapter, '--root', root, '--options', options, '--plan', plan];
   return { root, cargo, args };
 }
@@ -41,9 +43,10 @@ function read(root, leaf) {
   return fs.readFileSync(path.join(root, leaf), 'utf8');
 }
 
-test('a full Harness plan wires a real desktop and Web Mixed workspace', t => {
-  const { root, cargo, args } = fixture(t, ['macos', 'web'],
-    ['nsh.desktop', 'nsh.web', 'nsh.single-instance', 'nsh.deep-link']);
+test('a full Harness plan wires a real desktop and Web Mixed workspace', async t => {
+  const host = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform];
+  const chosen = ['nsh.desktop', 'nsh.web', 'nsh.single-instance', 'nsh.deep-link'];
+  const { root, cargo, args } = fixture(t, [host ?? 'macos', 'web'], chosen);
   const core = read(root, 'example_tool_core/src/lib.rs');
   const result = JSON.parse(execute(process.execPath, args, root));
   assert.deepEqual(result.nshTargets, ['desktop', 'web']);
@@ -77,6 +80,18 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', t => {
   });
   assert.match(runner.stderr, /Rust 定向测试要求/u);
   assert.ok(fs.existsSync(path.join(root, '.agents/skills/nsh/LICENSE-APACHE')));
+
+  if (host) {
+    const catalog = testCatalog();
+    const plan = planSelection(catalog, chosen);
+    const ship = await hook(catalog.capabilities.get('nsh.package'), 'ship');
+    for (const [stage, prefix] of [['beta', 'nsh-beta-'], ['release', 'nsh-']]) {
+      const route = await ship({ root, target: host, version: '0.1.0', plan, stage });
+      assert.equal(route.artifact, path.join(root, 'release', prefix + '0.1.0-' + host));
+      assert.equal(route.output, route.artifact);
+      assert.equal(route.args.at(-1), route.artifact);
+    }
+  }
 
   const appliedCargo = fs.readFileSync(cargo, 'utf8');
   const retry = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
