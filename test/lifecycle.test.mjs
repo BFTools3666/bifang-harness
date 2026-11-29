@@ -252,7 +252,9 @@ test('a combined release uses each adapter version and operations runs the selec
 
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {
   const plugins = ['tauri.single-instance', 'tauri.deep-link'];
-  const { root, scratch, createArgs } = fixture(t, 'sample_tauri', ...plugins, 'tauri.list-view');
+  const { root, scratch, request, createArgs } = fixture(t, 'sample_tauri', ...plugins, 'tauri.list-view');
+  const project = JSON.parse(fs.readFileSync(request, 'utf8'));
+  fs.writeFileSync(request, JSON.stringify({ ...project, targetPlatforms: ['macos', 'linux'] }));
   const packs = standalonePacks(scratch, 'tauri', 'rust', 'react');
   const preview = engine(root, 'create', ...packs, ...createArgs);
   assert.equal(preview.status, 'preview');
@@ -267,11 +269,13 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   assert.equal(engine(root, 'verify', ...packs).inventorySha256, preview.inventorySha256);
   const cargoManifest = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
   const frontendManifest = JSON.parse(fs.readFileSync(path.join(root, 'sample_tauri_gui/package.json'), 'utf8'));
+  const tauriConfig = JSON.parse(fs.readFileSync(path.join(root, 'sample_tauri_gui/src-tauri/tauri.conf.json'), 'utf8'));
   assert.match(cargoManifest, /^rust-version = "1\.100\.0"$/mu);
   assert.match(cargoManifest, /^tauri = "~2\.13\.0"$/mu);
   assert.match(cargoManifest, /^tauri-plugin-dialog = \{ version = "2\.8\.4", default-features = false, features = \["xdg-portal"\] \}$/mu);
   assert.equal(frontendManifest.dependencies['@tauri-apps/api'], '>=2.13.0 <2.14.0');
   assert.equal(frontendManifest.devDependencies['@tauri-apps/cli'], '>=2.13.0 <2.14.0');
+  assert.deepEqual(tauriConfig.bundle.linux.deb.depends, ['xdg-desktop-portal', 'zenity']);
   assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link: enabled$/mu);
   const native = fs.readFileSync(path.join(root, 'sample_tauri_gui/src-tauri/src/lib.rs'), 'utf8');
   assert.match(native, /sample_tauri_core::scaffold_status\(\)/u);
