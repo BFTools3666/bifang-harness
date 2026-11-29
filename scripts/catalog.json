@@ -1,0 +1,82 @@
+{
+  "roles": [
+    {
+      "id": "product-manager",
+      "title": "产品经理",
+      "skill": ".agents/skills/bifang-role-product-manager/SKILL.md"
+    },
+    {
+      "id": "designer",
+      "title": "设计人员",
+      "skill": ".agents/skills/bifang-role-designer/SKILL.md"
+    },
+    {
+      "id": "project-manager",
+      "title": "项目经理",
+      "skill": ".agents/skills/bifang-role-project-manager/SKILL.md"
+    },
+    {
+      "id": "developer",
+      "title": "开发人员",
+      "skill": ".agents/skills/bifang-role-developer/SKILL.md"
+    },
+    {
+      "id": "tester",
+      "title": "测试人员",
+      "skill": ".agents/skills/bifang-role-tester/SKILL.md"
+    },
+    {
+      "id": "operations",
+      "title": "运维人员",
+      "skill": ".agents/skills/bifang-role-operations/SKILL.md"
+    }
+  ],
+  "builtInPacks": [
+    {
+      "schemaVersion": 1,
+      "id": "git",
+      "title": "Git 工程流程",
+      "capabilities": [
+        {
+          "id": "git.commits",
+          "title": "Git 提交模板与消息验证",
+          "phase": "prepare",
+          "skill": ".agents/skills/desktop-configure-git-commits/SKILL.md"
+        },
+        {
+          "id": "git.release",
+          "title": "Git 源码发布与渠道引用",
+          "phase": "deliver",
+          "skill": ".agents/skills/bifang-git-release/SKILL.md",
+          "requires": ["git.commits"]
+        }
+      ]
+    },
+    {
+      "schemaVersion": 1,
+      "id": "ui",
+      "title": "共用 UI 规范与品牌资产",
+      "capabilities": [
+        {
+          "id": "ui.foundation",
+          "title": "跨框架界面基座与数据网格",
+          "phase": "prepare",
+          "skill": ".agents/skills/bifang-ui-foundation/SKILL.md"
+        },
+        {
+          "id": "ui.identity",
+          "title": "共用 Logo、应用身份与图标生成",
+          "phase": "prepare",
+          "skill": ".agents/skills/bifang-ui-identity/SKILL.md"
+        },
+        {
+          "id": "ui.brand-support",
+          "title": "双语品牌与本地支持页资产",
+          "phase": "prepare",
+          "skill": ".agents/skills/bifang-ui-brand-support/SKILL.md"
+        }
+      ]
+    }
+  ],
+  "disabledPacks": ["cli", "mantine", "mcp", "rust"]
+}

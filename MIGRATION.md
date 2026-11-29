@@ -1,0 +1,44 @@
+# 提取范围
+
+能力与模板源自同一工作区的 `agent-first-harness-template` 提交 `01977a7`。提取后按照能力所属项目维护文件。原有 Skill 的入口名在仍适用时保留。
+
+| 旧模板来源 | 提取结果 |
+| --- | --- |
+| Harness 工程方法、实施及交付流程 | [入口](AGENTS.md) 与 [工作流程](WORKFLOWS.md) |
+| Tauri 适配器、插件 Skill、前端基线、支持页、结构验收 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) |
+| NSH Mixed、运行时、目标模板和随附官方 Skills | [bifang-skills-for-nsh](https://github.com/BFTools3666/bifang-skills-for-nsh) |
+| Rust 工程骨架、Cargo 依赖、文件与进程、边界检查 | `bifang-skills-for-tauri` 与 `bifang-skills-for-nsh` 各自维护 |
+| Rust CLI 的接口、样板、MCP stdio 工具合同 | 暂停加载，源码见 [deferred](deferred/README.md) |
+| Mantine 桌面列表与表格样板、指南和测试 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) 的 `tauri.list-view` |
+| 跨框架 UI 标准、应用身份、Logo 与图标生成、品牌资料 | Harness 内置的 `ui.*` |
+| Git 本地身份、提交模板与发布操作 | Harness 内置的 `git.*` |
+
+Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提交](https://github.com/BFTools3666/bifang-web-extension-harness-template/tree/ba9f7d1be6b33c6f6b80e172f24cd6b3ae8114c1)。
+
+| 来源 | 提取结果 |
+| --- | --- |
+| React、Vite、Mantine、列表，以及可供两种前端复用的 HTTP、接口、会话和 i18n | [bifang-skills-for-react-web](https://github.com/BFTools3666/bifang-skills-for-react-web)，列表通过 `react-web.list-view` 加载 |
+| Plasmo、Chrome MV3、Firefox MV2、扩展存储、兼容审查和 ZIP | [bifang-skills-for-plasmo-extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension) |
+| Go、Gin、基础设施选型、GraphQL、持久化、测试与交付 | [bifang-skills-for-go-server](https://github.com/BFTools3666/bifang-skills-for-go-server) |
+
+三个适配器各自可创建，也可在同一项目组合。需求、根目录策略、受管层和源码发布使用同一套 Harness 流程；宿主模板和构建打包由包内接线负责。旧模板的业务组合按当前项目的领域需求单独接入。源快照与选型范围见各包 README。
+
+通用初始化、按选择裁剪、下游工程层升级、源码发布及后续交付已接到 [生命周期入口](README.md#下游生命周期)。创建和升级读取同一份能力计划。已有选择中的 `git.*` 和 `ui.*` ID 可继续读取。此前未选 Git 的项目可通过 `upgrade` 补齐受管 Git Skill。双语更新日志继续使用继承的 schema 2 校验。
+
+独立项目用 `upgrade --adopt` 接入时，先对照自身 Cargo 和适配器配置核对能力，审阅新增的 `.harness/bifang/`，再按需要由项目入口链接到其中的能力地图。老模板的所有权清单、产品源码及历史发布记录继续由该项目保存。兼容性有差异的产品需沿自身迁移流程处理，接入命令会报告不匹配项。
+
+现有的自动创建接线覆盖 Tauri 固定基线、单实例和受限深链接，以及 NSH Mixed 已支持的目标和中性桌面选项。Tauri 其余可选能力仍由各自 Skill 接线。各端的打包指南和指引表单随适配器装入下游。桌面的 `ship` 路由按所选端的表单确认适用目标，其他打包路线、专项签名和完整验收沿用对应端的指南和产品配置。
+
+## 将已有项目选择带入新入口
+
+| 项目事实 | 能力选择 |
+| --- | --- |
+| Cargo `interfaces` 包含 `cli` 或 `mcp` | 对应适配器已暂停加载 |
+| Cargo `interfaces` 包含 `gui`，框架为 Tauri 或历史缺省 | `tauri.adapter`，加已启用的桌面选项 |
+| Cargo `interfaces` 为顶层 `nsh` | 按 `nsh-targets` 选 `nsh.desktop`、`nsh.mobile`、`nsh.web`、`nsh.tui` |
+| 桌面 profile 中的 `single_instance`、`deep_link` | 选择对应宿主的 `.single-instance`、`.deep-link` |
+| Vite React Web 成员 | `react-web.adapter` |
+| Plasmo Extension 成员 | `plasmo-extension.adapter` |
+| Go/Gin 服务成员 | `go-server.adapter` |
+
+以 [能力地图](CAPABILITIES.md) 复核其他桌面选项。Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，初始生成的自启、通知和全局快捷键按原基线关闭。新项目用完整能力计划推导 profile；既有项目先审阅原配置再迁移选项。

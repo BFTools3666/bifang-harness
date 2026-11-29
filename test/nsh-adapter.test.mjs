@@ -1,0 +1,96 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const engine = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
+const adapter = fileURLToPath(new URL('../../bifang-skills-for-nsh/.agents/skills/desktop-add-nsh-adapter/scripts/add_nsh_adapter.mjs', import.meta.url));
+const template = fileURLToPath(new URL('../../bifang-skills-for-nsh/.agents/skills/bifang-nsh-rust-core/assets/core-workspace/', import.meta.url));
+const coreAudit = fileURLToPath(new URL('../../bifang-skills-for-nsh/.agents/skills/bifang-nsh-core-review/scripts/check_core_first.mjs', import.meta.url));
+const localHelpers = '.agents/skills/desktop-add-nsh-adapter/scripts/';
+const identity = {
+  projectId: 'example_tool', nameZh: '示例工具', nameEn: 'Example Tool', owner: 'Fixture Owner',
+};
+
+function execute(command, args, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+  assert.equal(result.status, 0, result.stderr || result.error?.message);
+  return result.stdout;
+}
+
+function fixture(t, targetPlatforms, selections) {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-adapter-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const root = path.join(scratch, 'application');
+  fs.cpSync(template, root, { recursive: true });
+  const cargo = path.join(root, 'Cargo.toml');
+  fs.writeFileSync(cargo, fs.readFileSync(cargo, 'utf8').replace('target-platforms = []',
+    'target-platforms = ' + JSON.stringify(targetPlatforms)));
+  const options = path.join(scratch, 'options.json');
+  const plan = path.join(scratch, 'plan.json');
+  fs.writeFileSync(options, JSON.stringify({ ...identity, targetPlatforms }));
+  fs.writeFileSync(plan, execute(process.execPath, [engine, 'plan', ...selections.flatMap(id => ['--select', id])], root));
+  const args = [adapter, '--root', root, '--options', options, '--plan', plan];
+  return { root, cargo, args };
+}
+
+function read(root, leaf) {
+  return fs.readFileSync(path.join(root, leaf), 'utf8');
+}
+
+test('a full Harness plan wires a real desktop and Web Mixed workspace', t => {
+  const { root, cargo, args } = fixture(t, ['macos', 'web'],
+    ['nsh.desktop', 'nsh.web', 'nsh.single-instance', 'nsh.deep-link']);
+  const core = read(root, 'example_tool_core/src/lib.rs');
+  const result = JSON.parse(execute(process.execPath, args, root));
+  assert.deepEqual(result.nshTargets, ['desktop', 'web']);
+  assert.equal(result.corePreserved, true);
+  assert.equal(read(root, 'example_tool_core/src/lib.rs'), core);
+
+  const config = JSON.parse(read(root, 'example_tool_nsh/nsh.json'));
+  assert.equal(config.singleInstance, true);
+  assert.deepEqual(config.schemes, ['app-example-tool']);
+  assert.equal(config.application.quitMode, 'lastWindowClosed');
+  assert.match(read(root, 'example_tool_nsh/App.tsx'), /platform\.idiom|App\.shared/u);
+  assert.match(read(root, 'example_tool_nsh/desktop.tsx'), /app-example-tool:\/\/restore/u);
+  assert.match(read(root, 'docs/GUI_APP_PROFILE.md'), /^system_tray: disabled$/mu);
+
+  const cargoMetadata = JSON.parse(execute('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1'], root));
+  const facts = cargoMetadata.metadata['agent-first-harness'];
+  assert.deepEqual(facts.interfaces, ['nsh']);
+  assert.deepEqual(facts['nsh-targets'], result.nshTargets);
+  assert.ok(cargoMetadata.packages.some(pkg => pkg.name === 'example_tool_nsh'));
+  assert.equal(JSON.parse(execute(process.execPath, [coreAudit, '--workspace-root', root, '--json'], root)).ok, true);
+
+  const { scripts } = JSON.parse(read(root, 'package.json'));
+  for (const command of Object.values(scripts)) {
+    const match = /^node (\S+)/u.exec(command);
+    assert.ok(match, command);
+    assert.ok(fs.existsSync(path.join(root, match[1])), command);
+  }
+  const runner = spawnSync(process.execPath, [path.join(root, localHelpers, 'run_scoped_tests.mjs'), 'rust'], {
+    cwd: root, encoding: 'utf8',
+  });
+  assert.match(runner.stderr, /Rust 定向测试要求/u);
+  assert.ok(fs.existsSync(path.join(root, '.agents/skills/nsh/LICENSE-APACHE')));
+
+  const appliedCargo = fs.readFileSync(cargo, 'utf8');
+  const retry = spawnSync(process.execPath, args, { cwd: root, encoding: 'utf8' });
+  assert.notEqual(retry.status, 0);
+  assert.match(retry.stderr, /requires matching core-only workspace/u);
+  assert.equal(fs.readFileSync(cargo, 'utf8'), appliedCargo);
+});
+
+test('a Web-only plan leaves desktop profile, code and protocol absent', t => {
+  const { root, args } = fixture(t, ['web'], ['nsh.web']);
+  const result = JSON.parse(execute(process.execPath, args, root));
+  assert.deepEqual(result.nshTargets, ['web']);
+  const app = JSON.parse(read(root, 'example_tool_nsh/nsh.json'));
+  for (const key of ['singleInstance', 'schemes', 'application', 'window']) assert.ok(!Object.hasOwn(app, key));
+  for (const file of ['docs/GUI_APP_PROFILE.md', 'example_tool_nsh/desktop.tsx']) {
+    assert.ok(!fs.existsSync(path.join(root, file)), file);
+  }
+});

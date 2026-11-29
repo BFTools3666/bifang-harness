@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "mcp",
+  "title": "MCP",
+  "capabilities": [
+    {
+      "id": "mcp.adapter",
+      "title": "Rust stdio MCP 适配器",
+      "phase": "implement",
+      "skill": ".agents/skills/desktop-add-mcp-adapter/SKILL.md",
+      "requires": [
+        "rust.core",
+        "rust.dependency-review"
+      ],
+      "projectEntry": true
+    }
+  ]
+}

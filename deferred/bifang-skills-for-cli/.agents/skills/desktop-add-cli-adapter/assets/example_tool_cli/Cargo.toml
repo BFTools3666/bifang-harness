@@ -1,0 +1,21 @@
+[package]
+name = "example_tool_cli"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "新初始化项目的轻量中性脚手架 CLI"
+
+[[bin]]
+name = "example_tool_cli"
+path = "src/main.rs"
+
+[dependencies]
+clap.workspace = true
+example_tool_core.workspace = true
+jiff.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+
+[dev-dependencies]
+assert_cmd.workspace = true

@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "id": "cli",
+  "title": "CLI",
+  "capabilities": [
+    {
+      "id": "cli.adapter",
+      "title": "Rust CLI 适配器",
+      "phase": "implement",
+      "skill": ".agents/skills/desktop-add-cli-adapter/SKILL.md",
+      "requires": [
+        "rust.core",
+        "rust.dependency-review"
+      ],
+      "projectEntry": true
+    },
+    {
+      "id": "cli.package",
+      "title": "Rust CLI 制品打包",
+      "phase": "deliver",
+      "skill": ".agents/skills/bifang-package-rust-cli/SKILL.md",
+      "requires": [
+        "cli.adapter"
+      ]
+    }
+  ]
+}

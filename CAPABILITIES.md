@@ -1,0 +1,123 @@
+# 能力地图
+
+本页由 `node scripts/harness.mjs map --format markdown` 生成。
+项目适配器默认带入 `git.commits`、`git.release` 和 `ui.identity`。各端的打包能力随适配器加载。
+“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查。
+
+## 角色
+
+按 [角色与工作流程](WORKFLOWS.md) 使用 `load --role <ID>` 读取当前角色。
+
+| 角色 ID | Skill |
+| --- | --- |
+| `product-manager` | [产品经理](.agents/skills/bifang-role-product-manager/SKILL.md) |
+| `designer` | [设计人员](.agents/skills/bifang-role-designer/SKILL.md) |
+| `project-manager` | [项目经理](.agents/skills/bifang-role-project-manager/SKILL.md) |
+| `developer` | [开发人员](.agents/skills/bifang-role-developer/SKILL.md) |
+| `tester` | [测试人员](.agents/skills/bifang-role-tester/SKILL.md) |
+| `operations` | [运维人员](.agents/skills/bifang-role-operations/SKILL.md) |
+
+## Git 工程流程
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `git.commits` | [Git 提交模板与消息验证](.agents/skills/desktop-configure-git-commits/SKILL.md) | 准备 | — | — | — | — |
+| `git.release` | [Git 源码发布与渠道引用](.agents/skills/bifang-git-release/SKILL.md) | 交付 | `git.commits` | — | — | — |
+
+## [Go Server](https://github.com/BFTools3666/bifang-skills-for-go-server)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `go-server.adapter` | [Go Server 项目适配器](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-service/SKILL.md) | 实施 | — | `go-server.package` | — | — |
+| `go-server.local-build` | [编译 Go 本地制品](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-build-local/SKILL.md) | 交付 | `go-server.adapter` | — | — | — |
+| `go-server.test` | [Go 服务行为与联调验证](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-test-service/SKILL.md) | 验证 | `go-server.adapter` | — | — | — |
+| `go-server.graphql` | [Go GraphQL 查询与 REST 边界](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-graphql/SKILL.md) | 实施 | `go-server.adapter` | `go-server.test` | — | — |
+| `go-server.persistence` | [Go 数据库与仓储](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-persistence/SKILL.md) | 实施 | `go-server.adapter` | — | — | — |
+| `go-server.file-operations` | [Go 文件操作](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-file-operations/SKILL.md) | 实施 | `go-server.adapter` | — | — | — |
+| `go-server.external-command` | [Go 外部进程](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-external-command/SKILL.md) | 实施 | `go-server.adapter` | — | — | — |
+| `go-server.email-verification` | [Go 邮箱验证码与真实投递](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-verification/SKILL.md) | 实施 | `go-server.adapter` | — | — | — |
+| `go-server.package` | [配置并打包 Go 服务](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-configure-release/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-configure-release/references/package-form.json) | 交付 | `go-server.adapter` | — | — | — |
+
+## [NSH](https://github.com/BFTools3666/bifang-skills-for-nsh)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `nsh.rust-core` | [NSH Rust 工作区与核心 crate](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-rust-core/SKILL.md) | 准备 | — | — | — | `tauri.rust-core` |
+| `nsh.file-operations` | [文件读写与数据保留](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-file-operations/SKILL.md) | 实施 | `nsh.rust-core` | — | — | — |
+| `nsh.external-process` | [受限外部进程](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-external-process/SKILL.md) | 实施 | `nsh.rust-core` | — | — | — |
+| `nsh.dependency-review` | [Cargo 依赖与锁文件准入](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-dependency-review/SKILL.md) | 准备 | `nsh.rust-core` | — | — | — |
+| `nsh.core-review` | [Core 与适配器边界审查](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-core-review/SKILL.md) | 验证 | `nsh.rust-core`、`nsh.dependency-review` | — | — | — |
+| `nsh.develop` | [NSH 官方开发 Skill](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-add-nsh-adapter/assets/vendor/nsh/SKILL.md) | 准备 | — | — | — | — |
+| `nsh.design` | [NSH 官方设计指南](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-add-nsh-adapter/assets/vendor/nsh-design-guides/SKILL.md) | 准备 | — | — | — | — |
+| `nsh.adapter` | [NSH Mixed 适配器生成器](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-add-nsh-adapter/SKILL.md) | 实施 | `nsh.rust-core`、`nsh.develop` | `nsh.package` | — | `tauri.adapter` |
+| `nsh.desktop` | [NSH 桌面与多窗口](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-desktop/SKILL.md) | 实施 | `nsh.adapter`、`nsh.design`、`ui.foundation`、`ui.identity` | — | — | — |
+| `nsh.mobile` | [NSH 移动端与安全区](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-mobile/SKILL.md) | 实施 | `nsh.adapter`、`nsh.design`、`ui.foundation` | — | — | — |
+| `nsh.web` | [NSH 浏览器目标](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-web/SKILL.md) | 实施 | `nsh.adapter`、`nsh.design`、`ui.foundation` | — | — | — |
+| `nsh.tui` | [NSH 终端视图](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-tui/SKILL.md) | 实施 | `nsh.adapter` | — | — | — |
+| `nsh.tray` | [NSH 托盘与关闭隐藏](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-tray/SKILL.md) | 实施 | — | — | `nsh.desktop` | — |
+| `nsh.single-instance` | [NSH 单实例与打开已有窗口](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-single-instance/SKILL.md) | 实施 | — | — | `nsh.desktop` | — |
+| `nsh.deep-link` | [NSH 恢复主窗口的 URL Scheme](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-deep-link/SKILL.md) | 实施 | — | — | `nsh.single-instance` | — |
+| `nsh.about` | [NSH 关于页与嵌入式更新日志](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-about/SKILL.md) | 实施 | `ui.brand-support` | — | `nsh.desktop` | — |
+| `nsh.sponsor` | [NSH 本地赞助页与媒体](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-sponsor/SKILL.md) | 实施 | `ui.brand-support` | — | `nsh.desktop` | — |
+| `nsh.verify` | [NSH 按目标运行验证](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-test-nsh-initialization-e2e/SKILL.md) | 验证 | `nsh.adapter` | — | — | — |
+| `nsh.package` | [NSH 针对目标打包](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-package-nsh/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-package-nsh/references/package-form.json) | 交付 | `nsh.adapter` | — | — | — |
+
+## [Plasmo Extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `plasmo-extension.adapter` | [Plasmo Extension 项目适配器](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/bifang-plasmo-extension-app/SKILL.md) | 实施 | `ui.identity` | `plasmo-extension.compatibility`、`plasmo-extension.package` | — | — |
+| `plasmo-extension.compatibility` | [Chrome MV3 与 Firefox MV2 兼容性](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/web-review-extension-compatibility/SKILL.md) | 验证 | `plasmo-extension.adapter` | — | — | — |
+| `plasmo-extension.browser-storage` | [浏览器与扩展存储](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/web-implement-browser-storage/SKILL.md) | 实施 | — | — | — | — |
+| `plasmo-extension.package` | [打包 Plasmo 浏览器扩展](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/bifang-package-plasmo-extension/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/bifang-package-plasmo-extension/references/package-form.json) | 交付 | `plasmo-extension.adapter` | — | — | — |
+
+## [React Web](https://github.com/BFTools3666/bifang-skills-for-react-web)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `react-web.adapter` | [React Web 项目适配器](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-react-web-app/SKILL.md) | 实施 | `ui.identity` | `react-web.build` | — | — |
+| `react-web.http-service` | [真实 HTTP 服务接线](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-connect-http-service/SKILL.md) | 实施 | `react-web.api-contract` | — | — | — |
+| `react-web.api-contract` | [REST / GraphQL 契约核对](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-review-api-contract/SKILL.md) | 准备 | — | — | — | — |
+| `react-web.api-documentation` | [导出 API 与业务文档](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-document-api/SKILL.md) | 交付 | `react-web.api-contract` | — | — | — |
+| `react-web.i18n` | [提取 React 国际化文案](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-extract-i18n-strings/SKILL.md) | 实施 | — | — | — | — |
+| `react-web.list-view` | [React Web 列表与表格](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-list-view/SKILL.md) | 实施 | `react-web.adapter`、`react-web.api-contract`、`ui.foundation` | — | — | — |
+| `react-web.auth-session` | [前端身份会话](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-auth-session/SKILL.md) | 实施 | `react-web.api-contract` | — | — | — |
+| `react-web.access-control` | [前端访问控制](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-access-control/SKILL.md) | 实施 | `react-web.api-contract` | — | — | — |
+| `react-web.write-recovery` | [前端写操作恢复](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-write-recovery/SKILL.md) | 实施 | `react-web.api-contract` | — | — | — |
+| `react-web.event-stream` | [前端事件流](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-event-stream/SKILL.md) | 实施 | `react-web.api-contract` | — | — | — |
+| `react-web.build` | [构建 Vite Web 静态制品](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/references/package-form.json) | 交付 | `react-web.adapter` | — | — | — |
+
+## [Tauri](https://github.com/BFTools3666/bifang-skills-for-tauri)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `tauri.rust-core` | [Tauri Rust 工作区与核心 crate](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-rust-core/SKILL.md) | 准备 | — | — | — | — |
+| `tauri.file-operations` | [文件读写与数据保留](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-file-operations/SKILL.md) | 实施 | `tauri.rust-core` | — | — | — |
+| `tauri.external-process` | [受限外部进程](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-external-process/SKILL.md) | 实施 | `tauri.rust-core` | — | — | — |
+| `tauri.dependency-review` | [Cargo 依赖与锁文件准入](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-dependency-review/SKILL.md) | 准备 | `tauri.rust-core` | — | — | — |
+| `tauri.core-review` | [Core 与适配器边界审查](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-core-review/SKILL.md) | 验证 | `tauri.rust-core`、`tauri.dependency-review` | — | — | — |
+| `tauri.adapter` | [Tauri 2 桌面适配器](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-adapter/SKILL.md) | 实施 | `tauri.rust-core`、`ui.foundation`、`ui.identity`、`tauri.dependency-review` | `tauri.system-locale`、`tauri.window-state`、`tauri.dialog`、`tauri.support-surfaces`、`tauri.package` | — | — |
+| `tauri.system-locale` | [系统语言探测](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-system-locale/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.window-state` | [窗口状态恢复](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-window-state/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.dialog` | [系统对话框](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-dialog/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.single-instance` | [单实例与主窗口恢复](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-single-instance/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.deep-link` | [恢复主窗口的深链接](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-deep-link/SKILL.md) | 实施 | `tauri.adapter` | — | `tauri.single-instance` | — |
+| `tauri.system-tray` | [托盘与关闭隐藏](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-system-tray/SKILL.md) | 实施 | `tauri.adapter`、`tauri.system-locale` | — | — | — |
+| `tauri.system-notifications` | [系统通知](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-system-notifications/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.autostart` | [开机自启](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-autostart/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.global-shortcut` | [全局快捷键](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-add-gui-global-shortcut/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.support-surfaces` | [标题、侧栏、设置与本地支持界面](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-prepare-gui-support-surfaces/SKILL.md) | 实施 | `tauri.adapter`、`ui.brand-support` | — | — | — |
+| `tauri.about` | [关于页与离线更新日志](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-about/SKILL.md) | 实施 | `tauri.support-surfaces` | — | — | — |
+| `tauri.sponsor` | [本地赞助页与媒体](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-sponsor/SKILL.md) | 实施 | `tauri.support-surfaces` | — | — | — |
+| `tauri.list-view` | [Tauri Mantine 列表与表格](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-implement-list-view/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.i18n` | [React 与 Rust 用户文案国际化](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-extract-i18n-strings/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.verify` | [Tauri 桌面接线与真实启动验证](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-test-gui-initialization-e2e/SKILL.md) | 验证 | `tauri.adapter` | — | — | — |
+| `tauri.package` | [Tauri 本机安装包](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-build-tauri-local-install/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-build-tauri-local-install/references/package-form.json) | 交付 | `tauri.adapter` | — | — | — |
+
+## 共用 UI 规范与品牌资产
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `ui.foundation` | [跨框架界面基座与数据网格](.agents/skills/bifang-ui-foundation/SKILL.md) | 准备 | — | — | — | — |
+| `ui.identity` | [共用 Logo、应用身份与图标生成](.agents/skills/bifang-ui-identity/SKILL.md) | 准备 | — | — | — | — |
+| `ui.brand-support` | [双语品牌与本地支持页资产](.agents/skills/bifang-ui-brand-support/SKILL.md) | 准备 | — | — | — | — |

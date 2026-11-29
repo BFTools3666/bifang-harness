@@ -1,0 +1,72 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+
+export const jsonBytes = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
+export const sha256 = value => createHash('sha256').update(value).digest('hex');
+export const digest = value => sha256(jsonBytes(value));
+
+export function relativeInside(root, file) {
+  const relative = path.relative(root, file);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+export function ordinaryPath(root, relative) {
+  const file = path.resolve(root, relative);
+  if (!relativeInside(root, file)) throw new Error('超出项目根目录：' + relative);
+  const parts = path.relative(root, file).split(path.sep).filter(Boolean);
+  let current = root;
+  for (const part of parts) {
+    current = path.join(current, part);
+    const entry = fs.lstatSync(current, { throwIfNoEntry: false });
+    if (entry?.isSymbolicLink()) throw new Error('拒绝符号链接：' + current);
+  }
+  return file;
+}
+
+export function projectRoot(input, allowMissing = false) {
+  if (typeof input !== 'string' || !input.trim()) throw new Error('需要 --root <项目根>');
+  const resolved = path.resolve(input);
+  const entry = fs.lstatSync(resolved, { throwIfNoEntry: false });
+  if (entry?.isSymbolicLink() || (entry && !entry.isDirectory()) || (!allowMissing && !entry)) {
+    throw new Error('项目根应为普通目录：' + resolved);
+  }
+  if (entry) return fs.realpathSync(resolved);
+  return path.join(fs.realpathSync(path.dirname(resolved)), path.basename(resolved));
+}
+
+export function* walk(directory, prefix = '') {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+    const file = path.join(directory, entry.name);
+    const relative = prefix + entry.name;
+    if (entry.isDirectory()) yield* walk(file, relative + '/');
+    else if (entry.isFile()) yield [relative, file];
+    else throw new Error('只能接管普通文件：' + file);
+  }
+}
+
+export function readEntry(file, bytes = fs.readFileSync(file)) {
+  return { bytes, executable: Boolean(fs.statSync(file).mode & 0o111) };
+}
+
+export function fileRecords(files) {
+  return [...files].sort(([a], [b]) => a.localeCompare(b))
+    .map(([relative, { bytes, executable }]) => ({ path: relative, sha256: sha256(bytes), executable: Boolean(executable) }));
+}
+
+export function writeTree(root, files) {
+  for (const [relative, { bytes, executable = false }] of files) {
+    const file = ordinaryPath(root, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const mode = executable && process.platform !== 'win32' ? 0o755 : 0o644;
+    fs.writeFileSync(file, bytes, { flag: 'wx', mode });
+    if (process.platform !== 'win32') fs.chmodSync(file, mode);
+  }
+}
+
+export async function hook(step, action) {
+  const module = await import(pathToFileURL(step.hooks[action]).href);
+  if (typeof module[action] !== 'function') throw new Error(step.id + ' 缺少 ' + action + ' hook');
+  return module[action];
+}
