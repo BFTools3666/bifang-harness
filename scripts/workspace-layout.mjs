@@ -27,6 +27,16 @@ export function parentWorkspace(project) {
   return { ...workspace, member: workspace.manifest.projects.find(item => item.directory === path.basename(project)) };
 }
 
+export function monorepoMember(project) {
+  const workspace = parentWorkspace(project);
+  if (workspace?.manifest.repository !== 'monorepo') return null;
+  if (!workspace.member) throw new Error('请先在 Workspace 登记子项目：' + project);
+  if (fs.lstatSync(path.join(project, '.git'), { throwIfNoEntry: false })) {
+    throw new Error('Monorepo 成员中存在单独的 Git 仓库：' + project);
+  }
+  return workspace;
+}
+
 export function checkProjectFramework(project) {
   const workspace = parentWorkspace(project);
   const workspaceRoot = workspace?.member ? workspace.root : undefined;
@@ -68,15 +78,21 @@ export function workspaceFiles(manifest) {
       test: 'node ' + workspaceRunner + ' test',
     },
   };
+  const monorepo = manifest.repository === 'monorepo';
   const agents = '# Workspace\n\n从 [项目目录清单](workspace.json) 找到子项目、用途和技术栈，再进入其目录读取项目入口。\n\n' +
+    '用 Harness 的 `scope --root <Workspace> --project <ID>` 确认本轮成员，可重复 `--project`。' +
+    '用 `load --role <角色> --root <Workspace> --project <ID>` 加载所选成员的能力。\n\n' +
     '从此目录运行 `pnpm run projects` 列出项目，运行 `pnpm run dev <项目 ID> [开发入口]` 启动，' +
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
     '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。' +
-    '版本、Git 和发布入口归属对应子项目。\n\n使用 Harness 的 `add` 命令追加子项目。' +
+    (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
+    'Plan、ADR 和 ChangeLog 用 Harness `record` 记录，附上本轮项目 ID。使用 Harness 的 `add` 命令追加子项目。' +
     '步骤见 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)。\n';
   return new Map([
     ['package.json', { bytes: jsonBytes(packageJson) }],
     [workspaceManifest, { bytes: jsonBytes(manifest) }],
+    ...(monorepo ? [['.gitignore', { bytes: Buffer.from('/.harness/workspace-add.lock/\n/.harness/.bifang-project-*/\n') }],
+      ['framework/.gitkeep', { bytes: Buffer.alloc(0) }]] : []),
     ...[...runtimeSources].map(([target, source]) => [target, { bytes: fs.readFileSync(new URL('./' + source, import.meta.url)) }]),
     ['AGENTS.md', { bytes: Buffer.from(agents) }],
   ]);

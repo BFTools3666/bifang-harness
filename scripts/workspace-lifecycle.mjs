@@ -7,15 +7,16 @@ import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
 import { readWorkspaceRequest } from './workflow-forms.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
+import { initializeWorkspaceRepository } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
 
 export function createWorkspace({ values, harnessRoot }) {
   const root = projectRoot(values.root, true);
   assertDownstreamLocation(root, { packs: [] }, harnessRoot);
   emptyTarget(root);
   const { name } = readWorkspaceRequest(values.request, path.basename(root));
-  const manifest = withFramework({ schemaVersion: 1, name, projects: [] });
+  const manifest = withFramework({ schemaVersion: 1, name, repository: 'monorepo', projects: [] });
   const result = { root, name, projects: [], manifest: workspaceManifest,
-    framework: frameworkDirectory, scripts: ['projects', 'dev', 'debug', 'test'] };
+    repository: manifest.repository, framework: frameworkDirectory, scripts: ['projects', 'dev', 'debug', 'test'] };
   if (!values.apply) return { status: 'preview', ...result };
 
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
@@ -24,6 +25,7 @@ export function createWorkspace({ values, harnessRoot }) {
     fs.mkdirSync(stagedRoot);
     writeTree(stagedRoot, workspaceFiles(manifest));
     ensureFramework(stagedRoot);
+    initializeWorkspaceRepository(stagedRoot);
     emptyTarget(root);
     const previous = path.join(stage, 'empty-root');
     const existing = fs.lstatSync(root, { throwIfNoEntry: false });
@@ -42,7 +44,8 @@ export function createWorkspace({ values, harnessRoot }) {
 }
 
 function vacant(target, manifest, id) {
-  if (id === frameworkDirectory || manifest.projects.some(project => project.id === id ||
+  if (id === frameworkDirectory || (manifest.repository === 'monorepo' && id === 'docs') ||
+      manifest.projects.some(project => project.id === id ||
       project.directory.toLowerCase() === id.toLowerCase()) || fs.lstatSync(target, { throwIfNoEntry: false })) {
     throw new Error('子项目 ID 或目录已存在：' + id);
   }
@@ -89,6 +92,9 @@ export async function addWorkspaceProject(input) {
       const staged = path.join(stage, projectId);
       ensureFramework(stage);
       const record = await scaffoldProject(prepared, staged, harnessRoot, stage);
+      if (current.manifest.repository === 'monorepo' && fs.lstatSync(path.join(staged, '.git'), { throwIfNoEntry: false })) {
+        throw new Error('适配器不应在 Monorepo 成员内建立 Git 仓库：' + projectId);
+      }
       const member = describeWorkspaceProject(staged, record);
       const next = withFramework({ ...current.manifest, projects: [...current.manifest.projects, member] });
       for (const entry of member.development) {

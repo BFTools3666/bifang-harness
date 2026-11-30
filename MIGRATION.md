@@ -12,6 +12,7 @@
 | Mantine 桌面列表与表格样板、指南和测试 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) 的 `tauri.list-view` |
 | 跨框架 UI 标准、应用身份、Logo 与图标生成、品牌资料 | Harness 内置的 `ui.*` |
 | Git 本地身份、提交模板与发布操作 | Harness 内置的 `git.*` |
+| Workspace 项目范围、Plan、ADR、ChangeLog 和评审交接 | Harness 内置的 `workflow.workspace`、`workflow.records` 与六个角色 |
 
 Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提交](https://github.com/BFTools3666/bifang-web-extension-harness-template/tree/ba9f7d1be6b33c6f6b80e172f24cd6b3ae8114c1)。
 
@@ -30,7 +31,7 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 
 独立项目用 `upgrade --adopt` 生成接入 Plan，已受管项目用 `upgrade`。独立项目以原路径作为 Workspace 入口，原项目和 Git 随目录下移。核对扫描出的适配器配置、业务库拆分、依赖相对路径及测试后，按确认的摘要应用，在成员的 `.harness/bifang/SKILLS.md` 打开能力入口。已有 Workspace 的成员按所在目录登记或升级。
 
-现有的自动创建接线覆盖 Tauri 固定基线、单实例和受限深链接，以及 NSH Mixed 已支持的目标和中性桌面选项。Tauri 其余可选能力仍由各自 Skill 接线。各端的打包指南和指引表单随适配器装入下游。桌面的 `ship` 路由按所选端的表单确认适用目标，其他打包路线、专项签名和完整验收沿用对应端的指南和产品配置。
+新建 Workspace 采用根 Git 的 Monorepo，可选择一个或多个成员执行日常变更。存量接入保留已有 Git 布局。创建先读取 Harness 通用表单，再读取框架随包提供的 `creationForm`。Tauri、NSH 等适配器保留实际接线和宿主配置，由 Harness 分发 Logo 和品牌资料，统一维护工程记录、发布元数据及 Git。各端的打包指南和表单随适配器装入下游。
 
 ## 将已有项目选择带入新入口
 

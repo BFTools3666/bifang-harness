@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { engineArgs, engineFile } from './workspace.mjs';
+import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
+import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
 
 const layer = '.harness/bifang';
 
@@ -180,9 +181,11 @@ test('Plasmo preserves the configured browser target', t => {
   assert.match(ambiguous.decisions[0].reason, /浏览器目标.*extension-targets\.json/u);
 });
 
-test('automatic adoption reuses verified NSH and Tauri workspace selections', t => {
+test('automatic adoption reuses verified NSH and Tauri workspace selections', async t => {
+  const catalog = testCatalog();
+  const detectors = await loadProjectDetectors(catalog);
   for (const item of [
-    { name: 'existing_nsh', hosts: ['nsh.desktop', 'nsh.single-instance', 'nsh.deep-link'], adapter: 'nsh.adapter' },
+    { name: 'existing_nsh', hosts: ['nsh.desktop', 'nsh.single-instance', 'nsh.deep-link', 'nsh.tray'], adapter: 'nsh.adapter' },
     { name: 'existing_tauri', hosts: ['tauri.adapter', 'tauri.single-instance', 'tauri.deep-link'], adapter: 'tauri.adapter' },
   ]) {
     const root = fixture(t, item.name);
@@ -194,7 +197,11 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', t 
     const created = run('create', root, '--request', request, ...args, '--apply');
     assert.equal(created.scan, undefined);
     fs.rmSync(path.join(root, layer), { recursive: true });
+    assert.equal(detectors.has(item.adapter), Boolean(catalog.capabilities.get(item.adapter).hooks.detect));
+    const detected = scanProject(root, detectors);
+    assert.deepEqual(detected, scanProject(root));
     const preview = run('upgrade', root, '--adopt');
+    assert.deepEqual(preview.scan, detected);
     assert.equal(preview.mode, 'adapter', JSON.stringify(preview.decisions));
     for (const choice of item.hosts) assert.ok(preview.selection.includes(choice), choice);
     assert.ok(preview.verified.some(report => report.capability === item.adapter));

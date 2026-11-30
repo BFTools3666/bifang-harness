@@ -1,14 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { assertFields, readJson } from './catalog.mjs';
 import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, readEntry, sha256 } from './lifecycle-io.mjs';
-import { readLayer } from './managed-layer.mjs';
+import { checkInstalledSkills, layerPath, readLayer } from './managed-layer.mjs';
 import { checkProject, readCreation } from './project-lifecycle.mjs';
 import { planSelection } from './selection.mjs';
 import { stageEnvironment } from './stage-runner.mjs';
 import { git } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
+import { dependencyReferences, inspectFramework, isDependencyDeclaration } from './workspace-framework.mjs';
+import { checkProjectFramework, monorepoMember, workspaceFiles } from './workspace-layout.mjs';
+import { readWorkspace, resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
 
 const verificationPath = '.harness/verification.json';
+const creationPath = '.harness/creation.json';
 
 function state(catalog, root) {
   readCreation(root);
@@ -77,4 +82,205 @@ export async function finalizeProject({ catalog, values }) {
     if (!fs.existsSync(path.join(root, '.git')) && fs.readFileSync(file).equals(bytes)) fs.unlinkSync(file);
     throw error;
   }
+}
+
+function checkManifestScope(manifest, committed, selected) {
+  const { projects: next, ...nextRoot } = manifest;
+  const { projects: previous, ...previousRoot } = committed;
+  const outsideScope = project => !selected.has(project.id);
+  const before = previous.filter(outsideScope);
+  const after = next.filter(outsideScope);
+  if (!isDeepStrictEqual(before, after)) {
+    const changed = new Set([...before.filter((project, index) => !isDeepStrictEqual(project, after[index])),
+      ...after.filter((project, index) => !isDeepStrictEqual(project, before[index]))].map(project => project.id));
+    throw new Error('workspace.json 包含未选项目的改动，请先单独提交或同选受影响项目 ' + [...changed].join('、'));
+  }
+  if (next.some(outsideScope) && !isDeepStrictEqual(previousRoot, nextRoot)) {
+    throw new Error('workspace.json 包含 Workspace 根级改动，请先单独提交或选择全部项目');
+  }
+}
+
+function checkLibraryScope(root, driver, head, unselected, libraries) {
+  if (!unselected.length || !libraries.size || !head) return;
+  const changed = driver.changedBaselinePaths([...libraries]);
+  const changedLibraries = [...libraries].filter(library => changed.some(file => file.startsWith(library + '/')));
+  if (!changedLibraries.length) return;
+
+  const references = new Map();
+  const readReferences = directory => {
+    if (references.has(directory)) return references.get(directory);
+    const scope = path.relative(root, directory).split(path.sep).join('/');
+    const committedDeclarations = new Map();
+    for (const file of driver.changedBaselinePaths([scope])) {
+      const relative = file.slice(scope.length + 1);
+      if (!isDependencyDeclaration(relative)) continue;
+      const exists = driver.oid(head + ':' + file);
+      committedDeclarations.set(relative, exists ? driver.readCommitted(head, file) : null);
+    }
+    // An unselected member can still depend on a library in HEAD after a local manifest edit.
+    const current = dependencyReferences(directory);
+    const all = committedDeclarations.size ? [...current, ...dependencyReferences(directory, committedDeclarations)] : current;
+    references.set(directory, all);
+    return all;
+  };
+  const omitted = unselected.filter(member => {
+    const { usages } = inspectFramework(ordinaryPath(root, member.directory), root, { readReferences });
+    return usages.some(({ library }) => changedLibraries.includes(library));
+  });
+  if (omitted.length) {
+    throw new Error('framework 共享库改动会影响其他子项目，请同时选择 ' + omitted.map(member => member.id).join('、') +
+      '。本轮变更的共享库为 ' + changedLibraries.join('、'));
+  }
+}
+
+function workspaceBaselineState(root, targets, driver) {
+  if (!Array.isArray(targets)) throw new Error('Workspace 基线需要已指定的项目');
+  const { manifest } = readWorkspace(root);
+  if (manifest.repository !== 'monorepo') throw new Error('Workspace Git 基线需要 Monorepo 清单');
+  const members = resolveWorkspaceProjects(root, targets.map(target => target.id));
+  const position = driver.inspectBaseline();
+  const committed = position.head && driver.oid(position.head + ':' + workspaceManifest)
+    ? validateWorkspace(JSON.parse(driver.readCommitted(position.head, workspaceManifest))) : null;
+  const committedProjects = committed?.projects ?? [];
+  const missing = manifest.projects.filter(project => !committedProjects.some(item => item.id === project.id &&
+    item.directory === project.directory) || !driver.oid(position.head + ':' + project.directory));
+  const selected = new Set(members.map(member => member.id));
+  const unselected = manifest.projects.filter(member => !selected.has(member.id));
+  const commitManifest = !committed || missing.some(member => selected.has(member.id));
+  if (commitManifest) {
+    const omitted = missing.filter(member => !selected.has(member.id));
+    if (omitted.length) throw new Error('Workspace 清单引用了尚未提交的项目，请同时选择：' + omitted.map(member => member.id).join('、'));
+    if (committed) checkManifestScope(manifest, committed, selected);
+  }
+
+  const rootFiles = !committed ? [...workspaceFiles(manifest).keys()] : commitManifest ? [workspaceManifest] : [];
+  const scopes = new Set(rootFiles);
+  const libraries = new Set();
+  const initializing = [];
+  const affectedProjects = [];
+  for (const member of members) {
+    monorepoMember(member.root);
+    const relative = member.directory + '/' + verificationPath;
+    if (position.head && driver.oid(position.head + ':' + relative)) {
+      affectedProjects.push(member.id);
+      continue;
+    }
+    if (fs.lstatSync(ordinaryPath(root, relative), { throwIfNoEntry: false })) {
+      throw new Error('项目已经存在未提交的初始化验证记录：' + relative);
+    }
+    initializing.push(member);
+    scopes.add(member.directory);
+    for (const library of checkProjectFramework(member.root).report.libraries) libraries.add(library.path);
+  }
+  if (!initializing.length) throw new Error('所选项目已经存在初始化验证记录，请选择待初始化的成员');
+  const baselineScopes = [...scopes, ...libraries];
+  driver.assertScopeUnstaged(baselineScopes);
+  checkLibraryScope(root, driver, position.head, unselected, libraries);
+  const paths = driver.baselineFiles(baselineScopes);
+  const included = new Set(paths);
+  for (const file of rootFiles) {
+    if (!included.has(file)) throw new Error('Workspace 入口文件不在 Git 基线范围：' + file);
+  }
+  const files = new Map(paths.map(name => {
+    const file = ordinaryPath(root, name);
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('Workspace 基线文件缺失：' + name);
+    return [name, readEntry(file)];
+  }));
+  const sourceSha256 = digest(fileRecords(files));
+  return { members, initializing, affectedProjects, position, paths, included, sourceSha256 };
+}
+
+async function prepareWorkspace(root, targets, catalogFor) {
+  const driver = git({ root, env: stageEnvironment('dev') });
+  const scope = workspaceBaselineState(root, targets, driver);
+  const projects = [];
+  for (const member of scope.initializing) {
+    const creation = fs.lstatSync(ordinaryPath(member.root, creationPath), { throwIfNoEntry: false });
+    if (creation) {
+      if (!creation.isFile() || !scope.included.has(member.directory + '/' + creationPath)) {
+        throw new Error('子项目的受管创建记录不在 Git 基线范围：' + member.id);
+      }
+      readCreation(member.root);
+    }
+    const layer = readLayer(member.root);
+    if (!layer) throw new Error('需要通过创建或接入复核的受管层：' + member.id);
+    const catalog = await catalogFor(member.root);
+    const plan = planSelection(catalog, layer.selection.selected);
+    if (!creation) {
+      checkInstalledSkills(member.root, layer, plan, catalog.roles);
+      const prefix = member.directory + '/' + layerPath + '/';
+      if (!['inventory.json', ...layer.files.map(file => file.path)].every(file => scope.included.has(prefix + file))) {
+        throw new Error('子项目的接入受管层不在 Git 基线范围：' + member.id);
+      }
+    }
+    projects.push({ id: member.id, root: member.root, inventorySha256: layer.sha256, plan,
+      checks: await checkProject(member.root, plan, !creation) });
+  }
+  return { driver, scope, projects };
+}
+
+export async function verificationWorkspaceSnapshot({ root: input, targets, catalogFor }) {
+  const root = projectRoot(input);
+  const { scope, projects } = await prepareWorkspace(root, targets, catalogFor);
+  return { root, stage: 'dev', sourceSha256: scope.sourceSha256,
+    ...(scope.affectedProjects.length ? { affectedProjects: scope.affectedProjects } : {}),
+    projects: projects.map(({ plan, ...project }) => project) };
+}
+
+function workspaceEvidence(file, sourceSha256, projects) {
+  if (!file) return new Map();
+  const supplied = readJson(file);
+  if (projects.length === 1 && Object.hasOwn(supplied ?? {}, 'checks')) {
+    const only = projects[0];
+    return new Map([[only.id, evidenceFiles(supplied, { sourceSha256, plan: only.plan })]]);
+  }
+  const ids = projects.map(project => project.id);
+  assertFields(supplied, ['sourceSha256', 'projects'], 'Workspace 初始化证据');
+  assertFields(supplied.projects, ids, 'Workspace 初始化项目证据');
+  return new Map(projects.map(project => [project.id, evidenceFiles({ sourceSha256: supplied.sourceSha256,
+    checks: supplied.projects[project.id] }, { sourceSha256, plan: project.plan })]));
+}
+
+export async function finalizeWorkspace({ root: input, targets, catalogFor, values }) {
+  const root = projectRoot(input);
+  const { driver, scope, projects } = await prepareWorkspace(root, targets, catalogFor);
+  const { sourceSha256, position, affectedProjects } = scope;
+  const verificationPaths = scope.initializing.map(member => member.directory + '/' + verificationPath);
+  const evidence = workspaceEvidence(values.evidence, sourceSha256, projects);
+  const records = projects.map(({ id, inventorySha256 }) => ({ id, record: { schemaVersion: 1, stage: 'dev',
+    sourceSha256, inventorySha256, evidence: evidence.has(id) ? 'recorded' : 'deferred', checks: evidence.get(id) ?? [] } }));
+  const body = { root, stage: 'dev', sourceSha256, ...position, projects: records,
+    ...(affectedProjects.length ? { affectedProjects } : {}) };
+  const expected = digest(body);
+  const preview = { status: 'preview', sha256: expected, ...body };
+  if (values.apply === undefined) return preview;
+  if (values.apply !== expected) throw new Error('Workspace 收尾摘要不匹配，请重新预览');
+  return driver.withLock(() => {
+    const current = workspaceBaselineState(root, targets, driver);
+    if (current.sourceSha256 !== sourceSha256 || !isDeepStrictEqual(current.position, position) ||
+        !isDeepStrictEqual(current.members, scope.members) || !isDeepStrictEqual(current.affectedProjects, affectedProjects)) {
+      throw new Error('Workspace 源码或项目范围发生变化，请重新预览');
+    }
+    const written = [];
+    try {
+      for (const [index, relative] of verificationPaths.entries()) {
+        const file = ordinaryPath(root, relative);
+        const bytes = jsonBytes(records[index].record);
+        fs.writeFileSync(file, bytes, { flag: 'wx' });
+        written.push({ file, bytes });
+      }
+      const head = driver.baseline({ paths: [...current.paths, ...verificationPaths], position,
+        fallbackUsername: values['fallback-username'] });
+      return { ...preview, status: 'finalized', head };
+    } catch (error) {
+      if (driver.oid('HEAD') === position.head) {
+        for (const { file, bytes } of written) {
+          if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(file).equals(bytes)) {
+            fs.unlinkSync(file);
+          }
+        }
+      }
+      throw error;
+    }
+  });
 }

@@ -176,8 +176,8 @@ test('frontend service composition installs optional guidance on demand without 
   fs.writeFileSync(extras, JSON.stringify({ schemaVersion: 1, selected: ['react-web.list-view'] }));
   const args = ['--selection', extras];
   const preview = engine(root, 'upgrade', ...args);
-  assert.deepEqual(preview.addedCapabilities, ['react-web.list-view']);
-  assert.deepEqual(preview.selection, [...adapters, 'react-web.list-view']);
+  assert.deepEqual(preview.addedCapabilities, ['react-web.list-view', 'workflow.records']);
+  assert.deepEqual(preview.selection, [...adapters, 'react-web.list-view', 'workflow.records']);
   assert.ok(preview.operations.some(item => item.path.includes('web-implement-list-view') && item.action === 'add'));
   assert.ok(preview.operations.every(item => item.action !== 'remove'));
   const applied = engine(root, 'upgrade', ...args, '--apply', preview.sha256);
@@ -391,7 +391,7 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   failed(root, 'upgrade', /选择与现有 NSH 设置不同/u, ...packs, '--select', 'nsh.tray');
   const args = [...packs, '--select', 'nsh.core-review'];
   const upgrade = engine(root, 'upgrade', ...args);
-  assert.deepEqual(upgrade.addedCapabilities, ['nsh.core-review']);
+  assert.deepEqual(upgrade.addedCapabilities, ['nsh.core-review', 'workflow.records']);
   assert.ok(upgrade.operations.some(item => item.path.endsWith('/check_core_first.mjs') && item.action === 'add'));
   assert.ok(upgrade.operations.every(item => item.action !== 'remove'));
   failed(root, 'upgrade', /摘要不匹配/u, ...args, '--apply', 'wrong');

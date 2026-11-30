@@ -4,17 +4,22 @@ import { validateReleaseEntry } from './release-notes.mjs';
 import { readReleaseGates } from './project-gates.mjs';
 import { releaseStages } from './stage-runner.mjs';
 
-const createFields = [
+const identityFields = [
   { id: 'projectId', label: '项目 ID', type: 'string', required: true },
   { id: 'nameZh', label: '中文名称', type: 'string', required: true },
   { id: 'nameEn', label: '英文名称', type: 'string', required: true },
   { id: 'owner', label: '项目负责人', type: 'string', required: true },
-  { id: 'targetPlatforms', label: '所选适配器的目标平台', type: 'list', required: true },
-  { id: 'adapterOptions', label: '所选适配器的可选参数', type: 'object', required: false },
 ];
+const requirementField = { id: 'requirements', label: '需求与验收条件', type: 'string', multiline: true, required: false };
+const projectAssetFields = [
+  { id: 'logoMaster', label: '已确认的 Logo 母版 PNG 路径', type: 'string', required: false },
+  { id: 'brandSupportRoot', label: '已确认的品牌支持资料目录', type: 'string', required: false },
+];
+const frameworkField = { id: 'framework', label: '项目框架', type: 'choice', required: true };
+const purposeField = { id: 'purpose', label: '子项目用途', type: 'string', required: true };
 const workspaceFields = [{ id: 'name', label: 'Workspace 名称', type: 'string', required: false }];
-const memberFields = [...createFields.slice(0, 4),
-  { id: 'purpose', label: '子项目用途', type: 'string', required: true }, ...createFields.slice(4)];
+const createFields = [...identityFields, requirementField, frameworkField, ...projectAssetFields];
+const memberFields = [...identityFields, purposeField, requirementField, frameworkField, ...projectAssetFields];
 const releaseActions = [
   { value: 'none', label: '仅完成本地源码发布', fields: [] },
   { value: 'package', label: '调用已登记的打包入口', fields: ['capability', 'target'] },
@@ -42,6 +47,7 @@ const releaseFields = [
 
 const fieldIds = fields => fields.map(field => field.id);
 const adapterPacks = plan => [...new Set(plan.steps.filter(step => step.hooks.initialize).map(step => step.pack))];
+const creationAdapters = steps => [...steps].filter(step => step.projectEntry && step.hooks.initialize && step.hooks.check);
 const shipTargets = form => form.targets.filter(target => target.workflow === 'ship');
 
 export const formStages = ['workspace', 'add', 'create', 'release', 'package'];
@@ -51,11 +57,19 @@ function enabledForm(form, plan) {
   return { ...form, targets: form.targets.filter(target => (target.requires ?? []).every(id => active.has(id))) };
 }
 
-export function describeForm(stage, plan) {
+export function describeForm(stage, plan, catalog) {
   const header = { schemaVersion: 1, stage, selection: plan.selected };
   if (stage === 'workspace') return { ...header, fields: workspaceFields };
   if (stage === 'add' || stage === 'create') {
-    return { ...header, fields: stage === 'add' ? memberFields : createFields, adapterPacks: adapterPacks(plan) };
+    const adapters = creationAdapters(plan.steps);
+    const frameworks = creationAdapters(catalog?.capabilities.values() ?? adapters)
+      .map(({ id, title, source }) => ({ id, title, source }));
+    const fields = (stage === 'add' ? memberFields : createFields).map(field => field === frameworkField
+      ? { ...field, options: frameworks.map(({ id, title }) => ({ value: id, label: title })) } : field);
+    const forms = adapters.map(({ id, pack, title, source, creationForm }) => ({
+      capability: id, pack, ...(creationForm ?? { title, source, fields: [] }),
+    }));
+    return { ...header, fields, frameworks, adapterPacks: adapterPacks(plan), forms };
   }
   const forms = plan.steps.filter(step => step.packageForm)
     .map(step => ({ capability: step.id, ...enabledForm(step.packageForm, plan) }))
@@ -84,7 +98,7 @@ export function readWorkspaceRequest(file, defaultName) {
 export function readCreateRequest(file, plan, member = false) {
   if (!file) throw new Error('需要 --request <已确认的项目 JSON>');
   const model = readJson(file);
-  assertFields(model, fieldIds(member ? memberFields : createFields), file);
+  assertFields(model, [...fieldIds(member ? memberFields : createFields), 'targetPlatforms', 'adapterOptions'], file);
   const { projectId, nameZh, nameEn, owner, targetPlatforms, adapterOptions = {} } = model;
   if (typeof projectId !== 'string' || !/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u.test(projectId) || projectId.length > 48) {
     throw new Error('项目 ID 应为 ASCII snake_case，最多 48 字符');
@@ -92,15 +106,36 @@ export function readCreateRequest(file, plan, member = false) {
   if (!Array.isArray(targetPlatforms) || !targetPlatforms.length ||
       targetPlatforms.some(item => typeof item !== 'string' || !/^[a-z][a-z0-9-]*$/u.test(item)) ||
       targetPlatforms.length !== new Set(targetPlatforms).size) throw new Error('请选择不重复的目标平台');
+  const adapters = creationAdapters(plan.steps);
+  if (adapters.length && adapters.every(adapter => adapter.creationForm)) {
+    const active = new Set(plan.steps.map(step => step.id));
+    const available = new Set(adapters.flatMap(adapter => adapter.creationForm.targetPlatforms.options)
+      .filter(option => !option.when || option.when.capabilities.some(id => active.has(id)))
+      .map(option => option.value));
+    const unavailable = targetPlatforms.filter(platform => !available.has(platform));
+    if (unavailable.length) throw new Error('所选框架的创建表单未提供目标平台：' + unavailable.join('、'));
+  }
   assertFields(adapterOptions, adapterPacks(plan), 'adapterOptions');
   for (const [name, input] of Object.entries(adapterOptions)) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(name + ' 适配参数应为 JSON 对象');
+  }
+  const { framework, requirements, logoMaster, brandSupportRoot } = model;
+  if (framework !== undefined && !adapters.some(adapter => adapter.id === framework)) {
+    throw new Error('framework 须与所选项目框架一致');
+  }
+  if (requirements !== undefined && (typeof requirements !== 'string' || !requirements.trim() ||
+      /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(requirements))) {
+    throw new Error('无效的 requirements');
   }
   const identity = {
     projectId, nameZh: textField(nameZh, 'nameZh'), nameEn: textField(nameEn, 'nameEn'),
     owner: textField(owner, 'owner'), targetPlatforms, adapterOptions,
   };
-  return { identity, ...(member ? { purpose: textField(model.purpose, 'purpose', 400) } : {}) };
+  return {
+    identity, ...(member ? { purpose: textField(model.purpose, 'purpose', 400) } : {}), requirements,
+    logoMaster: logoMaster === undefined ? undefined : textField(logoMaster, 'logoMaster', 4096),
+    brandSupportRoot: brandSupportRoot === undefined ? undefined : textField(brandSupportRoot, 'brandSupportRoot', 4096),
+  };
 }
 
 export function readReleaseRequest(file) {

@@ -124,6 +124,10 @@ function declarationReferences(name, source, out) {
   }
 }
 
+export function isDependencyDeclaration(relative) {
+  return configNames.test(path.posix.basename(relative)) && !relative.split('/').some(part => ignored.has(part));
+}
+
 export function dependencyReferences(root, edits = new Map()) {
   const references = [];
   const add = (file, content) => {
@@ -136,7 +140,7 @@ export function dependencyReferences(root, edits = new Map()) {
   };
   const pending = new Map(edits);
   for (const [relative, stat] of sourceFiles(root)) {
-    if (!configNames.test(path.posix.basename(relative))) continue;
+    if (!isDependencyDeclaration(relative)) continue;
     if (pending.has(relative)) {
       const content = pending.get(relative);
       if (content !== null) add(relative, content);
@@ -150,7 +154,7 @@ export function dependencyReferences(root, edits = new Map()) {
     }
   }
   for (const [relative, content] of pending) {
-    if (content !== null && configNames.test(path.posix.basename(relative))) add(relative, content);
+    if (content !== null && isDependencyDeclaration(relative)) add(relative, content);
   }
   return references;
 }
@@ -200,7 +204,7 @@ export function librarySnapshot(directory, { pathDependency = false } = {}) {
   return { manifests: identities, sourceSha256: digest(files) };
 }
 
-export function inspectFramework(project, workspace, { snapshot = false } = {}) {
+export function inspectFramework(project, workspace, { snapshot = false, readReferences = dependencyReferences } = {}) {
   const framework = workspace && path.join(workspace, frameworkDirectory);
   if (framework) {
     const entry = fs.lstatSync(framework, { throwIfNoEntry: false });
@@ -210,7 +214,7 @@ export function inspectFramework(project, workspace, { snapshot = false } = {}) 
   const issues = [];
   const usages = [];
   function collect(root, owner) {
-    for (const entry of dependencyReferences(root)) {
+    for (const entry of readReferences(root)) {
       const file = root === project ? entry.file : path.relative(workspace, path.join(root, entry.file)).split(path.sep).join('/');
       const local = localReference(entry.reference);
       const fail = reason => issues.push({ file, field: entry.field, reference: entry.reference, reason });

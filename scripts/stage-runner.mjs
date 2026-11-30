@@ -11,7 +11,15 @@ export const stageRunnerName = 'stage-runner.mjs';
 
 export function defaultStageConfiguration(reports) {
   const unit = [];
-  for (const { capability, member, frameworkCore } of reports) {
+  for (const { capability, member, frameworkCore, unit: offered } of reports) {
+    if (offered) {
+      const route = frameworkCore && offered.command === 'cargo'
+        ? { ...offered, cwd: '.', args: ['test', '--manifest-path', frameworkCore, '--lib'] } : offered;
+      const { cwd, command, args, reporter } = route;
+      unit.push({ capability, cwd, command, args, reporter });
+      continue;
+    }
+    // Earlier adapter revisions leave the default test route to Harness.
     if (typeof member !== 'string' || !member) continue;
     const cwd = member.split(path.sep).join('/');
     if (capability === 'go-server.adapter') {

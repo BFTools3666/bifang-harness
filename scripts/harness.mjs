@@ -6,8 +6,8 @@ import { parseArgs } from 'node:util';
 import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { orderCapabilities, planSelection, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
-import { prepareRelease, pushProject, shipRelease } from './release-lifecycle.mjs';
-import { finalizeProject, verificationSnapshot } from './finalize-project.mjs';
+import { prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
+import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
 import { projectRoot } from './lifecycle-io.mjs';
 import { layerPath, readLayer } from './managed-layer.mjs';
 import { openPackCatalog, packCache, packStatus, syncPacks } from './pack-sources.mjs';
@@ -16,33 +16,41 @@ import { describeForm, formStages } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace } from './workspace-lifecycle.mjs';
 import { renderUpgradePlan } from './project-adoption.mjs';
 import { releaseStages } from './stage-runner.mjs';
+import { monorepoMember, workspaceAt } from './workspace-layout.mjs';
+import { resolveWorkspaceProjects } from './workspace-runner.mjs';
+import { writeWorkspaceRecord } from './workspace-records.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
 const multiple = { type: 'string', multiple: true };
 const choice = { select: multiple, selection: string };
 const project = { root: string };
-const rolePlan = { ...choice, ...project, focus: multiple, role: string };
+const workspaceScope = { ...project, project: multiple };
+const rolePlan = { ...choice, ...workspaceScope, focus: multiple, role: string };
 const commands = {
+  scope: workspaceScope,
+  record: { ...workspaceScope, request: string, apply: { type: 'boolean' } },
   map: { format: string },
-  discover: { ...project, query: string, pack: string, phase: string },
+  discover: { ...workspaceScope, query: string, pack: string, phase: string },
   select: { select: multiple, out: string },
   plan: rolePlan,
   load: rolePlan,
-  form: { ...project, ...choice },
-  version: { ...project, expect: string, stage: string },
+  form: { ...workspaceScope, ...choice },
+  version: { ...workspaceScope, expect: string, stage: string },
   validate: { 'check-map': { type: 'boolean' } },
   create: { ...project, ...choice, request: string, apply: { type: 'boolean' } },
   add: { ...project, ...choice, request: string, apply: { type: 'boolean' } },
-  verify: { ...project, snapshot: { type: 'boolean' } },
-  test: project,
-  push: { ...project, remote: string, apply: string },
-  finalize: { ...project, evidence: string, 'fallback-username': string, apply: string },
-  upgrade: { ...project, ...choice, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
-  release: { ...project, request: string, apply: string },
-  ship: { ...project, apply: string },
+  verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
+  test: workspaceScope,
+  push: { ...workspaceScope, remote: string, apply: string },
+  finalize: { ...workspaceScope, evidence: string, 'fallback-username': string, apply: string },
+  upgrade: { ...workspaceScope, ...choice, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
+  release: { ...workspaceScope, request: string, apply: string },
+  ship: { ...workspaceScope, apply: string },
 };
 const help = `用法
+  node scripts/harness.mjs scope --root <Workspace> --project <ID> [--project <ID> ...]
+  node scripts/harness.mjs record <plan|adr|changelog> --root <Workspace> --project <ID> [--project <ID> ...] --request <JSON> [--apply]
   node scripts/harness.mjs packs status [--root <项目根>]
   node scripts/harness.mjs packs sync
   node scripts/harness.mjs packs restore --root <项目根>
@@ -65,6 +73,7 @@ const help = `用法
   node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--apply <摘要>]
+从 Workspace 根运行成员命令时用 --project <ID>。plan、load、discover、test、verify 和 Monorepo finalize、push 可选择多个成员。
 可用 --cache-dir <目录> 指定远端检出缓存，开发联调命令接受 --packs-dir <目录>。
 `;
 
@@ -126,11 +135,24 @@ function standaloneCatalog(command, values, chosen) {
   return requested.every(id => builtIn.has(id)) ? catalog : undefined;
 }
 
+function commandCatalog(command, values, installed, chosen, stage) {
+  if (values['packs-dir'] !== undefined) return readCatalog(values['packs-dir']);
+  const cache = packCache(values['cache-dir']);
+  const commonForm = command === 'form' && ['workspace', 'add', 'create'].includes(stage) && !chosen?.length && !installed;
+  if (commonForm) {
+    if (stage === 'workspace' || !fs.existsSync(path.join(cache, 'current.json'))) return readCatalog();
+  } else {
+    const local = standaloneCatalog(command, values, chosen);
+    if (local) return local;
+  }
+  return openPackCatalog(cache, readPackRegistry(), installed?.packSources);
+}
+
 async function run([command, ...args]) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
-  const stage = command === 'form' ? args.shift() : undefined;
+  const stage = ['form', 'record'].includes(command) ? args.shift() : undefined;
   if (command === 'form' && !formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
   const { values } = parseArgs({
     args,
@@ -143,11 +165,69 @@ async function run([command, ...args]) {
   if (values.selection !== undefined && values.select !== undefined) {
     throw new Error('--selection 与 --select 请选择一种');
   }
+  if (command === 'scope' || command === 'record' || values.project) {
+    const workspace = projectRoot(values.root);
+    if (command === 'record') return json(writeWorkspaceRecord({ root: workspace, kind: stage,
+      projects: values.project, request: values.request, apply: values.apply }));
+    const targets = resolveWorkspaceProjects(workspace, values.project);
+    if (command === 'scope') return json({ workspace, projects: targets });
+    const { manifest } = workspaceAt(workspace) ?? {};
+    if (!manifest) throw new Error('--root 必须为 Harness Workspace 根');
+    if (command === 'form' && !['create', 'release', 'package'].includes(stage)) {
+      throw new Error('此表单从 Workspace 根直接读取，无需 --project');
+    }
+    if (command !== 'upgrade' && (values.selection || values.select)) {
+      throw new Error('--project 读取已登记成员的能力，请通过 upgrade 调整成员选择');
+    }
+    if (manifest.repository === 'monorepo' && isMonorepoOperation(command, values)) {
+      return runMonorepoOperation(command, workspace, targets, values);
+    }
+    const memberValues = target => ({ ...values, project: undefined, root: target.root });
+    if (targets.length === 1) return runSingle(command, memberValues(targets[0]), stage);
+    if (!['plan', 'load', 'discover', 'test', 'verify'].includes(command)) throw new Error(command + ' 每次只接受一个 --project');
+    const projects = [];
+    for (const target of targets) {
+      const result = JSON.parse(await runSingle(command, memberValues(target), stage));
+      projects.push({ id: target.id, root: target.root, result });
+    }
+    return json({ workspace, projects });
+  }
+  if (isMonorepoOperation(command, values)) {
+    const directory = projectRoot(values.root);
+    const workspace = monorepoMember(directory);
+    if (workspace) {
+      return runMonorepoOperation(command, workspace.root, [{ ...workspace.member, root: directory }], values);
+    }
+  }
+  return runSingle(command, values, stage);
+}
+
+function isMonorepoOperation(command, values) {
+  return command === 'finalize' || command === 'push' || command === 'verify' && values.snapshot;
+}
+
+async function runMonorepoOperation(command, workspace, targets, values) {
+  const catalogFor = directory => {
+    const memberValues = { ...values, root: directory };
+    const installed = installedLayer(command, memberValues);
+    return commandCatalog(command, memberValues, installed, installed?.selection.selected);
+  };
+  const input = { root: workspace, targets, catalogFor, values };
+  if (command === 'push') return json(await pushWorkspaceProjects(input));
+  if (command === 'finalize') return json(await finalizeWorkspace(input));
+  return json(await verificationWorkspaceSnapshot(input));
+}
+
+async function runSingle(command, values, stage) {
   if (command === 'create' && values.selection === undefined && values.select === undefined) {
     return json(createWorkspace({ values, harnessRoot: root }));
   }
   if (values.focus && !values.selection && !values.root) throw new Error('--focus 需要 --selection 或 --root');
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
+  if (values.root !== undefined && ['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'ship'].includes(command) &&
+      workspaceAt(projectRoot(values.root))) {
+    throw new Error('请用 --project 指定本轮 Workspace 成员');
+  }
   const installed = installedLayer(command, values);
   const projectForm = command === 'form' && values.root !== undefined && ['create', 'release', 'package'].includes(stage);
   if ((command === 'version' || projectForm) && !installed) {
@@ -157,9 +237,7 @@ async function run([command, ...args]) {
     throw new Error('该项目缺少受管选择，请指定 --selection 或 --select');
   }
   const chosen = values.selection !== undefined ? readSelection(values.selection) : values.select ?? installed?.selection.selected;
-  const catalog = values['packs-dir'] !== undefined ? readCatalog(values['packs-dir']) :
-    standaloneCatalog(command, values, chosen) ??
-    openPackCatalog(packCache(values['cache-dir']), readPackRegistry(), installed?.packSources);
+  const catalog = commandCatalog(command, values, installed, chosen, stage);
   if (command === 'map') {
     if (!values.format || values.format === 'markdown') return renderMap(catalog, root);
     if (values.format !== 'json') throw new Error('--format 请选择 json 或 markdown');
@@ -194,7 +272,7 @@ async function run([command, ...args]) {
   if (command === 'release') return json(await prepareRelease(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = planSelection(catalog, chosen ?? [], values.focus);
-  if (command === 'form') return json(describeForm(stage, plan));
+  if (command === 'form') return json(describeForm(stage, plan, catalog));
   if (command === 'version') {
     const expected = values.expect === undefined ? undefined : verifyReleaseVersion(values.expect);
     const projectDirectory = projectRoot(values.root);

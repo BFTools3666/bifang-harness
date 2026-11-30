@@ -93,9 +93,10 @@ export function buildLayer(plan, catalog, harnessRoot) {
   for (const [relative, file] of sourceFiles) files.set(relative, readEntry(file, content(file, relative, map, catalog)));
 
   function row(step) {
-    const form = step.packageForm ? ' · [表单](' + map.get(step.packageForm.file) + ')' : '';
+    const creation = step.creationForm ? ' · [创建表单](' + map.get(step.creationForm.file) + ')' : '';
+    const packaging = step.packageForm ? ' · [表单](' + map.get(step.packageForm.file) + ')' : '';
     const upstream = step.source ? '[Git](' + step.source.url + ')' : '—';
-    return '| \`' + step.id + '\` | [' + step.title + '](skills/' + skillName(step) + '/SKILL.md)' + form + ' | ' + upstream + ' |';
+    return '| \`' + step.id + '\` | [' + step.title + '](skills/' + skillName(step) + '/SKILL.md)' + creation + packaging + ' | ' + upstream + ' |';
   }
   const lines = ['# 项目能力地图', '', '[角色与工作流程](WORKFLOWS.md)', '',
     '## 角色', '', '| 角色 ID | 已安装 Skill | 来源 |', '| --- | --- | --- |', ...roleEntries.map(row), '',
@@ -165,8 +166,8 @@ export function checkInstalledSkills(project, layer, plan, roles) {
     const entry = 'skills/' + skillName(step) + '/SKILL.md';
     const row = rows.find(line => line.startsWith('| `' + step.id + '` | '));
     const routes = [entry];
-    if (step.packageForm) {
-      const relative = path.relative(contentDir(step), step.packageForm.file).split(path.sep).join('/');
+    for (const form of [step.creationForm, step.packageForm].filter(Boolean)) {
+      const relative = path.relative(contentDir(step), form.file).split(path.sep).join('/');
       routes.push('skills/' + skillName(step) + '/' + relative);
     }
     for (const route of routes) {

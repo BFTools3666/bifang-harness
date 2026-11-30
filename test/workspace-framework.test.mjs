@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { applyFrameworkChanges, frameworkChanges } from '../scripts/framework-migration.mjs';
+import { writeTree } from '../scripts/lifecycle-io.mjs';
 import { scanProject } from '../scripts/project-scan.mjs';
-import { workspaceLock } from '../scripts/workspace-layout.mjs';
+import { workspaceFiles, workspaceLock } from '../scripts/workspace-layout.mjs';
 import { inspectFramework } from '../scripts/workspace-framework.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration } from '../scripts/workspace-migration.mjs';
 import { engineArgs, engineFile } from './workspace.mjs';
@@ -266,11 +267,8 @@ test('a local framework path can resolve only within the current Workspace and a
 test('upgrading a legacy Workspace refreshes its launchers and registers a directory with a distinct ID', t => {
   const temporary = fixture(t);
   const workspace = path.join(temporary, 'existing-workspace');
-  run(workspace, 'create', '--apply');
-  const legacy = read(workspace, 'workspace.json');
-  delete legacy.framework;
-  write(workspace, 'workspace.json', legacy);
-  fs.rmdirSync(path.join(workspace, 'framework'));
+  fs.mkdirSync(workspace);
+  writeTree(workspace, workspaceFiles({ schemaVersion: 1, name: 'Legacy Workspace', projects: [] }));
   const runner = '.harness/run-workspace.mjs';
   write(workspace, runner, "throw new Error('legacy launcher');\n");
   fs.unlinkSync(path.join(workspace, '.harness/workspace-framework.mjs'));
@@ -301,13 +299,12 @@ test('release binds a framework library fingerprint and ship detects source drif
   write(root, packagePath, manifest);
   write(workspace, 'framework/shared/package.json', { name: '@fixture/shared', version: '1.4.0' });
   write(workspace, 'framework/shared/index.js', 'export const total = 42;\n');
-  git(root, 'init', '-b', 'main');
-  git(root, 'config', 'user.name', 'Framework Fixture');
-  git(root, 'config', 'user.email', 'fixture@example.test');
-  git(root, 'config', 'commit.gpgsign', 'false');
-  git(root, 'config', 'core.hooksPath', path.join(temporary, 'fixture-hooks'));
-  git(root, 'add', '.');
-  git(root, 'commit', '-m', 'fixture app');
+  git(workspace, 'config', 'user.name', 'Framework Fixture');
+  git(workspace, 'config', 'user.email', 'fixture@example.test');
+  git(workspace, 'config', 'commit.gpgsign', 'false');
+  git(workspace, 'config', 'core.hooksPath', path.join(temporary, 'fixture-hooks'));
+  git(workspace, 'add', '.');
+  git(workspace, 'commit', '-m', 'fixture app');
   const releaseRequest = write(temporary, 'release.json', {
     version: manifest.version, branch: 'main', date: '2026-11-30', channel: 'release',
     notes: { featureOptimizations: [{ 'zh-CN': '添加共享业务库', 'en-US': 'Added shared library' }] },
@@ -318,10 +315,13 @@ test('release binds a framework library fingerprint and ship detects source drif
   fs.mkdirSync(path.dirname(detached));
   fs.cpSync(root, detached, { recursive: true });
   fails(detached, /当前 Workspace 的 framework/u, 'verify');
+  git(detached, 'init', '-b', 'main');
   fails(detached, /当前 Workspace 的 framework/u, 'release', '--request', releaseRequest);
   const preview = run(root, 'release', '--request', releaseRequest);
   assert.equal(preview.release.framework[0].manifests[0].version, '1.4.0');
   write(workspace, 'framework/shared/index.js', 'export const total = 43;\n');
+  git(workspace, 'add', 'framework/shared/index.js');
+  git(workspace, 'commit', '-m', 'fixture framework update');
   fails(root, /发布预览摘要不匹配/u, 'release', '--request', releaseRequest, '--apply', preview.sha256);
   const next = run(root, 'release', '--request', releaseRequest);
   run(root, 'release', '--request', releaseRequest, '--apply', next.sha256);

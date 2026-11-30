@@ -23,7 +23,8 @@ function routeDirectory(value) {
 
 export function validateWorkspace(manifest) {
   if (manifest?.schemaVersion !== 1 || !text(manifest.name) || !Array.isArray(manifest.projects) ||
-      (manifest.framework !== undefined && manifest.framework !== 'framework')) {
+      (manifest.framework !== undefined && manifest.framework !== 'framework') ||
+      (manifest.repository !== undefined && manifest.repository !== 'monorepo')) {
     throw new Error(workspaceManifest + ' 应声明版本 1、名称和项目清单');
   }
   const ids = new Set();
@@ -32,6 +33,7 @@ export function validateWorkspace(manifest) {
     const directory = typeof project?.directory === 'string' ? project.directory.toLowerCase() : '';
     if (!projectDirectory(project?.id) || !safePart(project.directory) || ids.has(project.id) ||
         reservedDirectories.has(directory) || directories.has(directory) ||
+        (manifest.repository === 'monorepo' && ['docs', '.gitignore'].includes(directory)) ||
         !text(project.name) || !text(project.purpose) || !Array.isArray(project.technologies) ||
         !project.technologies.every(text) || !Array.isArray(project.development)) {
       throw new Error(workspaceManifest + ' 中的项目条目无效或重复：' + project?.id);
@@ -69,6 +71,18 @@ function workingDirectory(root, project, entry) {
     }
   }
   return cwd;
+}
+
+export function resolveWorkspaceProjects(root, ids) {
+  const { manifest: { projects } } = readWorkspace(root);
+  if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) {
+    throw new Error('请指定一个或多个不同的 --project <项目 ID>');
+  }
+  return ids.map(id => {
+    const member = projects.find(project => project.id === id);
+    if (!member) throw new Error('未登记子项目：' + id);
+    return { ...member, root: workingDirectory(root, member, { cwd: '.' }) };
+  });
 }
 
 function listProjects(projects) {

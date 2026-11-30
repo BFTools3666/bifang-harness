@@ -6,7 +6,7 @@ export const phases = ['prepare', 'implement', 'verify', 'deliver'];
 const packName = /^(?:bifang-skills-for-)([a-z0-9]+(?:-[a-z0-9]+)*)$/u;
 const capabilityId = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const relationFields = ['requires', 'includes', 'requiresSelection', 'conflicts'];
-const hookNames = ['initialize', 'check', 'version', 'ship'];
+const hookNames = ['initialize', 'check', 'detect', 'version', 'ship'];
 const harnessRoot = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const catalogFile = fileURLToPath(new URL('./catalog.json', import.meta.url));
 
@@ -67,15 +67,19 @@ function skillFile(root, relative, id) {
   return file;
 }
 
-function readPackageForm(skill, relative, id, omitted) {
-  const label = id + ' 的打包表单';
+function readSkillForm(skill, relative, label, omitted) {
   if (typeof relative !== 'string' || !/^references\/[a-z0-9-]+\.json$/u.test(relative) ||
       omitted.some(name => relative === name || relative.startsWith(name + '/'))) {
     throw new Error(label + ' 应为可随 Skill 装入下游的 references/*.json 文件');
   }
   const file = ordinaryPackPath(path.dirname(skill), relative, label);
   if (!fs.statSync(file).isFile()) throw new Error(label + ' 应为普通文件');
-  const form = readJson(file);
+  return { file, form: readJson(file) };
+}
+
+function readPackageForm(skill, relative, id, omitted) {
+  const label = id + ' 的打包表单';
+  const { file, form } = readSkillForm(skill, relative, label, omitted);
   assertFields(form, ['schemaVersion', 'title', 'targetPrompt', 'targets', 'confirmations'], label);
   if (form.schemaVersion !== 1 || !Array.isArray(form.targets) || !Array.isArray(form.confirmations) ||
       !form.confirmations.length) throw new Error(label + ' 应声明版本 1、目标和待核对项');
@@ -94,6 +98,79 @@ function readPackageForm(skill, relative, id, omitted) {
   }
   if (!form.targets.some(target => target.workflow === 'ship')) throw new Error(label + ' 须提供可供 ship 使用的目标');
   for (const item of form.confirmations) assertTitle(item, label + '待核对项');
+  return { ...form, file };
+}
+
+function validateCreationCondition(condition, label) {
+  if (condition === undefined) return;
+  assertFields(condition, ['capabilities'], label + ' when');
+  assertIds(condition.capabilities, label + ' when.capabilities');
+  if (!condition.capabilities.length) throw new Error(label + ' when.capabilities 不能为空');
+}
+
+function readCreationOptions(options, label) {
+  if (!Array.isArray(options) || !options.length) throw new Error(label + ' 应提供选项');
+  const values = new Set();
+  for (const option of options) {
+    assertFields(option, ['value', 'label', 'when'], label);
+    assertTitle(option.label, label + ' label');
+    assertTitle(option.value, label + ' value');
+    validateCreationCondition(option.when, label);
+    if (values.has(option.value)) throw new Error(label + ' 包含重复选项 ' + option.value);
+    values.add(option.value);
+  }
+  return values;
+}
+
+function validateCreationField(field, label) {
+  const { type, options, required, default: fallback } = field;
+  if (required !== undefined && typeof required !== 'boolean') throw new Error(label + ' required 应为布尔值');
+  if (type === 'string' || type === 'boolean') {
+    if (options !== undefined || (fallback !== undefined && typeof fallback !== type)) {
+      throw new Error(label + ' 应提供正确类型的默认值');
+    }
+    return;
+  }
+  if (!['choice', 'list', 'capabilities'].includes(type)) throw new Error(label + ' 包含无效字段类型 ' + type);
+  const values = readCreationOptions(options, label);
+  if (type === 'capabilities') assertIds([...values], label + ' options');
+  if (fallback === undefined) return;
+  const valid = type === 'choice' ? values.has(fallback) : Array.isArray(fallback) &&
+    fallback.length === new Set(fallback).size && fallback.every(value => values.has(value));
+  if (!valid) throw new Error(label + ' 默认值须来自选项');
+}
+
+function readCreationForm(skill, relative, id, omitted) {
+  const label = id + ' 的创建表单';
+  const { file, form } = readSkillForm(skill, relative, label, omitted);
+  assertFields(form, ['schemaVersion', 'title', 'targetPlatforms', 'fields', 'questions', 'notes'], label);
+  if (form.schemaVersion !== 1 || !Array.isArray(form.fields) ||
+      (form.questions !== undefined && !Array.isArray(form.questions)) ||
+      (form.notes !== undefined && !Array.isArray(form.notes))) {
+    throw new Error(label + ' 应声明版本 1、字段及可选的需求问题和说明');
+  }
+  assertTitle(form.title, label + ' title');
+  assertFields(form.targetPlatforms, ['label', 'options'], label + ' targetPlatforms');
+  assertTitle(form.targetPlatforms.label, label + ' targetPlatforms label');
+  for (const value of readCreationOptions(form.targetPlatforms.options, label + ' targetPlatforms')) {
+    if (!/^[a-z][a-z0-9-]*$/u.test(value)) throw new Error(label + ' 无效的目标平台 ' + value);
+  }
+  const ids = new Set();
+  function validatePrompt(prompt, allowed) {
+    assertFields(prompt, ['id', 'label', 'when', ...allowed], label);
+    if (typeof prompt.id !== 'string' || !/^[a-z][a-zA-Z0-9]*$/u.test(prompt.id) || ids.has(prompt.id)) {
+      throw new Error(label + ' 包含无效或重复的字段 ID ' + prompt.id);
+    }
+    ids.add(prompt.id);
+    assertTitle(prompt.label, label + ' ' + prompt.id);
+    validateCreationCondition(prompt.when, label + ' ' + prompt.id);
+  }
+  for (const field of form.fields) {
+    validatePrompt(field, ['type', 'options', 'required', 'default']);
+    validateCreationField(field, label + ' ' + field.id);
+  }
+  for (const question of form.questions ?? []) validatePrompt(question, []);
+  for (const note of form.notes ?? []) assertTitle(note, label + '说明');
   return { ...form, file };
 }
 
@@ -207,7 +284,7 @@ export function readCatalog(directory, packSources) {
     const ids = [];
     for (const item of manifest.capabilities) {
       assertFields(item, ['id', 'title', 'phase', 'skill', 'hooks', 'projectEntry', 'omitFromDownstream', 'downstreamSkill',
-        'packageForm', 'keywords', ...relationFields], file);
+        'creationForm', 'packageForm', 'keywords', ...relationFields], file);
       if (item.projectEntry !== undefined && typeof item.projectEntry !== 'boolean') throw new Error('projectEntry 应为布尔值');
       assertIds([item.id], file);
       if (!item.id.startsWith(`${manifest.id}.`) || capabilities.has(item.id)) {
@@ -244,14 +321,23 @@ export function readCatalog(directory, packSources) {
       if (item.packageForm !== undefined && (!resolvedHooks.ship || item.phase !== 'deliver')) {
         throw new Error(item.id + ' 的打包表单须随交付阶段的 ship hook 登记');
       }
+      if (item.creationForm !== undefined && (!item.projectEntry || !resolvedHooks.initialize || !resolvedHooks.check)) {
+        throw new Error(item.id + ' 的创建表单须随项目适配器的初始化和核对入口登记');
+      }
+      if (resolvedHooks.detect && (!item.projectEntry || !resolvedHooks.check)) {
+        throw new Error(item.id + ' 的接入检测须随项目适配器的核对入口登记');
+      }
+      const creationForm = item.creationForm === undefined
+        ? undefined : readCreationForm(skill, item.creationForm, item.id, omitFromDownstream);
       const packageForm = item.packageForm === undefined
         ? undefined : readPackageForm(skill, item.packageForm, item.id, omitFromDownstream);
-      if (packageForm && repository) {
-        const relative = path.posix.join(path.posix.dirname(item.skill), item.packageForm);
-        packageForm.source = sourceLocation(repository, relative, revision?.commit);
+      if (repository) {
+        for (const [form, name] of [[creationForm, item.creationForm], [packageForm, item.packageForm]]) {
+          if (form) form.source = sourceLocation(repository, path.posix.join(path.posix.dirname(item.skill), name), revision?.commit);
+        }
       }
       capabilities.set(item.id, { ...item, ...relations, skill, pack: manifest.id, hooks: resolvedHooks,
-        omitFromDownstream, downstreamSkill, ...(packageForm ? { packageForm } : {}),
+        omitFromDownstream, downstreamSkill, ...(creationForm ? { creationForm } : {}), ...(packageForm ? { packageForm } : {}),
         ...(repository ? { source: sourceLocation(repository, item.skill, revision?.commit) } : {}) });
       ids.push(item.id);
     }
@@ -316,6 +402,7 @@ export function discoverSkills(catalog, { query = '', pack, phase }) {
 /** 源工作区验收同时检查所有入口的可达性与互相引用。 */
 export function validateCatalog(catalog) {
   const installedPacks = new Set(catalog.packs.map(pack => pack.id));
+  const optionalPacks = new Set(readPackRegistry().map(pack => pack.id).filter(id => !installedPacks.has(id)));
   for (const [alias, target] of catalog.aliases) {
     if (catalog.aliases.has(target) || (installedPacks.has(target.split('.')[0]) && !catalog.capabilities.has(target))) {
       throw new Error(`无效的能力别名 ${alias} → ${target}`);
@@ -342,6 +429,18 @@ export function validateCatalog(catalog) {
       checkReferences(capability.id, content);
     }
     if (capability.hooks.ship && !capability.packageForm) throw new Error(capability.id + ' 缺少打包指引表单');
+    if (capability.creationForm) {
+      const { fields, questions = [], targetPlatforms } = capability.creationForm;
+      const options = [...targetPlatforms.options, ...fields.flatMap(field => field.options ?? [])];
+      const referenced = [...fields, ...questions, ...options].flatMap(item => item.when?.capabilities ?? []);
+      referenced.push(...fields.filter(field => field.type === 'capabilities')
+        .flatMap(field => field.options.map(option => option.value)));
+      for (const id of referenced) {
+        if (!catalog.capabilities.has(id) && !optionalPacks.has(id.split('.')[0])) {
+          throw new Error(capability.id + ' 的创建表单引用了缺失能力 ' + id);
+        }
+      }
+    }
     for (const target of capability.packageForm?.targets ?? []) {
       for (const required of target.requires ?? []) {
         if (!catalog.capabilities.has(required)) {
@@ -379,7 +478,8 @@ export function renderMap(catalog, harnessRoot) {
     '',
     '本页由 `node scripts/harness.mjs map --format markdown` 生成。',
     '首次使用运行 `packs sync`，按主题运行 `discover --query <检索词>`。',
-    '项目适配器默认带入 `git.commits`、`git.release` 和 `ui.identity`。各端的打包能力随适配器加载。',
+    'Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提供具体实现、验证和打包。',
+    '项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定框架后读取该包的创建表单。',
     '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查。',
     '',
     '## 角色',
@@ -399,8 +499,9 @@ export function renderMap(catalog, harnessRoot) {
       '| --- | --- | --- | --- | --- | --- | --- |');
     for (const id of pack.capabilities) {
       const item = catalog.capabilities.get(id);
-      const form = item.packageForm ? ` · [表单](${link(item.packageForm.file, pack)})` : '';
-      lines.push(`| \`${id}\` | [${item.title}](${link(item.skill, pack)})${form} | ${labels[item.phase]} | ${ids(item.requires)} | ${ids(item.includes)} | ${ids(item.requiresSelection)} | ${ids(item.conflicts)} |`);
+      const creation = item.creationForm ? ` · [创建表单](${link(item.creationForm.file, pack)})` : '';
+      const packaging = item.packageForm ? ` · [表单](${link(item.packageForm.file, pack)})` : '';
+      lines.push(`| \`${id}\` | [${item.title}](${link(item.skill, pack)})${creation}${packaging} | ${labels[item.phase]} | ${ids(item.requires)} | ${ids(item.includes)} | ${ids(item.requiresSelection)} | ${ids(item.conflicts)} |`);
     }
     lines.push('');
   }

@@ -3,13 +3,13 @@ import path from 'node:path';
 import { assertIds, readJson } from './catalog.mjs';
 import { planSelection } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, layerPath, readLayer } from './managed-layer.mjs';
-import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, writeTree } from './lifecycle-io.mjs';
-import { scaffoldIcon } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
+import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, writeTree } from './lifecycle-io.mjs';
+import { generateIconSet, scaffoldIcon } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { readCreateRequest } from './workflow-forms.mjs';
 import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
 import { adoptionScopeIssues, describeUpgrade, recommendAdoption, workspaceWorkflow } from './project-adoption.mjs';
-import { scanProject } from './project-scan.mjs';
+import { loadProjectDetectors, scanProject } from './project-scan.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt } from './workspace-layout.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration } from './workspace-migration.mjs';
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
@@ -86,7 +86,8 @@ function scaffoldFiles(identity, record, root, workspace) {
   put('AGENTS.md', '# 项目入口\n\n先读项目事实和 [角色与工作流程](.harness/bifang/WORKFLOWS.md)，从当前阶段继续。\n' +
     '按 [能力地图](.harness/bifang/SKILLS.md) 读取角色和适用能力的 Skill。' +
     '项目的四阶段入口见 [阶段配置](.harness/stages.json)，流程见 [阶段 Skill](.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n' +
-    (workspace ? '\n业务规则和业务测试放在 Workspace 的 [framework/](../framework/)，通过依赖清单中的相对路径接入。\n' : ''));
+    (workspace ? '\n先从 [Workspace 入口](../AGENTS.md) 确定本轮成员范围。业务规则和业务测试放在 ' +
+      '[framework/](../framework/)，通过依赖清单中的相对路径接入。\n' : ''));
   put('docs/AGENT_POLICY.md', '---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
     'confirmed_by: "bifang-harness ' + (record.purpose ? 'add' : 'create') + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
     'superpowers: disabled\nuser_owned_tasks: disabled\ntask_worktrees: disabled\n' +
@@ -103,6 +104,33 @@ function scaffoldFiles(identity, record, root, workspace) {
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
   return files;
+}
+
+function prepareIdentityResources(request, plan, logoMaster, brandSupportRoot) {
+  const relativeTo = path.dirname(path.resolve(request));
+  const resources = {};
+  const receipt = {};
+  if (logoMaster !== undefined) {
+    const file = path.resolve(relativeTo, logoMaster);
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('logoMaster 应指向已确认的普通 PNG 文件');
+    const source = fs.readFileSync(file);
+    resources.icons = generateIconSet(source);
+    receipt.logo = { master: '.harness/identity/logo-master.png', sha256: sha256(source) };
+  }
+  if (brandSupportRoot !== undefined) {
+    const preset = brandSupportRoot === 'bifang';
+    const skill = plan.steps.find(step => step.id === 'ui.brand-support');
+    if (!skill) throw new Error('请先选择 ui.brand-support 或使用支持品牌资料的能力');
+    const directory = preset ? path.join(path.dirname(skill.skill), 'assets/brand-support') : path.resolve(relativeTo, brandSupportRoot);
+    const profile = ordinaryPath(directory, 'brand-support-profile.json');
+    if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() ||
+        !fs.lstatSync(profile, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('brandSupportRoot 应指向含 brand-support-profile.json 的已确认目录');
+    }
+    resources.brandSupportRoot = directory;
+    receipt.brandSupport = { source: preset ? 'bifang' : 'approved-bundle', profileSha256: sha256(fs.readFileSync(profile)) };
+  }
+  return { ...resources, ...(Object.keys(receipt).length ? { receipt } : {}) };
 }
 
 export function emptyTarget(root) {
@@ -122,10 +150,11 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
     assertDownstreamLocation(root, catalog, harnessRoot);
     emptyTarget(root);
   }
-  const plan = planSelection(catalog, chosen);
+  const plan = planSelection(catalog, workspaceRoot === undefined ? chosen : [...new Set([...chosen, 'workflow.records'])]);
   projectEntries(plan, 'initialize');
   projectEntries(plan, 'check');
-  const { identity, purpose } = readCreateRequest(values.request, plan, workspaceRoot !== undefined);
+  const { identity, purpose, requirements, logoMaster, brandSupportRoot } = readCreateRequest(values.request, plan, workspaceRoot !== undefined);
+  const resources = prepareIdentityResources(values.request, plan, logoMaster, brandSupportRoot);
   if (workspaceRoot !== undefined) {
     root = path.join(workspaceRoot, identity.projectId);
     assertDownstreamLocation(root, catalog, harnessRoot);
@@ -133,10 +162,12 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
   const initializers = plan.steps.filter(step => step.hooks.initialize);
   const bundle = buildLayer(plan, catalog, harnessRoot);
-  const preview = { root, identity, selection: plan.selected, initializers: initializers.map(step => step.id),
+  const preview = { root, identity, ...(requirements === undefined ? {} : { requirements }),
+    ...(resources.receipt ? { identityResources: resources.receipt } : {}),
+    selection: plan.selected, initializers: initializers.map(step => step.id),
     retainedRoles: [...catalog.roles.keys()], retainedSkills: bundle.lock.active, inventorySha256: bundle.lock.sha256,
     ...(bundle.lock.packSources ? { packSources: bundle.lock.packSources } : {}) };
-  return { root, plan, identity, purpose, initializers, bundle, roles: catalog.roles, preview };
+  return { root, plan, identity, purpose, requirements, resources, initializers, bundle, roles: catalog.roles, preview };
 }
 
 function generatedRustCore(root, plan, id) {
@@ -147,13 +178,20 @@ function generatedRustCore(root, plan, id) {
 }
 
 export async function scaffoldProject(prepared, directory, harnessRoot, workspace) {
-  const { identity, purpose, plan, initializers, bundle, roles } = prepared;
+  const { identity, purpose, requirements, resources, plan, initializers, bundle, roles } = prepared;
   fs.mkdirSync(directory);
   const initialized = [];
   for (const step of initializers) {
+    const logo = resources.icons?.get('logo.png');
     initialized.push({ capability: step.id,
       ...(await (await hook(step, 'initialize'))({ root: directory, identity, plan,
-        options: identity.adapterOptions[step.pack] ?? {}, scaffoldIcon })) });
+        options: identity.adapterOptions[step.pack] ?? {},
+        identityResources: { ...(logo ? { logo: Buffer.from(logo) } : {}),
+          ...(resources.brandSupportRoot ? { brandSupportRoot: resources.brandSupportRoot } : {}) },
+        scaffoldIcon(name) {
+          const approved = resources.icons?.get(name);
+          return approved ? Buffer.from(approved) : scaffoldIcon(name);
+        } })) });
   }
   const core = workspace && generatedRustCore(directory, plan, identity.projectId);
   if (core) applyRustCore(directory, workspace, core, []);
@@ -164,8 +202,12 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     : verified;
   const { adapterOptions, ...project } = identity;
   const record = { schemaVersion: 1, createdAt: new Date().toISOString(), project, inventorySha256: bundle.lock.sha256,
-    ...(purpose ? { purpose } : {}), initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
-  writeTree(directory, scaffoldFiles(identity, record, harnessRoot, workspace));
+    ...(purpose ? { purpose } : {}), ...(requirements === undefined ? {} : { requirements }),
+    ...(resources.receipt ? { identityResources: resources.receipt } : {}),
+    initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
+  const files = scaffoldFiles(identity, record, harnessRoot, workspace);
+  if (resources.icons) files.set(resources.receipt.logo.master, { bytes: resources.icons.get('logo-master.png') });
+  writeTree(directory, files);
   return record;
 }
 
@@ -244,7 +286,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   }
   if (current && values.adopt) throw new Error('该项目已有受管层，请使用 upgrade');
   if (chosen) assertIds(chosen, '新增能力选择');
-  const scan = scanProject(root);
+  const detectors = await loadProjectDetectors(catalog);
+  const scanAt = target => scanProject(target, detectors);
+  const scan = scanAt(root);
   if (!current && !scan.existing) throw new Error('需要既有项目。空目录请通过 create 或 add 创建');
   const automatic = !current && chosen === undefined;
   const issues = adoptionScopeIssues(scan, automatic);
@@ -258,7 +302,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     (candidate, id) => checkProjectEntry(root, candidate, candidate.steps.find(step => step.id === id))) : null;
   const adoptionDefaults = current || automatic ? [] : [workspaceWorkflow, 'workflow.stages'];
   const additions = recommended?.selected ?? chosen ?? [];
-  const plan = planSelection(catalog, [...new Set([...selected, ...adoptionDefaults, ...additions])]);
+  const plan = planSelection(catalog, [...new Set([...selected, ...adoptionDefaults, ...additions, 'workflow.records'])]);
   if (before) {
     const existing = new Set(projectEntries(before, 'check', true).map(step => step.id));
     if (existing.size && projectEntries(plan, 'check', true).some(step => !existing.has(step.id))) {
@@ -314,7 +358,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   if (values.apply !== expected) throw new Error('预览摘要不匹配，请重新预览');
   const scanSha256 = digest(scan);
   const recheckSource = () => {
-    if (digest(scanProject(root)) !== scanSha256 ||
+    if (digest(scanAt(root)) !== scanSha256 ||
         digest(inspectFramework(root, parent?.root, { snapshot: true })) !== digest(currentFramework)) {
       throw new Error('项目扫描或共享库证据发生变化，请重新预览');
     }
@@ -323,9 +367,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     applyFrameworkChanges(project, workspaceRoot, changes, staging, undo);
     if (core) applyRustCore(project, workspaceRoot, core, undo, staging);
     const report = requireFrameworkPaths(inspectFramework(project, workspaceRoot, { snapshot: true }));
-    const stagedScan = digest(scanProject(project));
+    const stagedScan = digest(scanAt(project));
     const recheck = () => {
-      if (digest(scanProject(project)) !== stagedScan ||
+      if (digest(scanAt(project)) !== stagedScan ||
           digest(inspectFramework(project, workspaceRoot, { snapshot: true })) !== digest(report)) {
         throw new Error('项目或 framework 在应用时发生变化，请重新预览');
       }

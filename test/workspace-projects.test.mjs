@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { engineArgs, engineFile } from './workspace.mjs';
+import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
 function fixture(t) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-workspace-test-'));
@@ -19,10 +20,10 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   };
-  function member(projectId, nameZh, purpose, adapter, targetPlatforms) {
+  function member(projectId, nameZh, purpose, adapter, targetPlatforms, details = {}) {
     const file = path.join(scratch, projectId + '.json');
     fs.writeFileSync(file, JSON.stringify({ projectId, nameZh, nameEn: projectId, owner: 'Fixture Owner',
-      purpose, targetPlatforms }));
+      purpose, targetPlatforms, ...details }));
     return ['--root', root, '--request', file, '--select', adapter];
   }
   return { scratch, root, inventory, manifest, cli, harness, member };
@@ -40,7 +41,9 @@ test('Workspace starts empty and accepts many separate projects of different and
   const packagePath = path.join(root, 'package.json');
   const packageBytes = fs.readFileSync(packagePath);
   assert.deepEqual(Object.keys(JSON.parse(packageBytes).scripts), ['projects', 'dev', 'debug', 'test']);
-  assert.match(harness('form', 'add', '--select', 'go-server.adapter').fields.map(field => field.id).join(','), /owner,purpose,targetPlatforms/u);
+  const serverForm = harness('form', 'add', '--select', 'go-server.adapter');
+  assert.match(serverForm.fields.map(field => field.id).join(','), /owner,purpose,requirements,framework/u);
+  assert.equal(serverForm.forms[0].capability, 'go-server.adapter');
   const projects = [
     ['billing_api', '业务服务', '管理账单业务', 'go-server.adapter', ['server'], 'Go'],
     ['infra_api', '基础设施服务', '管理监控和配置', 'go-server.adapter', ['server'], 'Go'],
@@ -50,9 +53,13 @@ test('Workspace starts empty and accepts many separate projects of different and
     ['extension', '浏览器扩展', '提供浏览器内的快捷入口', 'plasmo-extension.adapter', ['extension'], 'Plasmo'],
   ];
   for (const [id, name, purpose, adapter, hosts, technology] of projects) {
-    const args = member(id, name, purpose, adapter, hosts);
+    const requirements = id === 'billing_api' ? '受理账单查询\n返回单次交易明细' : undefined;
+    const details = requirements ? { framework: adapter, requirements } : {};
+    const args = member(id, name, purpose, adapter, hosts, details);
     const before = fs.readFileSync(inventory);
-    assert.equal(harness('add', ...args).status, 'preview');
+    const preview = harness('add', ...args);
+    assert.equal(preview.status, 'preview');
+    assert.equal(preview.requirements, requirements);
     assert.ok(!fs.existsSync(path.join(root, id)));
     assert.deepEqual(fs.readFileSync(inventory), before);
     const added = harness('add', ...args, '--apply');
@@ -61,6 +68,7 @@ test('Workspace starts empty and accepts many separate projects of different and
     assert.equal(added.member.directory, id);
     assert.equal(added.member.purpose, purpose);
     assert.ok(added.member.technologies.includes(technology));
+    assert.equal(JSON.parse(fs.readFileSync(path.join(added.root, '.harness/creation.json'), 'utf8')).requirements, requirements);
     assert.ok(fs.existsSync(path.join(added.root, '.harness/bifang/inventory.json')));
     assert.ok(fs.existsSync(path.join(added.root, '.harness/bifang/stage-runner.mjs')));
     assert.ok(fs.existsSync(path.join(added.root, '.harness/bifang/skills/bifang-workflow-stages/SKILL.md')));
@@ -86,7 +94,22 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.ok(fs.existsSync(path.join(root, 'nsh_desktop/Cargo.toml')));
   assert.ok(fs.existsSync(path.join(root, 'tauri_desktop/Cargo.toml')));
   assert.ok(!fs.existsSync(path.join(root, 'Cargo.toml')));
-  assert.ok(!fs.existsSync(path.join(root, '.git')));
+  assert.ok(fs.lstatSync(path.join(root, '.git')).isDirectory());
+  assert.equal(manifest().repository, 'monorepo');
+  assert.ok(projects.every(([id]) => !fs.existsSync(path.join(root, id, '.git'))));
+  for (const command of ['scope', 'load']) {
+    const args = ['--root', root, '--project', 'nsh_desktop', '--project', 'web_portal'];
+    const selected = harness(command, ...args, ...(command === 'load' ? ['--role', 'developer'] : []));
+    assert.deepEqual(selected.projects.map(item => item.id), ['nsh_desktop', 'web_portal']);
+    if (command === 'load') {
+      assert.ok(selected.projects[0].result.steps.some(step => step.id === 'nsh.adapter'));
+      assert.ok(!selected.projects[0].result.steps.some(step => step.id === 'react-web.adapter'));
+      assert.ok(selected.projects[1].result.steps.some(step => step.id === 'react-web.adapter'));
+      assert.ok(selected.projects[1].result.steps.some(step => step.id === 'workflow.records'));
+    }
+  }
+  assert.match(cli('scope', '--root', root, '--project', 'unknown').stderr, /未登记子项目/u);
+  assert.match(cli('scope', '--root', root, '--project', 'web_portal', '--project', 'web_portal').stderr, /不同的 --project/u);
   assert.equal(manifest().framework, 'framework');
   for (const id of ['nsh_desktop', 'tauri_desktop']) {
     const facade = fs.readFileSync(path.join(root, id, id + '_core/src/lib.rs'), 'utf8');
@@ -124,6 +147,31 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.deepEqual(fs.readFileSync(inventory), bytes);
   assert.equal(harness('add', ...next, '--apply').member.id, 'scheduled_jobs');
   assert.equal(manifest().projects.length, projects.length + 1);
+});
+
+test('Harness records one approved Logo and dispatches the same asset to the selected adapters', t => {
+  const { scratch, root, harness } = fixture(t);
+  const master = fs.readFileSync(new URL('../.agents/skills/bifang-ui-identity/assets/defaults/icon.png', import.meta.url));
+  fs.writeFileSync(path.join(scratch, 'approved.png'), master);
+  harness('create', '--root', root, '--apply');
+  const inputs = [
+    ['desktop', 'nsh.adapter', ['macos'], ['nsh.desktop', 'nsh.about'], 'desktop_nsh/assets/logo.png'],
+    ['portal', 'react-web.adapter', ['web'], ['react-web.adapter'], 'portal_web/public/logo.png'],
+  ];
+  const expected = generateIconSet(master).get('logo.png');
+  for (const [projectId, framework, targetPlatforms, selections, logo] of inputs) {
+    const request = path.join(scratch, projectId + '.json');
+    fs.writeFileSync(request, JSON.stringify({ projectId, framework, targetPlatforms, nameZh: projectId,
+      nameEn: projectId, owner: 'Fixture Owner', purpose: '核对身份资源派发', logoMaster: 'approved.png',
+      ...(framework === 'nsh.adapter' ? { brandSupportRoot: 'bifang' } : {}) }));
+    const added = harness('add', '--root', root, '--request', request,
+      ...selections.flatMap(id => ['--select', id]), '--apply');
+    assert.deepEqual(fs.readFileSync(path.join(added.root, added.identityResources.logo.master)), master);
+    assert.deepEqual(fs.readFileSync(path.join(added.root, logo)), expected);
+    const creation = fs.readFileSync(path.join(added.root, '.harness/creation.json'), 'utf8');
+    assert.ok(!creation.includes(scratch));
+    if (framework === 'nsh.adapter') assert.equal(added.identityResources.brandSupport.source, 'bifang');
+  }
 });
 
 test('root development scripts dispatch to the registered member directory and propagate exit status', {

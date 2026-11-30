@@ -1,6 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { sha256 } from './lifecycle-io.mjs';
+import { assertFields, assertIds } from './catalog.mjs';
+import { hook, sha256 } from './lifecycle-io.mjs';
+import { legacyDesktopDetectors } from './legacy-desktop-scan.mjs';
 import { stageConfigPath } from './stage-runner.mjs';
 
 const ignored = new Set([
@@ -19,19 +21,15 @@ const otherManifests = new Map([
 const tauriConfigs = ['tauri.conf.json', 'tauri.conf.json5', 'Tauri.toml'];
 const manifestNames = new Set(['package.json', 'tsconfig.json', 'pnpm-workspace.yaml', 'go.mod', 'go.work',
   'Cargo.toml', 'nsh.json', ...tauriConfigs, ...locks.keys(), ...otherManifests.keys()]);
-const tauriOptions = {
-  system_tray: 'system-tray', system_notification: 'system-notifications', autostart: 'autostart',
-  about_page: 'about', sponsor_page: 'sponsor', single_instance: 'single-instance',
-  deep_link: 'deep-link', global_shortcut: 'global-shortcut',
-};
-const nshTargets = ['desktop', 'mobile', 'web', 'tui'];
 
 function projectFiles(root) {
   const evidence = new Map();
   const warnings = [];
   function file(relative) {
     let current = root;
+    if (typeof relative !== 'string' || /[\\:\u0000-\u001f]/u.test(relative)) return null;
     const segments = relative.split('/');
+    if (segments.some(segment => !segment || segment === '.' || segment === '..')) return null;
     for (const [index, segment] of segments.entries()) {
       current = path.join(current, segment);
       const entry = fs.lstatSync(current, { throwIfNoEntry: false });
@@ -91,7 +89,7 @@ function cargoFacts(contents = '') {
     return [...body.matchAll(/["']([a-z0-9_-]+)["']/gu)].map(match => match[1]);
   };
   const projectId = /^project-id\s*=\s*["']([a-z0-9_]+)["']/mu.exec(fieldsWithoutComments)?.[1];
-  return { interfaces: list('interfaces'), nshTargets: list('nsh-targets'), platforms: list('target-platforms'), projectId };
+  return { interfaces: list('interfaces'), platforms: list('target-platforms'), projectId, list };
 }
 
 function nodeManager(manifest, entries, inherited) {
@@ -101,24 +99,6 @@ function nodeManager(manifest, entries, inherited) {
   if (entries.has('pnpm-workspace.yaml') && !local.includes('pnpm')) local.push('pnpm');
   if (local.length > 1 || declared && local.length && declared !== local[0]) return 'ambiguous';
   return declared ?? local[0] ?? (manifest?.engines?.pnpm ? 'pnpm' : inherited);
-}
-
-function desktopSelections(host, facts, config, profile, files, relative) {
-  if (host === 'tauri') {
-    const block = profile?.match(/```gui-initialization-config[ \t]*\r?\n([\s\S]*?)\r?\n```/u)?.[1] ?? '';
-    const switches = [...block.matchAll(/^([a-z_]+)\s*[:=]\s*enabled\s*$/gmu)];
-    return ['tauri.adapter', ...switches.filter(([, key]) => Object.hasOwn(tauriOptions, key))
-      .map(([, key]) => 'tauri.' + tauriOptions[key])];
-  }
-  const selected = nshTargets.filter(name => facts.nshTargets.includes(name)).map(name => 'nsh.' + name);
-  if (!selected.includes('nsh.desktop')) return selected;
-  if (config?.singleInstance === true) selected.push('nsh.single-instance');
-  if (facts.projectId && Array.isArray(config?.schemes) &&
-      config.schemes.includes('app-' + facts.projectId.replaceAll('_', '-'))) selected.push('nsh.deep-link');
-  if (config?.application?.quitMode === 'explicit') selected.push('nsh.tray');
-  if (files.mark(relative('about.tsx'))) selected.push('nsh.about');
-  if (files.mark(relative('sponsor.tsx'))) selected.push('nsh.sponsor');
-  return selected;
 }
 
 function scriptsFrom(manifest, manager) {
@@ -133,7 +113,15 @@ function scriptsFrom(manifest, manager) {
     .sort((left, right) => left.name.localeCompare(right.name));
 }
 
-export function scanProject(root) {
+export async function loadProjectDetectors(catalog) {
+  const detectors = new Map();
+  for (const step of catalog.capabilities.values()) {
+    if (step.hooks.detect) detectors.set(step.id, await hook(step, 'detect'));
+  }
+  return detectors;
+}
+
+export function scanProject(root, detectors) {
   const files = projectFiles(root);
   const projects = [];
   const nested = [];
@@ -143,7 +131,6 @@ export function scanProject(root) {
     files.mark('.harness/run-workspace.mjs')
     ? workspace.projects.map(project => project?.directory).filter(directory => typeof directory === 'string') : null;
   const facts = cargoFacts(files.readText('Cargo.toml') ?? '');
-  const profile = files.readText('docs/GUI_APP_PROFILE.md');
   const configuredStages = files.readJson(stageConfigPath);
   const unitCapabilities = configuredStages?.schemaVersion === 1 && Array.isArray(configuredStages.test?.unit)
     ? configuredStages.test.unit.filter(item => typeof item?.capability === 'string').map(item => item.capability) : [];
@@ -198,7 +185,6 @@ export function scanProject(root) {
       }
     }
     const nshConfig = observed('nsh.json');
-    const config = nshConfig ? files.readJson(relative('nsh.json')) : null;
     const crate = /^\s*\[package\]\s*$/mu.test(cargo);
     const nsh = nshConfig || (crate && /^\s*["']?nsh-(?:app|core)["']?\s*(?:\.workspace\s*)?=/mu.test(cargo));
     const tauri = tauriConfig || (crate && /^\s*["']?tauri["']?\s*(?:\.workspace\s*)?=/mu.test(cargo));
@@ -223,15 +209,29 @@ export function scanProject(root) {
     const desktopHosts = [...(tauri ? ['tauri'] : []), ...(nsh ? ['nsh'] : [])];
     for (const host of desktopHosts) {
       if (files.evidence.has('Cargo.toml')) seen.add('Cargo.toml');
-      if (profile !== null && host === 'tauri') seen.add('docs/GUI_APP_PROFILE.md');
-      const selection = desktopSelections(host, facts, config, profile, files, relative);
-      const isTauri = host === 'tauri';
-      const ready = facts.interfaces.includes(isTauri ? 'gui' : 'nsh') && selection.length > 0 &&
-        (isTauri ? tauriConfig : nshConfig);
-      candidates.push({ id: host + '.adapter', selection, ...(ready ? {} : {
-        reason: '需要 Harness Cargo 工作区接口元数据及宿主配置' + (isTauri ? '' : '，并声明 NSH 目标'),
-      }) });
-      targets = facts.platforms;
+      const id = host + '.adapter';
+      const configPath = host === 'tauri'
+        ? tauriConfig && relative(nestedTauri ? 'src-tauri/' + tauriConfig : tauriConfig)
+        : nshConfig ? relative('nsh.json') : undefined;
+      const mark = file => {
+        if (!files.mark(file)) return false;
+        seen.add(file);
+        return true;
+      };
+      const detect = detectors?.get(id) ?? legacyDesktopDetectors.get(id);
+      const result = detect({ directory, configPath, cargoFacts: facts, files: {
+        mark, readText: file => mark(file) ? files.readText(file) : null,
+        readJson: file => mark(file) ? files.readJson(file) : null,
+      } });
+      assertFields(result, ['selection', 'targets', 'reason'], id + ' detect');
+      assertIds(result.selection, id + ' detect selection');
+      if (!Array.isArray(result.targets) || result.targets.some(target => typeof target !== 'string') ||
+          (result.reason !== undefined && (typeof result.reason !== 'string' || !result.reason.trim()))) {
+        throw new Error(id + ' detect 应提供目标列表及适用的待接入原因');
+      }
+      const { selection, targets: detectedTargets, reason } = result;
+      candidates.push({ id, selection, ...(reason ? { reason } : {}) });
+      targets = [...new Set([...targets, ...detectedTargets])];
     }
     if (!desktopHosts.length && plasmo) {
       if (observed('extension-targets.json')) {

@@ -42,9 +42,6 @@ export async function recommendAdoption(scan, catalog, check) {
     const decision = { directory: project.directory, capability: id, selection: suggested };
     let gap = reason;
     if (!catalog.capabilities.has(id)) gap = '当前能力包缺少适配器 ' + id;
-    if (!gap && id === 'tauri.adapter' && !project.evidence.includes('docs/GUI_APP_PROFILE.md')) {
-      gap = '缺少 docs/GUI_APP_PROFILE.md 中的 Tauri 桌面配置';
-    }
     if (!gap && ['tauri.adapter', 'react-web.adapter', 'plasmo-extension.adapter'].includes(id)) {
       if (project.packageManager === 'ambiguous') gap = '包管理器声明与锁文件存在歧义';
       else if (!project.packageManager) gap = '需从项目配置确认适配器使用的 pnpm 入口';

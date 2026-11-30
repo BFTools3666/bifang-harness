@@ -62,9 +62,9 @@ test('published map matches all discoverable capability entries', () => {
     assert.ok(markdown.includes('](' + repository + ')'));
     for (const step of map.capabilities.filter(item => item.pack === id)) {
       assert.ok(markdown.includes(repository + '/blob/main/' + path.relative(pack.root, step.skill).split(path.sep).join('/')));
-      if (step.packageForm) {
+      for (const form of [step.creationForm, step.packageForm].filter(Boolean)) {
         assert.ok(markdown.includes(repository + '/blob/main/' +
-          path.relative(pack.root, step.packageForm.file).split(path.sep).join('/')));
+          path.relative(pack.root, form.file).split(path.sep).join('/')));
       }
     }
   }
@@ -185,8 +185,9 @@ test('Harness owns form order and derives package choices from the selected adap
   const cache = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
   const base = harness('form', 'create', ...cache);
   assert.deepEqual(base.fields.map(field => field.id),
-    ['projectId', 'nameZh', 'nameEn', 'owner', 'targetPlatforms', 'adapterOptions']);
+    ['projectId', 'nameZh', 'nameEn', 'owner', 'requirements', 'framework', 'logoMaster', 'brandSupportRoot']);
   assert.deepEqual(base.adapterPacks, []);
+  assert.deepEqual(base.forms, []);
   const search = harness('discover', '--pack', 'workflow', '--query', '版本管理', ...cache);
   assert.deepEqual(search.matches.map(item => item.id), ['workflow.version']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'Harness 升级', ...cache).matches.map(item => item.id),
@@ -215,6 +216,39 @@ test('Harness owns form order and derives package choices from the selected adap
   const webPlan = harness('plan', ...web);
   const nshPackage = webPlan.steps.find(step => step.id === 'nsh.package');
   assert.throws(() => requireShipTarget(nshPackage, 'macos', webPlan), /未提供此 ship 目标：macos/u);
+});
+
+test('framework creation prompts load only after the framework is chosen', t => {
+  const basic = harness('form', 'add');
+  assert.deepEqual(basic.fields.slice(0, 7).map(field => field.id),
+    ['projectId', 'nameZh', 'nameEn', 'owner', 'purpose', 'requirements', 'framework']);
+  assert.deepEqual(basic.forms, []);
+  const frameworkOptions = basic.fields.find(field => field.id === 'framework').options;
+  for (const id of ['go-server', 'nsh', 'plasmo-extension', 'react-web', 'tauri']) {
+    const capability = id + '.adapter';
+    assert.ok(frameworkOptions.some(option => option.value === capability));
+    const selected = harness('form', 'add', '--select', capability);
+    assert.deepEqual(selected.fields, basic.fields);
+    assert.deepEqual(selected.forms.map(form => form.capability), [capability]);
+    const [{ pack, file, source, capability: _, ...form }] = selected.forms;
+    assert.equal(pack, id);
+    assert.deepEqual(form, JSON.parse(fs.readFileSync(file, 'utf8')));
+    assert.ok(source.url.endsWith('/references/creation-form.json'));
+    if (id === 'nsh') {
+      const desktop = form.fields.find(field => field.options?.some(option => option.value === 'nsh.tray'));
+      assert.deepEqual(desktop.when.capabilities, ['nsh.desktop']);
+      assert.ok(form.questions.some(question => /开机启动/u.test(question.label)));
+    }
+  }
+  const scratch = temporary(t);
+  const request = path.join(scratch, 'request.json');
+  fs.writeFileSync(request, JSON.stringify({ projectId: 'form_fixture', nameZh: '表单验收',
+    nameEn: 'Form Fixture', owner: 'Tester', framework: 'nsh.adapter', targetPlatforms: ['macos', 'web'] }));
+  const args = ['create', '--root', path.join(scratch, 'form_fixture'), '--request', request, '--select', 'nsh.web'];
+  const unavailable = invoke(engine, args);
+  assert.notEqual(unavailable.status, 0);
+  assert.match(unavailable.stderr, /创建表单未提供目标平台：macos/u);
+  assert.equal(harness(...args, '--select', 'nsh.desktop').status, 'preview');
 });
 
 test('Git and the shared UI load from the Harness without external packs', t => {

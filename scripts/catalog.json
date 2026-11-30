@@ -103,8 +103,15 @@
     {
       "schemaVersion": 1,
       "id": "workflow",
-      "title": "Harness 表单、阶段与版本规则",
+      "title": "Harness Workspace、记录、表单、阶段与版本规则",
       "capabilities": [
+        {
+          "id": "workflow.records",
+          "title": "Workspace Plan、ADR 与 ChangeLog",
+          "phase": "prepare",
+          "keywords": ["工程记录", "实施计划", "架构决策记录", "变更日志", "用户确认"],
+          "skill": ".agents/skills/bifang-workflow-records/SKILL.md"
+        },
         {
           "id": "workflow.forms",
           "title": "创建、发布和打包表单",

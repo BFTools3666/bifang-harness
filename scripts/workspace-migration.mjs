@@ -69,6 +69,9 @@ function developmentEntries(scan) {
 }
 
 export function planWorkspaceMigration(root, parent, scan) {
+  if (parent?.manifest.repository === 'monorepo' && fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) {
+    throw new Error('Monorepo 成员中存在单独的 Git 仓库，须先明确其历史的迁移方式：' + root);
+  }
   const source = fs.lstatSync(root);
   const directory = path.basename(root);
   const moving = !parent;
