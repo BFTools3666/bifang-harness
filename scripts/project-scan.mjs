@@ -19,8 +19,11 @@ const otherManifests = new Map([
   ['Gemfile', 'Ruby'], ['composer.json', 'PHP'], ['CMakeLists.txt', 'CMake'],
 ]);
 const tauriConfigs = ['tauri.conf.json', 'tauri.conf.json5', 'Tauri.toml'];
-const manifestNames = new Set(['package.json', 'tsconfig.json', 'pnpm-workspace.yaml', 'go.mod', 'go.work',
-  'Cargo.toml', 'nsh.json', ...tauriConfigs, ...locks.keys(), ...otherManifests.keys()]);
+const projectManifests = ['package.json', 'tsconfig.json', 'pnpm-workspace.yaml', 'go.mod', 'go.work',
+  'Cargo.toml', 'nsh.json', ...tauriConfigs, ...otherManifests.keys()];
+const manifestNames = new Set([...projectManifests, ...locks.keys()]);
+
+export const projectRootMarkers = [...projectManifests, ...tauriConfigs.map(name => 'src-tauri/' + name)];
 
 function projectFiles(root) {
   const evidence = new Map();

@@ -185,7 +185,7 @@ test('Harness owns form order and derives package choices from the selected adap
   const cache = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
   const base = harness('form', 'create', ...cache);
   assert.deepEqual(base.fields.map(field => field.id),
-    ['projectId', 'nameZh', 'nameEn', 'owner', 'requirements', 'framework', 'logoMaster', 'brandSupportRoot']);
+    ['nameZh', 'root', 'projectId', 'nameEn', 'owner', 'requirements', 'framework', 'logoMaster', 'brandSupportRoot']);
   assert.deepEqual(base.adapterPacks, []);
   assert.deepEqual(base.forms, []);
   const search = harness('discover', '--pack', 'workflow', '--query', '版本管理', ...cache);
@@ -218,7 +218,7 @@ test('Harness owns form order and derives package choices from the selected adap
   assert.throws(() => requireShipTarget(nshPackage, 'macos', webPlan), /未提供此 ship 目标：macos/u);
 });
 
-test('every form exposes the one-question-per-turn interaction contract', () => {
+test('every form asks one question per turn and creation requires a user-provided directory', () => {
   const selected = ['--select', 'tauri.adapter'];
   const forms = [
     harness('form', 'workspace'),
@@ -228,16 +228,27 @@ test('every form exposes the one-question-per-turn interaction contract', () => 
     harness('form', 'release', ...selected),
     harness('form', 'package', ...selected),
   ];
-  for (const { stage, interaction } of forms) {
+  for (const { stage, interaction, fields } of forms) {
     assert.equal(interaction?.mode, 'one-question-per-turn', stage);
     assert.match(interaction.instructions, /每轮只问一个.*收到明确答复后再继续/u, stage);
+    if (['workspace', 'add', 'create'].includes(stage)) {
+      assert.equal(fields[0].id, stage === 'workspace' ? 'name' : 'nameZh', stage);
+      assert.equal(fields[0].label, '您要创建的项目名称叫什么？', stage);
+      assert.equal(fields[1].id, 'root', stage);
+      assert.equal(fields[1].cliOption, '--root', stage);
+      assert.equal(fields[1].required, true, stage);
+      assert.ok(!Object.hasOwn(fields[1], 'default'), stage);
+      assert.match(interaction.instructions, /保存位置由用户提供.*实际保存目录/u, stage);
+      assert.ok(interaction.instructions.includes((stage === 'add' ? 'workspace' : 'root') + ' 作为 --root'), stage);
+      assert.match(fields[1].help, stage === 'add' ? /已有下游 Workspace/u : /当前项目目录之外/u, stage);
+    }
   }
 });
 
 test('framework creation prompts load only after the framework is chosen', t => {
   const basic = harness('form', 'add');
-  assert.deepEqual(basic.fields.slice(0, 7).map(field => field.id),
-    ['projectId', 'nameZh', 'nameEn', 'owner', 'purpose', 'requirements', 'framework']);
+  assert.deepEqual(basic.fields.slice(0, 8).map(field => field.id),
+    ['nameZh', 'root', 'projectId', 'nameEn', 'owner', 'purpose', 'requirements', 'framework']);
   assert.deepEqual(basic.forms, []);
   const frameworkOptions = basic.fields.find(field => field.id === 'framework').options;
   for (const id of ['go-server', 'nsh', 'plasmo-extension', 'react-web', 'tauri']) {

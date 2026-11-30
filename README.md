@@ -104,19 +104,24 @@ node scripts/harness.mjs upgrade --root /path/to/project
 
 子项目和 `framework/` 库统一按 `{项目名}-{类型}-{其他附加}` 命名。每套 Workspace 使用自己的下游项目名作为前缀。类型取实际宿主或库类型，附加部分用来标明用途。例如，`quick-start` 可以有 `quick-start-tauri-desktop` 和 `framework/quick-start-node-rules`，`billing-suite` 可以有 `billing-suite-go-server-api`。创建表单的 `projectId` 使用对应的 `snake_case` 形式。
 
+新建 Workspace、独立项目或子项目时，名称尚未确认就先问「您要创建的项目名称叫什么？」。接着单独收集保存目录，复用用户已经明确提供的目录。目录由用户指定且必须在 Harness 源码工程之外。每轮只问一个适用且尚未确认的问题。
+
+三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 或独立项目时，填写最终项目目录，该目录须位于已有项目之外。独立项目的目录名须与 `projectId` 一致。追加子项目时，填写用户指定的已有下游 Workspace 目录，最终落在其 `<projectId>` 子目录。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
+
+收齐信息后先预览，向用户展示解析后的实际创建路径。用户确认后，把 `create` 预览返回的 `root` 或 `add` 预览返回的 `workspace` 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。
+
 ```sh
-node scripts/harness.mjs create --root /path/to/quick-start --apply
+node scripts/harness.mjs form workspace
+node scripts/harness.mjs create --root /path/to/quick-start
 node scripts/harness.mjs form add
 node scripts/harness.mjs form add --select go-server.adapter
 node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/billing_api.json \
-  --select go-server.adapter --apply
+  --select go-server.adapter
 node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/infra_api.json \
-  --select go-server.adapter --apply
+  --select go-server.adapter
 ```
 
-省略 `--apply` 可查看预览。Workspace 名称默认取目录名，可在创建请求中提供 `{"name":"产品工作区"}`。`form add` 列出通用字段和可选框架，未同步能力包时仍可读取通用字段。选定框架后，同一命令加 `--select` 返回该端的 `forms`。每份追加请求指定自己的 `projectId`、用途和需求，再填写所选端的字段。
-
-通过对话创建项目时，按表单顺序每轮只问一个适用且尚未确认的问题。收到明确答复后继续，全部收集完成后再提供预览供用户确认。
+Workspace 名称默认取目录名，可在创建请求中提供 `{"name":"产品工作区"}`。`form add` 列出通用字段和可选框架，未同步能力包时仍可读取通用字段。选定框架后，同一命令加 `--select` 返回该端的 `forms`。每份追加请求指定自己的 `projectId`、用途和需求，再填写所选端的字段。
 
 ```json
 {
@@ -176,15 +181,16 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 
 | 命令 | 处理结果 |
 | --- | --- |
-| `form workspace` | 读取 Workspace 初始化字段 |
-| `form add [--select <能力 ID>]` | 读取通用字段和可选框架；选择后读取该端的详细表单 |
+| `form workspace` | 读取 Workspace 的名称和保存目录字段 |
+| `form create [--select <能力 ID>]` | 读取独立项目的创建字段及所选框架的详细表单 |
+| `form add [--select <能力 ID>]` | 读取追加成员的字段及所选框架的详细表单 |
 | `scope --root <Workspace> --project <ID>` | 确认本轮一个或多个项目 |
 | `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON>` | 为本轮项目预览工程记录，加 `--apply` 创建 |
 | `form release --root <项目根>` | 读取发布阶段、门禁选择、后续动作及适用的 `ship` 目标 |
 | `form package --root <项目根>` | 读取已选端的打包目标和核对项 |
 | `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取指定发布阶段的实际版本，检查组合项目一致性 |
-| `create --root <Workspace>` | 预览 Workspace 外层。加 `--apply` 创建 |
-| `add --root <Workspace> --request <子项目.json> --selection <能力.json>` | 预览新成员。加 `--apply` 创建并登记 |
+| `create --root <外部 Workspace 目录>` | 预览 Workspace。确认后加 `--apply` 创建 |
+| `add --root <外部已有 Workspace> --request <子项目.json> --selection <能力.json>` | 预览新成员。确认后加 `--apply` 创建并登记 |
 | `verify --root <项目根>` | 检查受管层、所选适配器和共享库路径。初始化收尾前可加 `--snapshot` 取得源码摘要 |
 | `finalize --root <Workspace> --project <ID> [--evidence <证据.json>]` | 在根仓库提交所选成员的初始化基线。使用 `--apply <sha256>` 应用，可附已有证据 |
 | `test --root <项目根>` | 执行各适配器单元测试，每条已登记的单元测试命令须报告非空通过结果 |
@@ -193,7 +199,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `release --root <项目根> --request <发布.json>` | 冻结源码、版本、双语更新日志、门禁选择和后续动作，创建本地标签 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选打包或推送。打包由运维调用对应端的能力 |
 
-`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。`add` 的通用请求字段由 `form add` 给出。选择的框架决定 `targetPlatforms`、附加能力及 `adapterOptions`。旧单项目调用可继续组合 `form create` 和 `create --root <项目根> --request <项目.json> --select <能力 ID>`，其项目根末段与 ID 一致。
+`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。`add` 的通用请求字段由 `form add` 给出。选择的框架决定 `targetPlatforms`、附加能力及 `adapterOptions`。旧单项目调用可继续组合 `form create` 和 `create --root <外部项目根> --request <项目.json> --select <能力 ID>`，其项目根末段与 ID 一致。
 
 Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。首次推送分支或变更涉及根级文件时，选择所有登记成员。发布和打包每次选一个成员。Monorepo 的标签和发布渠道使用成员 ID 前缀，例如 `portal/v1.0.0-20261130` 与 `portal/release`。受管层位于成员的 `.harness/bifang/`，从 `SKILLS.md` 打开角色和适用能力。
 
@@ -238,7 +244,7 @@ Markdown 与默认 JSON 使用同一个 Plan 摘要。摘要绑定迁移路径�
 ```sh
 node scripts/harness.mjs plan --select react-web.adapter --select go-server.adapter
 node scripts/harness.mjs add --root /path/to/product_workspace --request /path/to/sample_app.json \
-  --select react-web.adapter --select go-server.adapter --apply
+  --select react-web.adapter --select go-server.adapter
 ```
 
 Harness 按请求中的项目 ID 创建目录。扩展在 `targetPlatforms` 选择 `extension` 启用双目标，或列出 `chrome-mv3`、`firefox-mv2` 中需要的目标。

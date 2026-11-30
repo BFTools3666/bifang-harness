@@ -4,9 +4,10 @@ import { validateReleaseEntry } from './release-notes.mjs';
 import { readReleaseGates } from './project-gates.mjs';
 import { releaseStages } from './stage-runner.mjs';
 
+const projectNameQuestion = '您要创建的项目名称叫什么？';
 const identityFields = [
+  { id: 'nameZh', label: projectNameQuestion, type: 'string', required: true },
   { id: 'projectId', label: '项目 ID', type: 'string', required: true },
-  { id: 'nameZh', label: '中文名称', type: 'string', required: true },
   { id: 'nameEn', label: '英文名称', type: 'string', required: true },
   { id: 'owner', label: '项目负责人', type: 'string', required: true },
 ];
@@ -17,9 +18,13 @@ const projectAssetFields = [
 ];
 const frameworkField = { id: 'framework', label: '项目框架', type: 'choice', required: true };
 const purposeField = { id: 'purpose', label: '子项目用途', type: 'string', required: true };
-const workspaceFields = [{ id: 'name', label: 'Workspace 名称', type: 'string', required: false }];
+const workspaceFields = [{ id: 'name', label: projectNameQuestion, type: 'string', required: false }];
 const createFields = [...identityFields, requirementField, frameworkField, ...projectAssetFields];
 const memberFields = [...identityFields, purposeField, requirementField, frameworkField, ...projectAssetFields];
+const rootField = { id: 'root', label: '您希望把项目放在哪个文件夹？', type: 'string', required: true,
+  cliOption: '--root', help: '请提供当前项目目录之外的最终保存目录。' };
+const memberRootField = { ...rootField, label: '您希望把子项目加到哪个工作区？',
+  help: '请提供 Harness 源码工程之外的已有下游 Workspace 目录，预览会显示子项目的最终保存目录。' };
 const releaseActions = [
   { value: 'none', label: '仅完成本地源码发布', fields: [] },
   { value: 'package', label: '调用已登记的打包入口', fields: ['capability', 'target'] },
@@ -67,13 +72,19 @@ export function describeForm(stage, plan, catalog) {
       instructions: '按字段顺序每轮只问一个尚未确认且适用的问题，收到明确答复后再继续。复用已确认的值，按本轮答复判断后续字段是否适用。收集完成后提交汇总和相应预览供用户确认。',
     },
   };
-  if (stage === 'workspace') return { ...header, fields: workspaceFields };
+  if (['workspace', 'create', 'add'].includes(stage)) {
+    const previewField = stage === 'add' ? 'workspace' : 'root';
+    header.interaction.instructions += ' 保存位置由用户提供。预览时展示实际保存目录。' +
+      ` 确认后将预览返回的绝对路径 ${previewField} 作为 --root，沿用其余参数并加 --apply。`;
+  }
+  if (stage === 'workspace') return { ...header, fields: [...workspaceFields, rootField] };
   if (stage === 'add' || stage === 'create') {
     const adapters = creationAdapters(plan.steps);
     const frameworks = creationAdapters(catalog?.capabilities.values() ?? adapters)
       .map(({ id, title, source }) => ({ id, title, source }));
-    const fields = (stage === 'add' ? memberFields : createFields).map(field => field === frameworkField
-      ? { ...field, options: frameworks.map(({ id, title }) => ({ value: id, label: title })) } : field);
+    const [name, ...remaining] = stage === 'add' ? memberFields : createFields;
+    const fields = [name, stage === 'add' ? memberRootField : rootField, ...remaining.map(field => field === frameworkField
+      ? { ...field, options: frameworks.map(({ id, title }) => ({ value: id, label: title })) } : field)];
     const forms = adapters.map(({ id, pack, title, source, creationForm }) => ({
       capability: id, pack, ...(creationForm ?? { title, source, fields: [] }),
     }));

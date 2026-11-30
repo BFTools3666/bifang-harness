@@ -13,8 +13,9 @@ function fixture(t) {
   const root = path.join(scratch, 'Product Workspace');
   const inventory = path.join(root, 'workspace.json');
   const manifest = () => JSON.parse(fs.readFileSync(inventory, 'utf8'));
-  const cli = (command, ...args) => spawnSync(process.execPath, [engineFile, ...engineArgs([command, ...args])],
-    { cwd: scratch, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  const runFrom = (cwd, command, ...args) => spawnSync(process.execPath, [engineFile, ...engineArgs([command, ...args])],
+    { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+  const cli = (...args) => runFrom(scratch, ...args);
   const harness = (command, ...args) => {
     const result = cli(command, ...args);
     assert.equal(result.status, 0, result.stderr);
@@ -26,8 +27,155 @@ function fixture(t) {
       purpose, targetPlatforms, ...details }));
     return ['--root', root, '--request', file, '--select', adapter];
   }
-  return { scratch, root, inventory, manifest, cli, harness, member };
+  return { scratch, root, inventory, manifest, runFrom, cli, harness, member };
 }
+
+function rejected(result, message) {
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, message);
+}
+
+test('Workspace preview and creation require a location outside existing projects', t => {
+  const { scratch, root, runFrom, cli } = fixture(t);
+  const current = path.join(scratch, 'Product');
+  const source = path.join(current, 'src');
+  fs.mkdirSync(source, { recursive: true });
+  fs.writeFileSync(path.join(current, 'package.json'), '{"name":"current-project"}');
+  const target = path.join(source, 'new-workspace');
+  const createFromSource = (...args) => runFrom(source, 'create', ...args);
+  const blocked = result => rejected(result, /现有项目目录之外/u);
+
+  blocked(createFromSource('--root', 'new-workspace'));
+  blocked(cli('create', '--root', target, '--apply'));
+  assert.ok(!fs.existsSync(target));
+
+  const link = path.join(scratch, 'outside-alias');
+  fs.symlinkSync(source, link, process.platform === 'win32' ? 'junction' : 'dir');
+  blocked(cli('create', '--root', path.join(link, 'new-workspace'), '--apply'));
+  assert.ok(!fs.existsSync(target));
+
+  const repository = path.join(scratch, 'repository');
+  fs.mkdirSync(repository);
+  const git = spawnSync('git', ['init', '--quiet', '--template='], { cwd: repository, encoding: 'utf8' });
+  assert.equal(git.status, 0, git.stderr);
+  const empty = path.join(repository, 'empty');
+  fs.mkdirSync(empty);
+  blocked(cli('create', '--root', empty));
+  blocked(cli('create', '--root', empty, '--apply'));
+  assert.deepEqual(fs.readdirSync(empty), []);
+  assert.deepEqual(fs.readdirSync(repository).sort(), ['.git', 'empty']);
+
+  fs.mkdirSync(path.join(scratch, '.harness'));
+  const sibling = createFromSource('--root', root, '--apply');
+  assert.equal(sibling.status, 0, sibling.stderr);
+  assert.equal(JSON.parse(sibling.stdout).status, 'created');
+  assert.ok(fs.existsSync(path.join(root, 'workspace.json')));
+
+  const nested = path.join(root, 'framework', 'new-workspace');
+  blocked(cli('create', '--root', nested));
+  blocked(cli('create', '--root', nested, '--apply'));
+  assert.ok(!fs.existsSync(nested));
+});
+
+test('Workspace creation rejects projects with standalone Tauri and Python manifests', t => {
+  const { scratch, cli } = fixture(t);
+  const desktop = path.join(scratch, 'desktop');
+  const native = path.join(desktop, 'src-tauri');
+  fs.mkdirSync(native, { recursive: true });
+  fs.writeFileSync(path.join(native, 'tauri.conf.json'),
+    '{"productName":"Existing Desktop","version":"0.1.0","identifier":"com.example.desktop"}');
+  fs.writeFileSync(path.join(native, 'Cargo.toml'), '[package]\nname = "existing_desktop"\nversion = "0.1.0"\n');
+  const python = path.join(scratch, 'python');
+  fs.mkdirSync(python);
+  fs.writeFileSync(path.join(python, 'pyproject.toml'), '[project]\nname = "existing-python"\nversion = "0.1.0"\n');
+
+  for (const project of [desktop, python]) {
+    const target = path.join(project, 'new-workspace');
+    rejected(cli('create', '--root', target), /现有项目目录之外/u);
+    rejected(cli('create', '--root', target, '--apply'), /现有项目目录之外/u);
+    assert.ok(!fs.existsSync(target));
+  }
+});
+
+test('Workspace, standalone and member creation require an explicit destination', t => {
+  const { scratch, cli } = fixture(t);
+  const routes = [['create'], ['create', '--select', 'go-server.adapter'], ['add', '--select', 'go-server.adapter']];
+  for (const args of routes) {
+    rejected(cli(...args), /--root/u);
+    rejected(cli(...args, '--apply'), /--root/u);
+    rejected(cli(...args, '--root', ' ', '--cache-dir', path.join(scratch, 'missing-cache')), /--root/u);
+  }
+  assert.deepEqual(fs.readdirSync(scratch), []);
+});
+
+test('standalone creation rejects project descendants and accepts an explicit external directory', t => {
+  const { scratch, runFrom, cli } = fixture(t);
+  const current = path.join(scratch, 'current');
+  const source = path.join(current, 'src');
+  fs.mkdirSync(source, { recursive: true });
+  fs.writeFileSync(path.join(current, 'go.mod'), 'module example.com/current\n');
+  const projectId = 'new_api';
+  const request = path.join(scratch, 'standalone.json');
+  fs.writeFileSync(request, JSON.stringify({ projectId, nameZh: '接口', nameEn: 'New API', owner: 'Test Owner',
+    targetPlatforms: ['server'] }));
+  const inputs = ['--request', request, '--select', 'go-server.adapter'];
+  const alias = path.join(scratch, 'source-alias');
+  fs.symlinkSync(source, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const occupied = path.join(source, projectId);
+  fs.mkdirSync(occupied);
+  for (const apply of [[], ['--apply']]) {
+    rejected(runFrom(source, 'create', '--root', projectId, ...inputs, ...apply), /现有项目目录之外/u);
+    rejected(cli('create', '--root', path.join(alias, projectId), ...inputs, ...apply), /现有项目目录之外/u);
+  }
+  assert.deepEqual(fs.readdirSync(source), [projectId]);
+  assert.deepEqual(fs.readdirSync(occupied), []);
+
+  const target = path.join(scratch, projectId);
+  const relativeToHome = path.relative(os.homedir(), target);
+  const providedPath = path.isAbsolute(relativeToHome) ? target : '~' + path.sep + relativeToHome;
+  const preview = runFrom(source, 'create', '--root', providedPath, ...inputs);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).root, target);
+  assert.ok(!fs.existsSync(target));
+  const created = runFrom(source, 'create', '--root', providedPath, ...inputs, '--apply');
+  assert.equal(created.status, 0, created.stderr);
+  assert.equal(JSON.parse(created.stdout).root, target);
+  assert.ok(fs.existsSync(path.join(target, '.harness/creation.json')));
+});
+
+test('member creation extends an explicitly selected Workspace and excludes the source Harness', t => {
+  const { scratch, root, inventory, runFrom, cli, harness, member } = fixture(t);
+  const [, , ...inputs] = member('api', '业务接口', '处理业务请求', 'go-server.adapter', ['server']);
+  harness('create', '--root', root, '--apply');
+  const bytes = fs.readFileSync(inventory);
+  const workspaceFiles = fs.readdirSync(root).sort();
+  const workspaceDirectory = path.join(root, 'framework');
+  const preview = runFrom(workspaceDirectory, 'add', '--root', root, ...inputs);
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).root, path.join(root, 'api'));
+  assert.deepEqual(fs.readFileSync(inventory), bytes);
+  assert.deepEqual(fs.readdirSync(root).sort(), workspaceFiles);
+
+  const harnessRoot = path.dirname(path.dirname(engineFile));
+  const alias = path.join(scratch, 'source-parent-alias');
+  fs.symlinkSync(path.dirname(harnessRoot), alias, process.platform === 'win32' ? 'junction' : 'dir');
+  const sourceRoots = [harnessRoot, path.join(alias, path.basename(harnessRoot))];
+  const caseVariant = path.join(path.dirname(harnessRoot), path.basename(harnessRoot).toUpperCase());
+  const originalEntry = fs.statSync(harnessRoot, { bigint: true });
+  const variantEntry = fs.statSync(caseVariant, { bigint: true, throwIfNoEntry: false });
+  if (caseVariant !== harnessRoot && variantEntry?.dev === originalEntry.dev && variantEntry.ino === originalEntry.ino) {
+    sourceRoots.push(caseVariant);
+  }
+  for (const sourceRoot of sourceRoots) {
+    rejected(cli('add', '--root', sourceRoot, ...inputs), /Harness/u);
+    rejected(cli('add', '--root', sourceRoot, ...inputs, '--apply'), /Harness/u);
+  }
+
+  const approved = runFrom(workspaceDirectory, 'add', '--root', root, ...inputs, '--apply');
+  assert.equal(approved.status, 0, approved.stderr);
+  assert.equal(JSON.parse(approved.stdout).root, path.join(root, 'api'));
+  assert.ok(fs.existsSync(path.join(root, 'api/.harness/creation.json')));
+});
 
 test('Workspace starts empty and accepts many separate projects of different and repeated types', t => {
   const { root, inventory, manifest, harness, cli, member } = fixture(t);

@@ -32,8 +32,8 @@ export function projectRoot(input, allowMissing = false) {
   if (entry?.isSymbolicLink() || (entry && !entry.isDirectory()) || (!allowMissing && !entry)) {
     throw new Error('项目根应为普通目录：' + resolved);
   }
-  if (entry) return fs.realpathSync(resolved);
-  return path.join(fs.realpathSync(path.dirname(resolved)), path.basename(resolved));
+  if (entry) return fs.realpathSync.native(resolved);
+  return path.join(fs.realpathSync.native(path.dirname(resolved)), path.basename(resolved));
 }
 
 export function* walk(directory, prefix = '') {

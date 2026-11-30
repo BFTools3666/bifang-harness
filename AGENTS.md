@@ -4,7 +4,7 @@
 
 1. 从下游 Monorepo 的 `workspace.json` 找成员，用 `scope --root <Workspace> --project <ID>` 确认本轮一个或多个目标，再读取各成员的入口、状态和权威配置。已有明确选择时直接复用。
 2. 首次使用外部能力先运行 `node scripts/harness.mjs packs sync`。从 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 或 `discover --query <检索词>` 找到适用能力。用 `plan` 核对选择和前置关系，用 `load --role <ID>` 读取角色与能力 Skill。已有受管项目可通过 `--root <项目根>` 加载项目锁定的版本。
-3. 新建项目先按 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加) 建立 Monorepo。先用 `form add` 收集身份、用途和需求，再从所选框架读取创建表单并装入对应 Skill。下游升级或接入时按 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级) 扫描目标，提交 Plan 供用户确认。验证、源码发布和交付从 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期) 对所选成员执行。
+3. 新建 Workspace、独立项目或子项目时，先确认项目名称，再由用户明确提供 Harness 源码目录之外的保存位置。追加子项目时，由用户指定已有下游 Workspace。预览实际创建路径，经用户确认后使用预览返回的绝对路径执行。选定框架后读取对应表单并装入 Skill。为既有下游增加功能或接入既有项目时，沿用对应项目根，扫描目标并提交 Plan 供用户确认。验证、源码发布和交付按所选成员执行。 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加) · [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级) · [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)
 4. Harness 统一维护角色协作、Git、Logo 和工程记录。使用 `record` 为所选成员建立 Plan、ADR 和 ChangeLog。交付时报告结果、实际证据及仍未验证的范围。
 
 维护本 Harness 源码时，以能力地图校验和直接受影响的测试为主。Workspace 中的下游项目按 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁) 执行 `dev`、`test`、`beta` 和 `release`。推送或交付前补齐该次要求的检查。

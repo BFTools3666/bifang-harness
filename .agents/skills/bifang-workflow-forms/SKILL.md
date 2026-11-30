@@ -12,7 +12,9 @@ description: 读取毕方 Harness 的创建、发布或打包表单，复用已�
 3. 一个多选字段可在同一轮呈现该字段的选项，用户可一次选择多项。工具仅支持单选时，逐轮询问各选项是否选用，再核对所选集合。
 4. 收齐本轮适用输入后，汇总当前请求和对应预览，请用户核对，再按对应生命周期应用。
 
-- 新建 Workspace 用 `form workspace` 取得名称字段。追加成员时用 `form add` 读取身份、用途、需求、资料和框架选择。选定框架后用 `form add --select <能力 ID>` 读取它提供的 `forms`，按已有答案和条件收集目标平台、能力、适配参数及需求问题。能力选择写入 `--select` 或 `--selection`，框架参数写入 `adapterOptions`，需求问题写入 `requirements`。已确认的 Logo 和品牌资料从通用字段进入。
+- 新建 Workspace、创建独立项目、追加子项目分别用 `form workspace`、`form create`、`form add`。名称尚未确认时，先问「您要创建的项目名称叫什么？」。下一项单独确认用户提供的保存目录。目录为必答项，无默认值，可复用用户已明确提供的路径。新建 Workspace 或独立项目填写已有项目之外的最终目录，追加子项目填写 Harness 源码工程之外的已有下游 Workspace 目录。
+- 创建表单的 `root` 通过 `cliOption` 指定 `--root`，只作为命令行参数传入。收齐信息后先运行 `create` 或 `add` 预览，并展示实际创建目录。用户确认后，取 `create` 预览的 `root` 或 `add` 预览的 `workspace` 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。追加成员时，预览中的最终目录为所选 Workspace 下的 `<projectId>`。
+- 选定项目框架后用 `form create --select <能力 ID>` 或 `form add --select <能力 ID>` 读取它提供的 `forms`，按已有答案和条件收集目标平台、能力、适配参数及需求问题。能力选择写入 `--select` 或 `--selection`，框架参数写入 `adapterOptions`，需求问题写入 `requirements`。已确认的 Logo 和品牌资料从通用字段进入。
 - 已有项目用 `form release --root <项目根>` 读取发布字段与适用的后续动作。当次 E2E 与语义审查各为一项，分别询问缺失的选择并记录答案。选择语义审查时按 `workflow.stages` 绑定证据。用 `version --root <项目根> --stage <阶段>` 核对版本，并按所选动作收集对应字段。
 - 用 `form package --root <项目根>` 读取所选端提供的目标及核对项。`ship` 目标可用于发布请求，`project` 目标按包内项目入口交付。适配器结合项目已启用目标和实际宿主验证适用性。
 

@@ -6,6 +6,7 @@ import { buildLayer, checkInstalledSkills, diffFiles, installLayer, layerPath, r
 import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, writeTree } from './lifecycle-io.mjs';
 import { generateIconSet, scaffoldIcon } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { readCreateRequest } from './workflow-forms.mjs';
+import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
 import { adoptionScopeIssues, describeUpgrade, recommendAdoption, workspaceWorkflow } from './project-adoption.mjs';
@@ -138,15 +139,20 @@ export function emptyTarget(root) {
   if (entry && (!entry.isDirectory() || fs.readdirSync(root).length)) throw new Error('创建目标必须为空：' + root);
 }
 
-export function assertDownstreamLocation(root, catalog, harnessRoot) {
-  if ([harnessRoot, ...catalog.packs.map(pack => pack.root)].some(directory => relativeInside(directory, root) || relativeInside(root, directory))) {
+export function assertDownstreamLocation(root, catalog, harnessRoot, { allowAncestor = false } = {}) {
+  const sources = [harnessRoot, ...catalog.packs.map(pack => pack.root)];
+  if (sources.some(source => {
+    const directory = fs.realpathSync.native(source);
+    return relativeInside(directory, root) || (!allowAncestor && relativeInside(root, directory));
+  })) {
     throw new Error('下游根须位于 Harness 与能力包目录之外');
   }
 }
 
 export function prepareProject({ catalog, chosen, values, harnessRoot }, workspaceRoot) {
-  let root = workspaceRoot === undefined ? projectRoot(values.root, true) : undefined;
+  let root = workspaceRoot === undefined ? creationRoot(values.root) : undefined;
   if (root) {
+    assertOutsideProject(root);
     assertDownstreamLocation(root, catalog, harnessRoot);
     emptyTarget(root);
   }
@@ -262,6 +268,8 @@ export async function createProject(input) {
   try {
     const workspace = path.join(stage, identity.projectId);
     const record = await scaffoldProject(prepared, workspace, harnessRoot);
+    creationRoot(values.root, { expected: root });
+    assertOutsideProject(root);
     emptyTarget(root);
     fs.renameSync(workspace, root);
     return { status: 'created', root, ...record };

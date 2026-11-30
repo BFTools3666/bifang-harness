@@ -159,6 +159,9 @@ async function run([command, ...args]) {
     options: { ...commands[command], 'packs-dir': string, 'cache-dir': string },
     allowPositionals: false,
   });
+  if ((command === 'create' || command === 'add') && !values.root?.trim()) {
+    throw new Error('需要 --root <用户提供的保存目录>');
+  }
   if (values['packs-dir'] !== undefined && values['cache-dir'] !== undefined) {
     throw new Error('--packs-dir 与 --cache-dir 请选择一种');
   }

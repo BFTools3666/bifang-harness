@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { jsonBytes, ordinaryPath, projectRoot, writeTree } from './lifecycle-io.mjs';
+import { jsonBytes, ordinaryPath, writeTree } from './lifecycle-io.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
+import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { describeWorkspaceProject } from './workspace-project.mjs';
 import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
 import { readWorkspaceRequest } from './workflow-forms.mjs';
@@ -10,7 +11,8 @@ import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './w
 import { initializeWorkspaceRepository } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
 
 export function createWorkspace({ values, harnessRoot }) {
-  const root = projectRoot(values.root, true);
+  const root = creationRoot(values.root);
+  assertOutsideProject(root);
   assertDownstreamLocation(root, { packs: [] }, harnessRoot);
   emptyTarget(root);
   const { name } = readWorkspaceRequest(values.request, path.basename(root));
@@ -26,6 +28,8 @@ export function createWorkspace({ values, harnessRoot }) {
     writeTree(stagedRoot, workspaceFiles(manifest));
     ensureFramework(stagedRoot);
     initializeWorkspaceRepository(stagedRoot);
+    creationRoot(values.root, { expected: root });
+    assertOutsideProject(root);
     emptyTarget(root);
     const previous = path.join(stage, 'empty-root');
     const existing = fs.lstatSync(root, { throwIfNoEntry: false });
@@ -66,8 +70,9 @@ function publishProject(target, staged, current, stagedManifest, verify) {
 }
 
 export async function addWorkspaceProject(input) {
-  const { values, harnessRoot } = input;
-  const workspace = projectRoot(values.root);
+  const { values, harnessRoot, catalog } = input;
+  const workspace = creationRoot(values.root, { existing: true });
+  assertDownstreamLocation(workspace, catalog, harnessRoot, { allowAncestor: true });
   const original = readWorkspace(workspace);
   const prepared = prepareProject(input, workspace);
   const { root, identity: { projectId }, purpose } = prepared;
@@ -105,6 +110,7 @@ export async function addWorkspaceProject(input) {
       }
       const stagedManifest = path.join(stage, workspaceManifest);
       fs.writeFileSync(stagedManifest, jsonBytes(next));
+      creationRoot(values.root, { existing: true, expected: workspace });
       vacant(root, current.manifest, projectId);
       const frameworkCreated = ensureFramework(workspace);
       const installed = [];

@@ -86,7 +86,10 @@ export function workspaceFiles(manifest) {
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
     '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。' +
     (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
-    'Plan、ADR 和 ChangeLog 用 Harness `record` 记录，附上本轮项目 ID。使用 Harness 的 `add` 命令追加子项目。' +
+    'Plan、ADR 和 ChangeLog 用 Harness `record` 记录，附上本轮项目 ID。\n\n' +
+    '创建项目时先确认名称，再由用户提供 Harness 源码工程之外的保存目录。用 Harness 的 `add` 追加子项目时，' +
+    '由用户指定已有下游 Workspace，通过 `--root` 传入。预览时向用户展示实际创建目录。' +
+    '确认后将 `create` 预览的 `root` 或 `add` 预览的 `workspace` 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。' +
     '步骤见 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)。\n';
   return new Map([
     ['package.json', { bytes: jsonBytes(packageJson) }],
