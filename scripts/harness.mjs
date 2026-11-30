@@ -10,9 +10,9 @@ import { prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from 
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
 import { projectRoot } from './lifecycle-io.mjs';
 import { layerPath, readLayer } from './managed-layer.mjs';
-import { openPackCatalog, packCache, packStatus, syncPacks } from './pack-sources.mjs';
+import { openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
-import { describeForm, formStages } from './workflow-forms.mjs';
+import { describeForm, formStages, resolveFormPhase } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace } from './workspace-lifecycle.mjs';
 import { renderUpgradePlan } from './project-adoption.mjs';
 import { releaseStages } from './stage-runner.mjs';
@@ -35,7 +35,7 @@ const commands = {
   select: { select: multiple, out: string },
   plan: rolePlan,
   load: rolePlan,
-  form: { ...workspaceScope, ...choice },
+  form: { ...workspaceScope, ...choice, phase: string, direction: multiple },
   version: { ...workspaceScope, expect: string, stage: string },
   validate: { 'check-map': { type: 'boolean' } },
   create: { ...project, ...choice, request: string, apply: { type: 'boolean' } },
@@ -52,7 +52,7 @@ const help = `用法
   node scripts/harness.mjs scope --root <Workspace> --project <ID> [--project <ID> ...]
   node scripts/harness.mjs record <plan|adr|changelog> --root <Workspace> --project <ID> [--project <ID> ...] --request <JSON> [--apply]
   node scripts/harness.mjs packs status [--root <项目根>]
-  node scripts/harness.mjs packs sync
+  node scripts/harness.mjs packs sync [--pack <包 ID> ...]
   node scripts/harness.mjs packs restore --root <项目根>
   node scripts/harness.mjs map [--format json|markdown]
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
@@ -60,6 +60,7 @@ const help = `用法
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
   node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
   node scripts/harness.mjs form <workspace|add|create|release|package> [--root <项目根> | --select <id> ... | --selection <文件>]
+  node scripts/harness.mjs form <add|create> --phase <base|direction|framework|details|logo|review> [--direction <方向 ID> ...] [--select <id> ...]
   node scripts/harness.mjs version --root <项目根> [--stage beta|release] [--expect <x.y.z>]
   node scripts/harness.mjs validate [--check-map]
   node scripts/harness.mjs create --root <Workspace> [--request <Workspace JSON>] [--apply]
@@ -100,7 +101,7 @@ function createSelection(file, contents) {
 async function packsCommand([action, ...args]) {
   if (!['status', 'sync', 'restore'].includes(action)) throw new Error('packs 请选择 status、sync 或 restore');
   const { values } = parseArgs({ args, allowPositionals: false,
-    options: { 'cache-dir': string, ...(action !== 'sync' ? project : {}) } });
+    options: { 'cache-dir': string, ...(action === 'sync' ? { pack: multiple } : project) } });
   const registry = readPackRegistry();
   const cache = packCache(values['cache-dir']);
   if (action === 'restore' && values.root === undefined) throw new Error('需要 --root <项目根>');
@@ -113,6 +114,7 @@ async function packsCommand([action, ...args]) {
     if (packs.some(entry => entry.status === 'unreachable')) process.exitCode = 1;
     return json({ cache, packs });
   }
+  if (values.pack) return json(await syncScopedPacks(cache, registry, values.pack));
   return json({ cache, ...await syncPacks(cache, registry, pins) });
 }
 
@@ -135,16 +137,11 @@ function standaloneCatalog(command, values, chosen) {
   return requested.every(id => builtIn.has(id)) ? catalog : undefined;
 }
 
-function commandCatalog(command, values, installed, chosen, stage) {
+function commandCatalog(command, values, installed, chosen) {
   if (values['packs-dir'] !== undefined) return readCatalog(values['packs-dir']);
   const cache = packCache(values['cache-dir']);
-  const commonForm = command === 'form' && ['workspace', 'add', 'create'].includes(stage) && !chosen?.length && !installed;
-  if (commonForm) {
-    if (stage === 'workspace' || !fs.existsSync(path.join(cache, 'current.json'))) return readCatalog();
-  } else {
-    const local = standaloneCatalog(command, values, chosen);
-    if (local) return local;
-  }
+  const local = standaloneCatalog(command, values, chosen);
+  if (local) return local;
   return openPackCatalog(cache, readPackRegistry(), installed?.packSources);
 }
 
@@ -240,7 +237,11 @@ async function runSingle(command, values, stage) {
     throw new Error('该项目缺少受管选择，请指定 --selection 或 --select');
   }
   const chosen = values.selection !== undefined ? readSelection(values.selection) : values.select ?? installed?.selection.selected;
-  const catalog = commandCatalog(command, values, installed, chosen, stage);
+  const phase = command === 'form' ? resolveFormPhase(stage, values, chosen) : undefined;
+  if (command === 'form' && (stage === 'workspace' || ['base', 'direction', 'framework'].includes(phase))) {
+    return json(describeForm(stage, { selected: [], steps: [] }, phase, values.direction));
+  }
+  const catalog = commandCatalog(command, values, installed, chosen);
   if (command === 'map') {
     if (!values.format || values.format === 'markdown') return renderMap(catalog, root);
     if (values.format !== 'json') throw new Error('--format 请选择 json 或 markdown');
@@ -275,7 +276,7 @@ async function runSingle(command, values, stage) {
   if (command === 'release') return json(await prepareRelease(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = planSelection(catalog, chosen ?? [], values.focus);
-  if (command === 'form') return json(describeForm(stage, plan, catalog));
+  if (command === 'form') return json(describeForm(stage, plan, phase, values.direction));
   if (command === 'version') {
     const expected = values.expect === undefined ? undefined : verifyReleaseVersion(values.expect);
     const projectDirectory = projectRoot(values.root);

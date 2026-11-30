@@ -1,9 +1,9 @@
 # 能力地图
 
 本页由 `node scripts/harness.mjs map --format markdown` 生成。
-首次使用运行 `packs sync`，按主题运行 `discover --query <检索词>`。
+新建项目选定方案后，用 `packs sync --pack <包 ID>` 同步所选能力包，多个包重复传入 `--pack`。查看全部能力时用 `packs sync`，按主题用 `discover --query <检索词>`。
 Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提供具体实现、验证和打包。
-项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定框架后读取该包的创建表单。
+项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
 “前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查。
 
 ## 角色

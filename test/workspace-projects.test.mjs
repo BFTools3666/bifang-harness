@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -229,7 +230,9 @@ test('member creation extends an explicitly selected Workspace and excludes the 
 
   const approved = runFrom(workspaceDirectory, 'add', '--root', root, ...inputs, '--apply');
   assert.equal(approved.status, 0, approved.stderr);
-  assert.equal(JSON.parse(approved.stdout).root, path.join(root, 'api'));
+  const added = JSON.parse(approved.stdout);
+  assert.equal(added.root, path.join(root, 'api'));
+  assert.equal(added.member.name, '业务接口');
   assert.ok(fs.existsSync(path.join(root, 'api/.harness/creation.json')));
 });
 
@@ -263,8 +266,10 @@ test('Workspace starts empty and accepts many separate projects of different and
   const packagePath = path.join(root, 'package.json');
   const packageBytes = fs.readFileSync(packagePath);
   assert.deepEqual(Object.keys(JSON.parse(packageBytes).scripts), ['projects', 'dev', 'debug', 'test']);
+  const baseForm = harness('form', 'add');
+  assert.match(baseForm.fields.map(field => field.id).join(','), /owner,purpose,requirements$/u);
   const serverForm = harness('form', 'add', '--select', 'go-server.adapter');
-  assert.match(serverForm.fields.map(field => field.id).join(','), /owner,purpose,requirements,framework/u);
+  assert.equal(serverForm.phase, 'details');
   assert.equal(serverForm.forms[0].capability, 'go-server.adapter');
   const projects = [
     ['billing_api', '业务服务', '管理账单业务', 'go-server.adapter', ['server'], 'Go'],
@@ -371,9 +376,10 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.equal(manifest().projects.length, projects.length + 1);
 });
 
-test('Harness records one approved Logo and dispatches the same asset to the selected adapters', t => {
-  const { scratch, root, harness } = fixture(t);
+test('Harness previews the approved Logo and dispatches it on confirmed creation', t => {
+  const { scratch, root, harness, inventory } = fixture(t);
   const master = fs.readFileSync(new URL('../.agents/skills/bifang-ui-identity/assets/defaults/icon.png', import.meta.url));
+  const sha256 = createHash('sha256').update(master).digest('hex');
   fs.writeFileSync(path.join(scratch, 'approved.png'), master);
   harness('create', '--root', root, '--apply');
   const inputs = [
@@ -386,8 +392,16 @@ test('Harness records one approved Logo and dispatches the same asset to the sel
     fs.writeFileSync(request, JSON.stringify({ projectId, framework, targetPlatforms, nameZh: projectId,
       nameEn: projectId, owner: 'Fixture Owner', purpose: '核对身份资源派发', logoMaster: 'approved.png',
       ...(framework === 'nsh.adapter' ? { brandSupportRoot: 'bifang' } : {}) }));
-    const added = harness('add', '--root', root, '--request', request,
-      ...selections.flatMap(id => ['--select', id]), '--apply');
+    const args = ['--root', root, '--request', request, ...selections.flatMap(id => ['--select', id])];
+    const before = fs.readFileSync(inventory);
+    const preview = harness('add', ...args);
+    assert.equal(preview.status, 'preview');
+    assert.equal(preview.root, path.join(preview.workspace, projectId));
+    assert.equal(preview.identityResources.logo.sha256, sha256);
+    assert.ok(!fs.existsSync(preview.root));
+    assert.deepEqual(fs.readFileSync(inventory), before);
+    const added = harness('add', ...args, '--apply');
+    assert.deepEqual(added.identityResources, preview.identityResources);
     assert.deepEqual(fs.readFileSync(path.join(added.root, added.identityResources.logo.master)), master);
     assert.deepEqual(fs.readFileSync(path.join(added.root, logo)), expected);
     const creation = fs.readFileSync(path.join(added.root, '.harness/creation.json'), 'utf8');

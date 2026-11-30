@@ -174,6 +174,24 @@ function readCreationForm(skill, relative, id, omitted) {
   return { ...form, file };
 }
 
+function readCreationRules(skill, relative, id, omitted, creationForm) {
+  // Keep the original form readable by older Harness versions.
+  const rulesFile = relative.replace(/\.json$/u, '-rules.json');
+  if (!fs.lstatSync(path.join(path.dirname(skill), rulesFile), { throwIfNoEntry: false })) return undefined;
+  const label = id + ' 的创建规则';
+  const { form } = readSkillForm(skill, rulesFile, label, omitted);
+  assertFields(form, ['schemaVersion', 'requirePlatformsFor', 'requireBrandSupportFor'], label);
+  if (form.schemaVersion !== 1) throw new Error(label + ' 应声明版本 1');
+  const { requirePlatformsFor = [], requireBrandSupportFor = [] } = form;
+  assertIds(requirePlatformsFor, label + ' requirePlatformsFor');
+  assertIds(requireBrandSupportFor, label + ' requireBrandSupportFor');
+  const targets = new Set(creationForm.targetPlatforms.options.flatMap(option => option.when?.capabilities ?? []));
+  for (const capability of requirePlatformsFor) {
+    if (!targets.has(capability)) throw new Error(label + ' 缺少对应的目标平台选项：' + capability);
+  }
+  return { requirePlatformsFor, requireBrandSupportFor };
+}
+
 function readRoles(definitions, repository) {
   if (!Array.isArray(definitions) || !definitions.length) throw new Error('目录须登记角色');
   const roles = new Map();
@@ -329,6 +347,7 @@ export function readCatalog(directory, packSources) {
       }
       const creationForm = item.creationForm === undefined
         ? undefined : readCreationForm(skill, item.creationForm, item.id, omitFromDownstream);
+      const creationRules = creationForm && readCreationRules(skill, item.creationForm, item.id, omitFromDownstream, creationForm);
       const packageForm = item.packageForm === undefined
         ? undefined : readPackageForm(skill, item.packageForm, item.id, omitFromDownstream);
       if (repository) {
@@ -338,6 +357,7 @@ export function readCatalog(directory, packSources) {
       }
       capabilities.set(item.id, { ...item, ...relations, skill, pack: manifest.id, hooks: resolvedHooks,
         omitFromDownstream, downstreamSkill, ...(creationForm ? { creationForm } : {}), ...(packageForm ? { packageForm } : {}),
+        ...(creationRules ? { creationRules } : {}),
         ...(repository ? { source: sourceLocation(repository, item.skill, revision?.commit) } : {}) });
       ids.push(item.id);
     }
@@ -435,6 +455,7 @@ export function validateCatalog(catalog) {
       const referenced = [...fields, ...questions, ...options].flatMap(item => item.when?.capabilities ?? []);
       referenced.push(...fields.filter(field => field.type === 'capabilities')
         .flatMap(field => field.options.map(option => option.value)));
+      referenced.push(...(capability.creationRules?.requireBrandSupportFor ?? []));
       for (const id of referenced) {
         if (!catalog.capabilities.has(id) && !optionalPacks.has(id.split('.')[0])) {
           throw new Error(capability.id + ' 的创建表单引用了缺失能力 ' + id);
@@ -477,9 +498,9 @@ export function renderMap(catalog, harnessRoot) {
     '# 能力地图',
     '',
     '本页由 `node scripts/harness.mjs map --format markdown` 生成。',
-    '首次使用运行 `packs sync`，按主题运行 `discover --query <检索词>`。',
+    '新建项目选定方案后，用 `packs sync --pack <包 ID>` 同步所选能力包，多个包重复传入 `--pack`。查看全部能力时用 `packs sync`，按主题用 `discover --query <检索词>`。',
     'Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提供具体实现、验证和打包。',
-    '项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定框架后读取该包的创建表单。',
+    '项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
     '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查。',
     '',
     '## 角色',

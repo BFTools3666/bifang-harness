@@ -159,7 +159,8 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   const plan = planSelection(catalog, workspaceRoot === undefined ? chosen : [...new Set([...chosen, 'workflow.records'])]);
   projectEntries(plan, 'initialize');
   projectEntries(plan, 'check');
-  const { identity, purpose, requirements, logoMaster, brandSupportRoot } = readCreateRequest(values.request, plan, workspaceRoot !== undefined);
+  const { identity, platformScopes, frameworks, purpose, requirements, logoMaster, brandSupportRoot } =
+    readCreateRequest(values.request, plan, workspaceRoot !== undefined);
   const resources = prepareIdentityResources(values.request, plan, logoMaster, brandSupportRoot);
   if (workspaceRoot !== undefined) {
     root = path.join(workspaceRoot, identity.projectId);
@@ -168,12 +169,12 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
   const initializers = plan.steps.filter(step => step.hooks.initialize);
   const bundle = buildLayer(plan, catalog, harnessRoot);
-  const preview = { root, identity, ...(requirements === undefined ? {} : { requirements }),
+  const preview = { root, identity, frameworks, ...(requirements === undefined ? {} : { requirements }),
     ...(resources.receipt ? { identityResources: resources.receipt } : {}),
     selection: plan.selected, initializers: initializers.map(step => step.id),
     retainedRoles: [...catalog.roles.keys()], retainedSkills: bundle.lock.active, inventorySha256: bundle.lock.sha256,
     ...(bundle.lock.packSources ? { packSources: bundle.lock.packSources } : {}) };
-  return { root, plan, identity, purpose, requirements, resources, initializers, bundle, roles: catalog.roles, preview };
+  return { root, plan, identity, platformScopes, purpose, requirements, resources, initializers, bundle, roles: catalog.roles, preview };
 }
 
 function generatedRustCore(root, plan, id) {
@@ -184,13 +185,16 @@ function generatedRustCore(root, plan, id) {
 }
 
 export async function scaffoldProject(prepared, directory, harnessRoot, workspace) {
-  const { identity, purpose, requirements, resources, plan, initializers, bundle, roles } = prepared;
+  const { identity, platformScopes, purpose, requirements, resources, plan, initializers, bundle, roles } = prepared;
   fs.mkdirSync(directory);
   const initialized = [];
   for (const step of initializers) {
     const logo = resources.icons?.get('logo.png');
+    // The host adapter and its scaffold helpers share the platform set of their pack.
+    const platforms = platformScopes.get(step.pack);
+    const adapterIdentity = platforms ? { ...identity, targetPlatforms: platforms } : identity;
     initialized.push({ capability: step.id,
-      ...(await (await hook(step, 'initialize'))({ root: directory, identity, plan,
+      ...(await (await hook(step, 'initialize'))({ root: directory, identity: adapterIdentity, plan,
         options: identity.adapterOptions[step.pack] ?? {},
         identityResources: { ...(logo ? { logo: Buffer.from(logo) } : {}),
           ...(resources.brandSupportRoot ? { brandSupportRoot: resources.brandSupportRoot } : {}) },

@@ -9,6 +9,7 @@ import { orderCapabilities } from './selection.mjs';
 
 const runGit = promisify(execFile);
 const oid = /^[a-f0-9]{40}$/u;
+const scopesDirectory = '.bifang-pack-scopes';
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
 // Git commands here address cache repositories, even when Harness is invoked from another Git process.
 for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
@@ -22,6 +23,24 @@ const gitOptions = {
 export function packCache(override) {
   return path.resolve(override ?? process.env.BIFANG_PACKS_CACHE ??
     path.join(os.homedir(), '.cache', 'bifang-harness', 'packs'));
+}
+
+function checkedPackIds(registry, ids) {
+  if (!Array.isArray(ids) || !ids.length) throw new Error('请指定至少一个能力包 ID');
+  if (new Set(ids).size !== ids.length) throw new Error('请勿重复指定能力包 ID');
+  const approved = new Set(registry.map(source => source.id));
+  for (const id of ids) {
+    if (!approved.has(id)) throw new Error('未登记的能力包：' + id);
+  }
+  return [...ids].sort();
+}
+
+function cacheScope(cache) {
+  const directory = path.dirname(cache);
+  if (path.basename(directory) !== scopesDirectory) return undefined;
+  const root = path.dirname(directory);
+  ordinaryPath(root, path.relative(root, cache));
+  return { root, ids: path.basename(cache).split('+') };
 }
 
 function checkedSources(registry, sources, complete = false) {
@@ -52,7 +71,7 @@ function currentSources(cache) {
 }
 
 const packDir = id => 'bifang-skills-for-' + id;
-const snapshotDir = (cache, sources) => ordinaryPath(cache, 'snapshots/' + digest(sources));
+const snapshotDir = (cache, sources) => ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots/' + digest(sources));
 
 function verifyCheckout(directory, source) {
   const cwd = ordinaryPath(directory, packDir(source.id));
@@ -66,9 +85,13 @@ function verifyCheckout(directory, source) {
 }
 
 export function openPackCatalog(cache, registry, pins) {
+  const scope = cacheScope(cache);
   const requested = pins ?? currentSources(cache);
   if (!requested) throw new Error('尚未同步远端能力包，请先运行 packs sync');
-  const sources = checkedSources(registry, requested, pins === undefined);
+  const sources = checkedSources(registry, requested, pins === undefined && scope === undefined);
+  if (pins === undefined && scope && !checkedPackIds(registry, scope.ids).every(id => sources.some(source => source.id === id))) {
+    throw new Error('定向能力包版本清单不完整，请运行 packs sync');
+  }
   const directory = snapshotDir(cache, sources);
   if (!fs.existsSync(directory)) {
     throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>'
@@ -79,10 +102,16 @@ export function openPackCatalog(cache, registry, pins) {
 }
 
 export async function packStatus(cache, registry, pins) {
+  const scope = cacheScope(cache);
   const current = pins === undefined ? currentSources(cache) : undefined;
   const cached = current && fs.existsSync(snapshotDir(cache, current)) ? current : [];
   const installed = new Map((pins ?? cached).map(source => [source.id, source]));
-  return Promise.all(registry.map(async source => {
+  const tracked = scope ? new Set((pins ?? current)?.map(source => source.id) ?? checkedPackIds(registry, scope.ids)) : undefined;
+  return checkPackStatus(tracked ? registry.filter(source => tracked.has(source.id)) : registry, installed);
+}
+
+async function checkPackStatus(sources, installed = new Map()) {
+  return Promise.all(sources.map(async source => {
     const entry = installed.get(source.id);
     const local = entry?.url === source.url && entry.branch === source.branch && oid.test(entry.commit) ? entry.commit : null;
     try {
@@ -119,6 +148,29 @@ function validateSnapshot(directory, sources) {
   orderCapabilities(catalog, catalog.capabilities.keys());
 }
 
+async function fetchPacks(stage, sources) {
+  const results = await Promise.allSettled(sources.map(source => fetchPack(stage, source)));
+  const failure = results.find(result => result.status === 'rejected');
+  if (failure) throw failure.reason;
+}
+
+function incomingSnapshot(cache) {
+  const directory = ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots');
+  fs.mkdirSync(directory, { recursive: true });
+  return fs.mkdtempSync(path.join(directory, '.incoming-'));
+}
+
+function publishSnapshot(stage, directory, sources) {
+  validateSnapshot(stage, sources);
+  try {
+    fs.renameSync(stage, directory);
+  } catch (error) {
+    if (!fs.existsSync(directory)) throw error;
+    for (const source of sources) verifyCheckout(directory, source);
+    validateSnapshot(directory, sources);
+  }
+}
+
 async function cacheSnapshot(cache, sources) {
   const directory = snapshotDir(cache, sources);
   if (fs.existsSync(directory)) {
@@ -126,38 +178,24 @@ async function cacheSnapshot(cache, sources) {
     validateSnapshot(directory, sources);
     return;
   }
-  fs.mkdirSync(path.dirname(directory), { recursive: true });
-  const stage = fs.mkdtempSync(path.join(path.dirname(directory), '.incoming-'));
+  const stage = incomingSnapshot(cache);
   try {
-    const results = await Promise.allSettled(sources.map(source => fetchPack(stage, source)));
-    const failure = results.find(result => result.status === 'rejected');
-    if (failure) throw failure.reason;
-    validateSnapshot(stage, sources);
-    try {
-      fs.renameSync(stage, directory);
-    } catch (error) {
-      if (!fs.existsSync(directory)) throw error;
-      for (const source of sources) verifyCheckout(directory, source);
-      validateSnapshot(directory, sources);
-    }
+    await fetchPacks(stage, sources);
+    publishSnapshot(stage, directory, sources);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }
 }
 
-export async function syncPacks(cache, registry, pins) {
-  let sources;
-  if (pins !== undefined) {
-    sources = checkedSources(registry, pins);
-  } else {
-    const checks = await packStatus(cache, registry);
-    const failures = checks.filter(entry => entry.status === 'unreachable');
-    if (failures.length) throw new Error(failures.map(entry => entry.id + '：' + entry.error).join('\n'));
-    sources = checkedSources(registry, checks.map(({ id, url, branch, latest }) => ({ id, url, branch, commit: latest })), true);
-  }
-  await cacheSnapshot(cache, sources);
-  if (pins !== undefined) return { status: 'restored', sources };
+async function remoteSources(registry) {
+  const checks = await checkPackStatus(registry);
+  const failures = checks.filter(entry => entry.status === 'unreachable');
+  if (failures.length) throw new Error(failures.map(entry => entry.id + '：' + entry.error).join('\n'));
+  return checks.map(({ id, url, branch, latest }) => ({ id, url, branch, commit: latest }));
+}
 
+function activateSnapshot(cache, sources) {
+  fs.mkdirSync(cache, { recursive: true });
   const stage = fs.mkdtempSync(path.join(cache, '.lock-'));
   try {
     const file = path.join(stage, 'current.json');
@@ -167,4 +205,54 @@ export async function syncPacks(cache, registry, pins) {
     fs.rmSync(stage, { recursive: true, force: true });
   }
   return { status: 'synced', sources };
+}
+
+function missingDependencies(catalog, registry) {
+  const loaded = new Set(catalog.packs.map(pack => pack.id));
+  const missing = new Set();
+  for (const entry of catalog.capabilities.values()) {
+    const packageTargets = entry.packageForm?.targets ?? [];
+    for (const id of [...entry.requires, ...entry.includes, ...entry.requiresSelection,
+      ...packageTargets.flatMap(target => target.requires ?? [])]) {
+      const pack = id.split('.')[0];
+      if (!loaded.has(pack) && registry.has(pack)) missing.add(pack);
+    }
+  }
+  return [...missing];
+}
+
+async function syncSelectedPacks(cache, registry, ids) {
+  const registered = new Map(registry.map(source => [source.id, source]));
+  let pending = checkedPackIds(registry, ids);
+  let sources = [];
+  const stage = incomingSnapshot(cache);
+  try {
+    // Creation-form choices may mention other packs that the user can opt into later.
+    while (pending.length) {
+      const next = await remoteSources(pending.map(id => registered.get(id)));
+      await fetchPacks(stage, next);
+      sources = checkedSources(registry, [...sources, ...next]);
+      pending = missingDependencies(readCatalog(stage, sources), registered);
+    }
+    publishSnapshot(stage, snapshotDir(cache, sources), sources);
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+  return activateSnapshot(cache, sources);
+}
+
+export async function syncScopedPacks(cache, registry, packIds) {
+  const ids = checkedPackIds(registry, packIds);
+  const scoped = ordinaryPath(cacheScope(cache)?.root ?? cache, scopesDirectory + '/' + ids.join('+'));
+  return { cache: scoped, ...await syncSelectedPacks(scoped, registry, ids) };
+}
+
+export async function syncPacks(cache, registry, pins) {
+  const scope = cacheScope(cache);
+  if (pins === undefined && scope) return syncSelectedPacks(cache, registry, scope.ids);
+  const sources = pins === undefined
+    ? checkedSources(registry, await remoteSources(registry), true)
+    : checkedSources(registry, pins);
+  await cacheSnapshot(cache, sources);
+  return pins === undefined ? activateSnapshot(cache, sources) : { status: 'restored', sources };
 }

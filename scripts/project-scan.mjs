@@ -250,7 +250,9 @@ export function scanProject(root, detectors) {
       candidates.push({ id: 'react-web.adapter', selection: ['react-web.adapter'] });
     }
     const goServer = go !== null && observed('cmd/server/main.go');
-    const goPackaging = go !== null && observed('cmd/harness-package/main.go');
+    const goReleaseHelpers = go === null ? [] : ['scripts/harness-release.mjs', 'cmd/harness-package/main.go'].filter(observed);
+    for (const helper of goReleaseHelpers) files.read(relative(helper));
+    const goPackaging = goReleaseHelpers.length > 0;
     if (gin) candidates.push({ id: 'go-server.adapter', selection: ['go-server.adapter'] });
     if (nsh) observed('App.tsx');
     for (const name of ['about.tsx', 'sponsor.tsx']) if (nsh) observed(name);

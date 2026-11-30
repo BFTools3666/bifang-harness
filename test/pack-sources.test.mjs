@@ -151,3 +151,49 @@ test('registered Git sources sync atomically and projects keep using their adopt
   assert.equal(harness('verify', '--root', applied.root).evidence[0].status, 'updated');
   assert.equal(fs.readFileSync(path.join(applied.root, 'product.txt'), 'utf8'), 'product');
 });
+
+test('scoped sync resolves prerequisites without contacting unrelated remotes or changing the full cache', t => {
+  const { scratch, cache, env, initial, harness, engineRun, commit, go } = fixture(t);
+  harness('packs', 'sync');
+  const fullLock = path.join(cache, 'current.json');
+  const full = fs.readFileSync(fullLock, 'utf8');
+  const unrelated = path.join(scratch, 'remotes', 'plasmo-extension');
+  fs.renameSync(unrelated, unrelated + '-offline');
+
+  assert.match(engineRun(['packs', 'sync', '--pack', 'not-registered']).stderr, /未登记的能力包/u);
+  const scoped = harness('packs', 'sync', '--pack', 'go-server');
+  assert.equal(scoped.status, 'synced');
+  assert.notEqual(scoped.cache, cache);
+  assert.deepEqual(scoped.sources.map(source => [source.id, source.commit]),
+    [['go-server', initial.get('go-server')], ['rust', initial.get('rust')]]);
+  assert.equal(fs.readFileSync(fullLock, 'utf8'), full);
+  const useScope = ['--cache-dir', scoped.cache];
+  assert.deepEqual(harness('packs', 'status', ...useScope).packs.map(pack => pack.id), ['go-server', 'rust']);
+  const offline = { env: { ...env, GIT_ALLOW_PROTOCOL: '' } };
+  const load = ['load', '--select', 'go-server.adapter', ...useScope];
+  const loaded = engineRun(load, offline);
+  assert.equal(loaded.status, 0, loaded.stderr);
+  assert.ok(JSON.parse(loaded.stdout).steps.some(step => step.id === 'rust.core'));
+
+  const root = path.join(scratch, 'scoped_project');
+  const request = path.join(scratch, 'request.json');
+  write(scratch, 'request.json', JSON.stringify({
+    projectId: 'scoped_project', nameZh: '定向项目', nameEn: 'Scoped Project', owner: 'Tester', targetPlatforms: ['server'],
+  }));
+  assert.equal(harness('create', '--root', root, '--request', request, '--select', 'go-server.adapter',
+    '--apply', ...useScope).status, 'created');
+  const inventory = JSON.parse(fs.readFileSync(path.join(root, '.harness/bifang/inventory.json'), 'utf8'));
+  assert.deepEqual(inventory.packSources, scoped.sources);
+  const verified = engineRun(['verify', '--root', root], offline);
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.equal(JSON.parse(verified.stdout).evidence[0].status, 'initial');
+
+  const manifest = JSON.parse(fs.readFileSync(path.join(go, 'pack.json'), 'utf8'));
+  manifest.capabilities[0].requires = ['rust.missing'];
+  write(go, 'pack.json', JSON.stringify(manifest));
+  commit(go);
+  assert.match(engineRun(['packs', 'sync', ...useScope]).stderr, /rust\.missing/u);
+  assert.equal(engineRun(load, offline).stdout, loaded.stdout);
+  assert.equal(fs.readFileSync(fullLock, 'utf8'), full);
+  assert.deepEqual(fs.readdirSync(path.join(cache, 'snapshots')).filter(name => name.startsWith('.incoming-')), []);
+});

@@ -9,7 +9,7 @@
 
 ## 远端能力包
 
-首次使用，在 Harness 目录运行 `node scripts/harness.mjs packs sync`。[能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 提供各包的 GitHub 源文件和表单。
+新建项目从内置基础表单开始，选定框架后在 Harness 目录用 `node scripts/harness.mjs packs sync --pack <包 ID>` 同步对应的能力包。需要查看完整能力地图时可用 `packs sync` 同步全部包。各包的 GitHub 源文件和表单见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
 
 | 项目 | 仓库 |
 | --- | --- |
@@ -45,7 +45,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 | 能力 | Harness 维护 | 项目与适配器提供 |
 | --- | --- | --- |
-| `workflow.forms` | 身份、用途、需求和框架选择，随后分派创建、发布和打包表单 | 选定框架提供平台、功能、适配参数和交付目标 |
+| `workflow.forms` | 基础信息、项目方向、详细表单、Logo 和创建汇总，以及发布和打包表单 | 选定框架提供平台、功能、适配参数和交付目标 |
 | `workflow.workspace` | 创建 Monorepo、登记子项目、解析本轮成员范围，生成接入和升级 Plan | 各项目的用途、技术栈、开发入口及已确认的接入范围 |
 | `workflow.records` | 为所选成员生成 Plan、ADR 与 ChangeLog | 实施步骤、决策证据、用户确认和验收结果 |
 | `workflow.stages` | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
@@ -94,9 +94,11 @@ node scripts/harness.mjs upgrade --root /path/to/project
 ```
 
 1. `packs status` 比对各仓库已缓存的提交与登记分支的最新提交。它报告可更新、缺失或远端不可达的包。用 `packs status --root /path/to/project` 对照项目清单。
-2. `packs sync` 检出各包的精确提交，核对仓库身份、Skill 入口、表单和依赖关系，通过后激活整套缓存供新计划使用。已有缓存可以离线用于发现、加载和项目操作。缓存默认位于 `~/.cache/bifang-harness/packs`，可用 `--cache-dir` 或 `BIFANG_PACKS_CACHE` 指定。内置角色和能力可直接使用 `plan` 或 `load`，按 `--pack ui` 或 `--pack git` 搜索也可直接运行。
+2. `packs sync` 检出各包的精确提交，核对仓库身份、Skill 入口、表单和依赖关系，通过后激活整套缓存供新计划使用。新建项目可用 `packs sync --pack <包 ID>` 同步所选包及其前置包，多个包重复传 `--pack`。将命令输出的 `cache` 路径传给后续命令的 `--cache-dir`。同步后的缓存可以离线加载。缓存默认位于 `~/.cache/bifang-harness/packs`，可用 `--cache-dir` 或 `BIFANG_PACKS_CACHE` 指定。内置角色和能力可直接使用 `plan` 或 `load`，按 `--pack ui` 或 `--pack git` 搜索也可直接运行。
 3. 已有项目继续使用受管清单中的提交。默认从 `--root` 或标准受管选择文件识别项目。`upgrade` 预览列出文件差异和提交变更，应用后验证实际安装和接线。旧清单可继续读取，并在下次使用远端能力包完成升级时获得提交记录。
 4. 换设备或缺少项目锁定的版本时，执行 `packs restore --root /path/to/project` 取得原提交。当前远端缓存清单仍供新项目和下一次升级选择。
+
+使用定向缓存进行升级时，先用 `packs sync --pack <包 ID>` 同步当前项目使用及本次拟新增的包，再将返回的路径传给 `upgrade --cache-dir`。
 
 ## Workspace 创建与追加
 
@@ -104,26 +106,33 @@ node scripts/harness.mjs upgrade --root /path/to/project
 
 子项目和 `framework/` 库统一按 `{项目名}-{类型}-{其他附加}` 命名。每套 Workspace 使用自己的下游项目英文名对应的目录名作为前缀。类型取实际宿主或库类型，附加部分用来标明用途。例如，`quick-start` 可以有 `quick-start-tauri-desktop` 和 `framework/quick-start-node-rules`，`billing-suite` 可以有 `billing-suite-go-server-api`。创建表单的 `projectId` 使用对应的 `snake_case` 形式。
 
-新建 Workspace、独立项目或子项目时，名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。接着单独收集保存位置，复用用户已经明确提供的目录。目录由用户指定且必须在 Harness 源码工程之外。每轮只问一个适用且尚未确认的问题。
+新建 Workspace、独立项目或子项目时，名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。再单独收集用户指定的保存位置。每轮只问一个适用且尚未确认的问题。
 
-三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 或独立项目时，填写已有项目之外的最终目录。若用户只给了上级目录，把建议的英文目录名接在该目录下，预览完整路径供其确认。独立项目的目录名须与 `projectId` 一致。追加子项目时，填写用户指定的已有下游 Workspace 目录，最终落在其 `<projectId>` 子目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
+三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 或独立项目时，填写已有项目之外的最终目录。如果用户只给了上级目录，把建议的英文目录名接在该目录下，预览完整路径供其确认。独立项目的目录名须与 `projectId` 一致。追加子项目时，填写用户指定的已有下游 Workspace 目录，最终落在其 `<projectId>` 子目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
 
-收齐信息后先预览，向用户展示解析后的实际创建路径。用户确认后，把 `create` 预览返回的 `root` 或 `add` 预览返回的 `workspace` 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。
+创建空 Workspace 时，用 `form workspace` 确认名称和保存位置。根据英文名建议小写、以连字符分隔的最终目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，再用 `create --root /path/to/bifang-test-project --request /path/to/workspace.json` 预览并核对名称和实际路径。命令行省略展示名时，默认取目录名。
+
+创建独立项目用 `form create`，在已有 Workspace 内追加子项目用 `form add`。根据英文名拟定标识，沿用用户已提供的有效标识，并收齐负责人和适用的需求、成员用途。用户只提供一种语言的展示名时，由助手补译，在最终汇总中核对双语名称和标识。基础字段收齐后，再问「您接下来想做什么？」。用户可以只选一个方向，也可以将桌面、网页和后端等方向组合到同一个项目。框架候选会给出各方向对应的能力包和选择值。
+
+### 创建一个服务
 
 ```sh
-node scripts/harness.mjs form workspace
-node scripts/harness.mjs create --root /path/to/quick-start
 node scripts/harness.mjs form add
-node scripts/harness.mjs form add --select go-server.adapter
-node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/billing_api.json \
-  --select go-server.adapter
-node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/infra_api.json \
-  --select go-server.adapter
+node scripts/harness.mjs form add --phase direction
+node scripts/harness.mjs form add --phase framework --direction server
+node scripts/harness.mjs packs sync --pack go-server
 ```
 
-Workspace 根据英文名建议小写、以连字符分隔的目录名。例如，将「毕方测试项目」译为 `Bifang Test Project`，建议在用户选定的位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为请求，再用 `create --root /path/to/bifang-test-project --request /path/to/workspace-request.json` 预览两个名称和实际路径。命令行省略展示名时，默认取目录名。
+把上一步的 `cache` 路径赋给 `pack_cache`，加载所选 Skill 和详细表单。收齐详细设置和适用的品牌资料后，用 `--phase logo` 和 `ui.identity` 准备 Logo 或复用用户已确认的母版。
 
-`form add` 列出通用字段和可选框架，未同步能力包时仍可读取通用字段。选定框架后，同一命令加 `--select` 返回该端的 `forms`。每份追加请求指定自己的 `projectId`、用途和需求，再填写所选端的字段。独立项目和子项目由助手根据英文名拟定 `snake_case` 项目标识，沿用用户已提供的有效标识，在最终汇总中核对双语名称和项目标识。
+```sh
+node scripts/harness.mjs load --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --phase logo --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --phase review --select go-server.adapter --cache-dir "$pack_cache"
+```
+
+按汇总表单生成创建请求。例如，将以下内容保存到项目目标目录之外的 `/path/to/billing_api.json`。平台和适配参数沿用已确认的详细表单答案，`logoMaster` 指向已确认的 PNG 母版。
 
 ```json
 {
@@ -133,12 +142,51 @@ Workspace 根据英文名建议小写、以连字符分隔的目录名。例如�
   "owner": "Sample Team",
   "purpose": "负责账单和对账业务",
   "requirements": "提供账单查询和对账汇总 API。",
-  "framework": "go-server.adapter",
-  "targetPlatforms": ["server"]
+  "frameworks": ["go-server.adapter"],
+  "targetPlatforms": ["server"],
+  "adapterOptions": {
+    "go-server": {
+      "serverDatabase": "sqlite",
+      "serverCache": "memory",
+      "serverPush": "none",
+      "serverMq": "none",
+      "serverLog": "console",
+      "serverStorage": "none"
+    }
+  },
+  "logoMaster": "/path/to/billing-api-logo.png"
 }
 ```
 
-桌面项目可从 `form add --select nsh.desktop` 或 `form add --select tauri.adapter` 查看各自的目标平台和功能。以 NSH 为例，托盘由它自己的表单提供。开机启动由同一表单收集为需求，当前脚手架保留该需求供后续实现。应用、升级及打包仍以实际成员目录为运行边界。
+运行 `add` 预览并展示完整信息和实际创建路径。用户确认后，把预览返回的 `workspace` 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。创建 Workspace 或独立项目则执行 `create`，应用时使用其预览返回的 `root`。
+
+```sh
+node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/billing_api.json \
+  --select go-server.adapter --cache-dir "$pack_cache"
+```
+
+### 同时创建桌面、Web 和后端
+
+在方向表单中一次选中桌面、Web 和后端。每个方向至少选一个适用的方案。下面以 Tauri、React Web 和 Go Server 为例，用同一组能力选择读取详情、准备一个 Logo 并汇总为一份创建请求。
+
+```sh
+node scripts/harness.mjs form create --phase framework \
+  --direction desktop --direction web --direction server
+node scripts/harness.mjs packs sync --pack tauri --pack react-web --pack go-server
+```
+
+将返回的 `cache` 路径赋给 `pack_cache`，合并各方案的能力选择。下面是加载 Skill 和读取详情的命令，Logo、汇总和最终预览也沿用这组能力和缓存。
+
+```sh
+node scripts/harness.mjs load --cache-dir "$pack_cache" \
+  --select tauri.adapter --select react-web.adapter --select go-server.adapter
+node scripts/harness.mjs form create --cache-dir "$pack_cache" \
+  --select tauri.adapter --select react-web.adapter --select go-server.adapter
+```
+
+最终请求的 `frameworks` 填写 `["tauri.adapter", "react-web.adapter", "go-server.adapter"]`，`targetPlatforms` 合并各端已确认的平台，例如 `["macos", "web", "server"]`。在 `adapterOptions` 里用包 ID 分别记录各端设置。`frameworks` 须与本次能力选择实际启用的项目适配器一致。已有单框架请求可沿用 `framework`。
+
+框架组合遵循候选给出的互斥关系。需要同时包含 Tauri 和 NSH 时，可将它们分别创建为 Workspace 的子项目。NSH 的托盘由其详细表单提供。开机启动可在该表单记录为需求，供后续接入。应用、升级及打包以实际成员目录为运行边界。
 
 ### 选择本轮项目
 
@@ -184,8 +232,8 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | 命令 | 处理结果 |
 | --- | --- |
 | `form workspace` | 读取 Workspace 的名称和保存目录字段 |
-| `form create [--select <能力 ID>]` | 读取独立项目的创建字段及所选框架的详细表单 |
-| `form add [--select <能力 ID>]` | 读取追加成员的字段及所选框架的详细表单 |
+| `form create [--phase <阶段>] [--select <能力 ID>]` | 读取独立项目的基础、方向、框架、详情、Logo 或汇总表单 |
+| `form add [--phase <阶段>] [--select <能力 ID>]` | 读取追加成员的对应表单 |
 | `scope --root <Workspace> --project <ID>` | 确认本轮一个或多个项目 |
 | `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON>` | 为本轮项目预览工程记录，加 `--apply` 创建 |
 | `form release --root <项目根>` | 读取发布阶段、门禁选择、后续动作及适用的 `ship` 目标 |
@@ -201,7 +249,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `release --root <项目根> --request <发布.json>` | 冻结源码、版本、双语更新日志、门禁选择和后续动作，创建本地标签 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选打包或推送。打包由运维调用对应端的能力 |
 
-`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。`add` 的通用请求字段由 `form add` 给出。选择的框架决定 `targetPlatforms`、附加能力及 `adapterOptions`。旧单项目调用可继续组合 `form create` 和 `create --root <外部项目根> --request <项目.json> --select <能力 ID>`，其项目根末段与 ID 一致。
+`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。选择的框架决定 `targetPlatforms`、附加能力及 `adapterOptions`。已有请求文件可继续用于 `add` 或 `create`。创建独立项目时，项目根末段须与 ID 一致。
 
 Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。首次推送分支或变更涉及根级文件时，选择所有登记成员。发布和打包每次选一个成员。Monorepo 的标签和发布渠道使用成员 ID 前缀，例如 `portal/v1.0.0-20261130` 与 `portal/release`。受管层位于成员的 `.harness/bifang/`，从 `SKILLS.md` 打开角色和适用能力。
 
@@ -270,6 +318,8 @@ Harness 按请求中的项目 ID 创建目录。扩展在 `targetPlatforms` 选�
 
 Harness 的 `version`、`release` 和 `ship` 使用同一套版本读取。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。组合项目的所有版本须一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
 
+新建 Go 成员通过 `node scripts/harness-release.mjs` 预览配置、读取版本和生成发布包。脚本使用 Go 成员的配置规则与构建工具。已有成员的原发布入口可以继续由 Harness 调用。
+
 ### 阶段与门禁
 
 维护本 Harness 仓库时，复核能力地图和直接受影响的自动化测试。E2E、语义审查和终端打包由具体任务决定。Workspace 中的下游项目按下表执行。
@@ -324,6 +374,8 @@ node scripts/harness.mjs load --role operations --selection /path/to/project/.ha
 | `conflicts` | 组合在同一次计划中会被拒绝的能力 ID。目标包已安装时校验其 ID |
 
 适配器声明 `projectEntry: true`、`hooks.initialize`、`hooks.check` 和相对 Skill 的 `creationForm`，提供该框架的目标、选项和待确认需求。`check` 核对实际接线，并可返回 `workspace` 和 `unit`，由 Harness 登记启动与单元测试入口。可用 `hooks.detect` 从既有配置识别适配能力，接入时由 Harness 收集扫描证据并调用 `check` 复核。旧能力包沿用原有入口。
+
+创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记必须填写品牌资料的能力。规则在创建预览时校验。
 
 版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 

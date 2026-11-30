@@ -107,6 +107,46 @@ test('a mixed project is scanned before approval and evidence changes invalidate
   assert.match(output('upgrade', member, '--format', 'markdown'), /^# 下游项目升级 Plan/u);
 });
 
+test('Go adoption fingerprints Node and legacy packaging entries without executing them', t => {
+  const root = fixture(t, 'existing_go_server');
+  write(root, 'go.mod', 'module example.invalid/service\n\nrequire github.com/gin-gonic/gin v1.12.0\n');
+  for (const file of ['cmd/server/main.go', 'configs/config.yaml', 'internal/api/router.go']) write(root, file);
+  const nodeEntry = 'scripts/harness-release.mjs';
+  const goEntry = 'cmd/harness-package/main.go';
+  const sentinel = path.join(root, 'executed-packaging-script');
+  const script = "import fs from 'node:fs';\nfs.writeFileSync(" + JSON.stringify(sentinel) + ", '');\n";
+  write(root, nodeEntry, script);
+
+  const preview = () => run('upgrade', root, '--adopt');
+  const fingerprint = (plan, file) => plan.scan.evidence.find(item => item.path === file)?.sha256;
+  const assertPackaging = plan => {
+    assert.equal(plan.status, 'preview');
+    assert.equal(plan.scan.projects[0].goPackaging, true);
+    const lifecycle = plan.lifecycle.find(item => item.capability === 'go-server.adapter');
+    assert.deepEqual(lifecycle.version, ['go-server.adapter']);
+    assert.deepEqual(lifecycle.package, ['go-server.package']);
+  };
+  const node = preview();
+  assertPackaging(node);
+  assert.match(fingerprint(node, nodeEntry), /^[a-f0-9]{64}$/u);
+  assert.equal(fingerprint(node, goEntry), undefined);
+
+  write(root, nodeEntry, script + '// updated packaging code\n');
+  const updated = preview();
+  assert.notEqual(fingerprint(updated, nodeEntry), fingerprint(node, nodeEntry));
+  assert.notEqual(updated.sha256, node.sha256);
+
+  write(root, goEntry, 'package main\n\nfunc main() {}\n');
+  const both = preview();
+  assertPackaging(both);
+  assert.equal(fingerprint(both, nodeEntry), fingerprint(updated, nodeEntry));
+  assert.match(fingerprint(both, goEntry), /^[a-f0-9]{64}$/u);
+  fs.unlinkSync(path.join(root, nodeEntry));
+  assertPackaging(preview());
+  assert.equal(fs.existsSync(sentinel), false);
+  assert.equal(fs.existsSync(path.join(root, '.harness')), false);
+});
+
 test('an existing frontend can adopt the workflow and later enable its adapter', t => {
   const root = fixture(t, 'legacy_web');
   web(root, '.', { entry: false });
