@@ -37,24 +37,29 @@ const backendModes = [
   { value: 'create', label: '接入本次创建的 Go 后端', when: { capabilities: [goAdapter] } },
 ];
 
-function backendFields({ stageAddresses, preferWorkspaceGo, requireDevelopmentAddressFor = [] }, active) {
+function backendFields({ stageAddresses, preferWorkspaceGo, requireDevelopmentAddressFor = [] }, active, applicablePlatforms) {
   const withGo = active.has(goAdapter);
   const connected = { answers: { serverMode: ['existing', 'create'] } };
   const existing = { answers: { serverMode: ['existing'] } };
-  const deviceAddress = withGo && requireDevelopmentAddressFor.length ? [{
-    answers: { serverMode: ['create'] }, targetPlatforms: requireDevelopmentAddressFor,
+  const requiredOn = applicablePlatforms
+    ? requireDevelopmentAddressFor.filter(platform => applicablePlatforms.has(platform))
+    : requireDevelopmentAddressFor;
+  const deviceAddress = withGo && requiredOn.length ? [{
+    answers: { serverMode: ['create'] }, targetPlatforms: requiredOn,
   }] : [];
   return [
     { id: 'serverMode', label: '这个成员现在要接入后端吗？', type: 'choice', required: true,
       default: withGo && preferWorkspaceGo ? 'create' : 'none', options: withGo ? backendModes : backendModes.slice(0, 2),
       help: '选择暂不接入时跳过地址。已登记或外部的服务按已有后端接入。' },
     { id: 'devBaseUrl', label: '开发 API 地址', type: 'string', when: connected, requiredWhen: [existing, ...deviceAddress],
-      help: '填写应用可访问的无凭据 HTTP(S) 地址。' +
+      help: '填写应用可访问的无凭据、无查询参数 HTTP(S) 地址。' +
         (withGo ? '接入本次 Go 后端时默认为 ' + goAddress + '。' : '') +
         (deviceAddress.length ? '选了移动端时，填写设备或模拟器实际可访问的开发地址。' : '') },
     ...(stageAddresses ? [
-      ['testBaseUrl', '测试 API 地址'], ['betaBaseUrl', 'Beta API 地址'], ['releaseBaseUrl', '正式 API 地址'],
-    ].map(([id, label]) => ({ id, label, type: 'string', required: false, when: connected, ask: 'defer' })) : []),
+      ['testBaseUrl', '测试 API 地址', '可留到测试阶段填写，填写无凭据 HTTP(S) 地址。'],
+      ['betaBaseUrl', 'Beta API 地址', '可留到 Beta 阶段填写，远端地址须使用 HTTPS。'],
+      ['releaseBaseUrl', '正式 API 地址', '可留到发布阶段填写，远端地址须使用 HTTPS。'],
+    ].map(([id, label, help]) => ({ id, label, type: 'string', required: false, when: connected, ask: 'defer', help })) : []),
   ];
 }
 
@@ -71,13 +76,16 @@ export function describeAdapterCreationForm(step, active) {
     .map(field => field.id === 'serverMode' && field.type === 'choice' ? {
       ...field, options: field.options.filter(option => !option.when || option.when.capabilities.some(capability => active.has(capability))),
     } : field);
+  const applicablePlatforms = new Set(targetPlatforms.options
+    .filter(option => !option.when || option.when.capabilities.some(capability => active.has(capability)))
+    .map(option => option.value));
   return {
     capability: id, pack, ...definition, targetPlatforms: { ...targetPlatforms, label: '选择适用的目标平台' },
     fields: [...owned,
       ...(sidebarMode ? [{ id: 'sidebarMode', label: '桌面侧栏模式', type: 'choice', default: 'detailed',
         options: [{ value: 'compact', label: '精简' }, { value: 'detailed', label: '详细' }], ...sidebarMode }] : []),
       ...(primaryColor ? [{ id: 'primaryColor', label: '界面主色（#RRGGBB）', type: 'string', default: '#5B5BD6' }] : []),
-      ...(backend ? backendFields(backend, active) : []),
+      ...(backend ? backendFields(backend, active, applicablePlatforms) : []),
     ],
   };
 }

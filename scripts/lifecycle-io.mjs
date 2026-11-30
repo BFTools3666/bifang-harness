@@ -33,7 +33,11 @@ export function projectRoot(input, allowMissing = false) {
     throw new Error('项目根应为普通目录：' + resolved);
   }
   if (entry) return fs.realpathSync.native(resolved);
-  return path.join(fs.realpathSync.native(path.dirname(resolved)), path.basename(resolved));
+  const parent = path.dirname(resolved);
+  const parentEntry = fs.statSync(parent, { throwIfNoEntry: false });
+  if (!parentEntry) throw new Error('保存位置的上级目录不存在：' + parent);
+  if (!parentEntry.isDirectory()) throw new Error('保存位置的上级路径应为目录：' + parent);
+  return path.join(fs.realpathSync.native(parent), path.basename(resolved));
 }
 
 export function* walk(directory, prefix = '') {
@@ -65,14 +69,18 @@ export function writeTree(root, files) {
   }
 }
 
-export async function hook(step, action) {
-  const module = await import(pathToFileURL(step.hooks[action]).href);
-  if (typeof module[action] !== 'function') throw new Error(step.id + ' 缺少 ' + action + ' hook');
-  return context => module[action]({ ...context, skillResource(id, relative) {
-    const source = context.plan.steps.find(item => item.id === id);
+export function skillResourceFor(step, plan) {
+  return (id, relative) => {
+    const source = plan.steps.find(item => item.id === id);
     if (!source) throw new Error(step.id + ' 的能力计划缺少 ' + id);
     const file = ordinaryPath(path.dirname(source.skill), relative);
     if (!fs.lstatSync(file).isFile()) throw new Error(id + ' 的资源应为普通文件：' + relative);
     return pathToFileURL(file);
-  } });
+  };
+}
+
+export async function hook(step, action) {
+  const module = await import(pathToFileURL(step.hooks[action]).href);
+  if (typeof module[action] !== 'function') throw new Error(step.id + ' 缺少 ' + action + ' hook');
+  return context => module[action]({ ...context, skillResource: skillResourceFor(step, context.plan) });
 }

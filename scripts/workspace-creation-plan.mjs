@@ -1,17 +1,22 @@
 import { assertIds } from './catalog.mjs';
 import { orderCapabilities, planSelection } from './selection.mjs';
 
-const memberSuffixes = new Map([
+// 仅用于兼容未升级 pack.json 的旧版远端缓存。
+const legacyMemberSuffixes = new Map([
   ['nsh', 'nsh'],
   ['tauri', 'tauri'],
   ['go-server', 'server'],
   ['react-web', 'web'],
   ['plasmo-extension', 'extension'],
 ]);
-const sharedPacks = new Set(['git', 'ui', 'workflow']);
+
+function memberSuffixFor(adapter) {
+  return adapter.memberSuffix ?? legacyMemberSuffixes.get(adapter.pack);
+}
 
 export function planWorkspaceMembers(catalog, chosen = []) {
   assertIds(chosen, '能力选择');
+  const sharedPacks = new Set(catalog.packs.filter(pack => pack.builtIn).map(pack => pack.id));
   const selected = [...new Set(chosen.map(id => catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id))];
   const choices = selected.map(id => {
     const capability = catalog.capabilities.get(id);
@@ -25,7 +30,7 @@ export function planWorkspaceMembers(catalog, chosen = []) {
       if (adapter.pack !== capability.pack || !adapter.projectEntry || !adapter.hooks.initialize || !adapter.hooks.check) continue;
       const existing = adapters.get(adapter.pack);
       if (existing && existing.id !== adapter.id) throw new Error(`同一 Workspace 成员不能选择多个 ${adapter.pack} 适配器`);
-      if (!memberSuffixes.has(adapter.pack)) throw new Error(`Workspace 没有为 ${adapter.id} 定义成员目录后缀`);
+      if (!memberSuffixFor(adapter)) throw new Error(`Workspace 没有为 ${adapter.id} 定义成员目录后缀`);
       adapters.set(adapter.pack, adapter);
     }
   }
@@ -42,7 +47,7 @@ export function planWorkspaceMembers(catalog, chosen = []) {
     const { selected, steps } = planSelection(catalog, memberSelection);
     const otherAdapter = steps.find(step => step.projectEntry && step.id !== adapter.id);
     if (otherAdapter) throw new Error(`${adapter.id} 的 Workspace 成员不能同时启用 ${otherAdapter.id}`);
-    return { adapter, selected, steps, suffix: memberSuffixes.get(adapter.pack) };
+    return { adapter, selected, steps, suffix: memberSuffixFor(adapter) };
   });
   const unused = selected.filter(id => !assigned.has(id));
   if (unused.length) throw new Error('这些能力不适用于已选择的 Workspace 成员：' + unused.join('、'));

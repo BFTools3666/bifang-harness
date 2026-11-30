@@ -91,6 +91,9 @@ function readPackageForm(skill, relative, id, omitted) {
     const keys = ['value', 'label', 'workflow', 'guidance'];
     assertFields(target, [...keys, 'requires'], label + '目标');
     for (const key of keys) assertTitle(target[key], label + ' ' + key);
+    if (!/^[a-z0-9][a-z0-9._/-]*$/u.test(target.value)) {
+      throw new Error(label + ' 目标值格式无效：' + target.value);
+    }
     if (target.requires !== undefined) assertIds(target.requires, label + ' ' + target.value + ' requires');
     if (targets.has(target.value) || !['ship', 'project'].includes(target.workflow)) {
       throw new Error(label + ' 目标值须唯一，且工作流须为 ship 或 project');
@@ -195,7 +198,8 @@ function readCreationForm(skill, relative, id, omitted) {
     validateCreationCondition(prompt.when, label + ' ' + prompt.id);
   }
   for (const field of form.fields) {
-    validatePrompt(field, ['type', 'options', 'required', 'default']);
+    validatePrompt(field, ['type', 'options', 'required', 'default', 'help']);
+    if (field.help !== undefined) assertTitle(field.help, label + ' ' + field.id + ' help');
     validateCreationField(field, label + ' ' + field.id);
   }
   for (const question of form.questions ?? []) validatePrompt(question, []);
@@ -255,13 +259,27 @@ export function readPackRegistry() {
   const { externalPacks, disabledPacks, builtInPacks } = readJson(catalogFile);
   const reserved = new Set([...disabledPacks, ...builtInPacks.map(({ id }) => id)]);
   const entries = Object.entries(externalPacks);
-  for (const [id, repository] of entries) {
+  for (const [id, entry] of entries) {
     if (!packName.test('bifang-skills-for-' + id) || reserved.has(id)) {
       throw new Error('无效的远端能力包 ID：' + id);
     }
-    readRepository(repository, id);
+    assertFields(entry, ['url', 'branch', 'title', 'summary', 'keywords', 'creation'], id);
+    readRepository({ url: entry.url, branch: entry.branch }, id);
   }
-  return entries.map(([id, repository]) => ({ id, ...repository }));
+  return entries.map(([id, { url, branch }]) => ({ id, url, branch }));
+}
+
+export function readExternalPackIndex() {
+  const { externalPacks } = readJson(catalogFile);
+  return Object.entries(externalPacks).map(([id, entry]) => ({
+    id,
+    url: entry.url,
+    branch: entry.branch,
+    title: entry.title ?? id,
+    summary: entry.summary ?? '',
+    keywords: entry.keywords ?? [],
+    ...(entry.creation ? { creation: entry.creation } : {}),
+  }));
 }
 
 export function sourceLocation(repository, relative, commit) {
@@ -331,9 +349,25 @@ export function readCatalog(directory, packSources) {
     }
     const ids = [];
     for (const item of manifest.capabilities) {
-      assertFields(item, ['id', 'title', 'phase', 'skill', 'hooks', 'projectEntry', 'omitFromDownstream', 'downstreamSkill',
-        'creationForm', 'packageForm', 'keywords', ...relationFields], file);
+      assertFields(item, ['id', 'title', 'phase', 'skill', 'hooks', 'projectEntry', 'memberSuffix', 'workspaceLayout',
+        'workspaceRole', 'omitFromDownstream', 'downstreamSkill', 'creationForm', 'packageForm', 'keywords',
+        ...relationFields], file);
       if (item.projectEntry !== undefined && typeof item.projectEntry !== 'boolean') throw new Error('projectEntry 应为布尔值');
+      if (item.memberSuffix !== undefined) {
+        if (!item.projectEntry || typeof item.memberSuffix !== 'string' || !/^[a-z][a-z0-9-]*$/u.test(item.memberSuffix)) {
+          throw new Error(item.id + ' 的 memberSuffix 仅适用于 projectEntry 且须为小写标识');
+        }
+      }
+      if (item.workspaceLayout !== undefined) {
+        if (!item.projectEntry || !['flat', 'nested'].includes(item.workspaceLayout)) {
+          throw new Error(item.id + ' 的 workspaceLayout 仅适用于 projectEntry 且须为 flat 或 nested');
+        }
+      }
+      if (item.workspaceRole !== undefined) {
+        if (!item.projectEntry || item.workspaceRole !== 'backend') {
+          throw new Error(item.id + ' 的 workspaceRole 仅适用于 projectEntry 且当前支持 backend');
+        }
+      }
       assertIds([item.id], file);
       if (!item.id.startsWith(`${manifest.id}.`) || capabilities.has(item.id)) {
         throw new Error(`${file} 的能力 ID 前缀不匹配或已重复：${item.id}`);
@@ -392,6 +426,7 @@ export function readCatalog(directory, packSources) {
       ids.push(item.id);
     }
     packs.push({ id: manifest.id, title: manifest.title, root: packRoot, capabilities: ids,
+      builtIn: file === catalogFile,
       ...(repository ? { repository } : {}), ...(revision ? { commit: revision.commit } : {}) });
   }
   return { packs, capabilities, roles: readRoles(roles, ownRepository), aliases, packSources, repository: ownRepository };
@@ -427,8 +462,12 @@ export function readSkill(capability, catalog) {
     ...(resources.size ? { resources: [...resources].map(([url, file]) => ({ url, file })) } : {}) };
 }
 
-export function discoverSkills(catalog, { query = '', pack, phase }) {
-  if (pack !== undefined && !catalog.packs.some(item => item.id === pack)) throw new Error('未知能力包：' + pack);
+export function discoverSkills(catalog, { query = '', pack, phase, includeUnsynced = false }) {
+  const externalIndex = includeUnsynced ? readExternalPackIndex() : [];
+  const installedIds = new Set(catalog.packs.map(item => item.id));
+  if (pack !== undefined && !installedIds.has(pack) && !externalIndex.some(item => item.id === pack)) {
+    throw new Error('未知能力包：' + pack);
+  }
   if (phase !== undefined && !phases.includes(phase)) throw new Error('无效的阶段：' + phase);
   const terms = query.trim().normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
   const matches = [];
@@ -445,6 +484,28 @@ export function discoverSkills(catalog, { query = '', pack, phase }) {
     matches.push({ score, item: { id, title, pack: entry.pack, phase: entry.phase, name, description, keywords,
       ...(aliases.length ? { aliases } : {}), ...Object.fromEntries(relationFields.map(field => [field, entry[field]])),
       ...(entry.source ? { source: entry.source } : {}) } });
+  }
+  if (includeUnsynced) {
+    for (const entry of externalIndex) {
+      if (installedIds.has(entry.id) || (pack !== undefined && entry.id !== pack)) continue;
+      if (phase !== undefined && phase !== 'implement' && entry.creation) continue;
+      const fields = [entry.id, entry.title, ...(entry.creation ? [entry.creation.adapter, entry.creation.label] : []),
+        ...entry.keywords].map(value => value.normalize('NFKC').toLowerCase());
+      const detail = (entry.summary + ' ' + (entry.creation?.description ?? '')).normalize('NFKC').toLowerCase();
+      if (!terms.every(term => fields.some(value => value.includes(term)) || detail.includes(term))) continue;
+      const score = terms.reduce((sum, term) => sum + (fields.includes(term) ? 2 :
+        fields.some(value => value.includes(term)) ? 1 : 0), 0);
+      matches.push({ score, item: {
+        id: entry.creation?.adapter ?? entry.id,
+        title: entry.creation?.label ?? entry.title,
+        pack: entry.id,
+        description: entry.summary,
+        keywords: entry.keywords,
+        synced: false,
+        syncCommand: 'node scripts/harness.mjs packs sync --pack ' + entry.id,
+        source: { url: entry.url, branch: entry.branch },
+      } });
+    }
   }
   return matches.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id)).map(({ item }) => item);
 }
@@ -504,7 +565,26 @@ export function validateCatalog(catalog) {
       for (const id of capability[field]) {
         if (field === 'conflicts' && !installedPacks.has(id.split('.')[0])) continue;
         if (!catalog.capabilities.has(id)) throw new Error(`${capability.id} 引用了缺失能力 ${id}`);
+        if (field === 'conflicts' && !catalog.capabilities.get(id).conflicts.includes(capability.id)) {
+          throw new Error(`${capability.id} 与 ${id} 的 conflicts 声明不对称`);
+        }
       }
+    }
+  }
+  for (const entry of readExternalPackIndex()) {
+    if (!installedPacks.has(entry.id) || !entry.creation) continue;
+    const adapter = catalog.capabilities.get(entry.creation.adapter);
+    if (!adapter) continue;
+    if (adapter.memberSuffix && adapter.memberSuffix !== entry.creation.memberSuffix) {
+      throw new Error(`catalog.json 与 ${entry.id}/pack.json 的 memberSuffix 不一致`);
+    }
+    if (adapter.workspaceLayout && adapter.workspaceLayout !== entry.creation.workspaceLayout) {
+      throw new Error(`catalog.json 与 ${entry.id}/pack.json 的 workspaceLayout 不一致`);
+    }
+    const expectedConflicts = [...(entry.creation.conflicts ?? [])].filter(id => installedPacks.has(id.split('.')[0])).sort();
+    const actualConflicts = [...adapter.conflicts].filter(id => installedPacks.has(id.split('.')[0])).sort();
+    if (expectedConflicts.join(',') !== actualConflicts.join(',')) {
+      throw new Error(`catalog.json 与 ${entry.id}/pack.json 的 conflicts 不一致`);
     }
   }
   for (const directory of new Set(catalog.packs.map(pack => pack.root))) {
@@ -532,7 +612,7 @@ export function renderMap(catalog, harnessRoot) {
     '新建项目选定方案后，用 `packs sync --pack <包 ID>` 同步所选能力包，多个包重复传入 `--pack`。查看全部能力时用 `packs sync`，按主题用 `discover --query <检索词>`。',
     'Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提供具体实现、验证和打包。',
     '项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
-    '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查。',
+    '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。',
     '',
     '## 角色',
     '',

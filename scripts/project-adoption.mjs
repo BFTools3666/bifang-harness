@@ -6,7 +6,7 @@ function candidates(scan) {
   return scan.projects.flatMap(project => project.candidates.map(candidate => ({ ...candidate, project })));
 }
 
-export function adoptionScopeIssues(scan, automatic) {
+export function adoptionScopeIssues(scan, automatic, catalog) {
   if (scan.workspaceMembers !== null) {
     const members = scan.workspaceMembers.join('、');
     return ['请选择实际下游子项目作为 --root' + (members ? '。Workspace 子项目 ' + members : '。')];
@@ -24,8 +24,20 @@ export function adoptionScopeIssues(scan, automatic) {
   const issues = [...groups].filter(([, members]) => members.length > 1)
     .map(([id, members]) => id + ' 对应多个项目目录。可指定独立项目根，或用 --select workflow.workspace 为整个项目生成基础接入 Plan。' +
       members.join('、'));
-  if (groups.has('tauri.adapter') && groups.has('nsh.adapter')) {
-    issues.push('发现 Tauri 和 NSH 两类宿主，请指定子项目或通过 --select 明确本次接入的宿主');
+  const conflictPairs = new Set();
+  for (const id of groups.keys()) {
+    const conflicts = catalog?.capabilities.get(id)?.conflicts ?? (id === 'tauri.adapter' ? ['nsh.adapter'] : []);
+    for (const other of conflicts) {
+      if (!groups.has(other)) continue;
+      const pair = [id, other].sort().join('+');
+      if (conflictPairs.has(pair)) continue;
+      conflictPairs.add(pair);
+      if (pair === 'nsh.adapter+tauri.adapter') {
+        issues.push('发现 Tauri 和 NSH 两类宿主，请指定子项目或通过 --select 明确本次接入的宿主');
+      } else {
+        issues.push(`发现互斥宿主 ${id} 与 ${other}，请指定子项目或通过 --select 明确本次接入的宿主`);
+      }
+    }
   }
   return issues;
 }
@@ -157,6 +169,7 @@ export function renderUpgradePlan(plan) {
   if (plan.selection) {
     lines.push('', '## 接入方式', '', plan.mode === 'adapter' ? '启用适配器及工作流' : '接入工作流和适用的 Skill', '',
       '能力选择 ' + plan.selection.join('、'));
+    if (plan.removedCapabilities?.length) lines.push('移除能力 ' + plan.removedCapabilities.join('、'));
     for (const decision of plan.decisions) {
       lines.push('- ' + decision.directory + ' · ' + decision.capability +
         (decision.status === 'selected' ? ' · 接线已核对' : ' · 待处理 · ' + decision.reason));

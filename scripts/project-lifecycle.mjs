@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { assertIds, readJson } from './catalog.mjs';
 import { planSelection } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, layerPath, readLayer } from './managed-layer.mjs';
-import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, writeTree } from './lifecycle-io.mjs';
+import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, skillResourceFor, writeTree } from './lifecycle-io.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
 import { acceptsWorkspaceGo } from './shared-creation-fields.mjs';
@@ -80,7 +80,7 @@ async function verifyInstallation(root, layer, plan, roles, allowWorkflow = fals
   return { inventorySha256: layer.sha256, skills, adapters, managedScripts };
 }
 
-function scaffoldFiles(identity, record, root, workspace, creationCommand = workspace ? 'add' : 'create') {
+function scaffoldFiles(identity, record, workspace, creationCommand = workspace ? 'add' : 'create') {
   const files = new Map();
   const put = (file, content) => files.set(file, { bytes: Buffer.from(content) });
   put('README.md', '# ' + identity.nameZh + '\n\n' + identity.nameEn + '\n\n' +
@@ -93,17 +93,8 @@ function scaffoldFiles(identity, record, root, workspace, creationCommand = work
       '[framework/](../framework/)，通过依赖清单中的相对路径接入。\n' : ''));
   put('docs/AGENT_POLICY.md', '---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
     'confirmed_by: "bifang-harness ' + creationCommand + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
-    'superpowers: disabled\nuser_owned_tasks: disabled\ntask_worktrees: disabled\n' +
-    'parallel_worktree_subagents: disabled\nstage_config: .harness/stages.json\n---\n\n' +
+    'user_owned_tasks: disabled\nstage_config: .harness/stages.json\n---\n\n' +
     '# Agent 运行策略\n\n项目能力来自已确认的选择。每次 beta 或 release 确认门禁与交付动作。\n');
-  for (const [file, matcher, name] of [
-    ['LICENSE.zh-CN.md', /(\*\*适用项目名称：)[^。]+/u, identity.nameZh],
-    ['LICENSE.en.md', /(\*\*Applicable Project Name:\s*)[^.]+/u, identity.nameEn],
-  ]) {
-    const source = fs.readFileSync(path.join(root, file), 'utf8');
-    if (!matcher.test(source)) throw new Error('未找到许可证项目名称词元：' + file);
-    put(file, source.replace(matcher, (_, prefix) => prefix + name));
-  }
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
   return files;
@@ -173,9 +164,13 @@ export async function prepareProject({ catalog, chosen, values, harnessRoot }, w
   }
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
   const initializers = plan.steps.filter(step => step.hooks.initialize);
-  for (const step of initializers.filter(acceptsWorkspaceGo)) {
-    const { validateBackendOptions } = await import(pathToFileURL(step.hooks.initialize).href);
-    if (validateBackendOptions) await validateBackendOptions(initializerContext(step, { identity, platformScopes, plan }, layout));
+  for (const step of initializers) {
+    const module = await import(pathToFileURL(step.hooks.initialize).href);
+    const validator = module.validateOptions ?? (acceptsWorkspaceGo(step) ? module.validateBackendOptions : undefined);
+    if (validator) {
+      const context = initializerContext(step, { identity, platformScopes, plan }, layout);
+      await validator({ ...context, skillResource: skillResourceFor(step, context.plan) });
+    }
   }
   const bundle = buildLayer(plan, catalog, harnessRoot);
   const preview = { title: projectCreationTitle, root, identity, frameworks, ...(requirements === undefined ? {} : { requirements }),
@@ -211,8 +206,12 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
   const initialized = [];
   for (const step of initializers) {
     const logo = resources.icons.get('logo.png');
-    const backendClients = step.id === 'go-server.adapter' ? adapterLayout?.backendClients ??
-      plan.steps.filter(client => acceptsWorkspaceGo(client) && identity.adapterOptions[client.pack]?.serverMode === 'create')
+    const backendClients = (step.workspaceRole === 'backend' || step.id === 'go-server.adapter') ? adapterLayout?.backendClients ??
+      plan.steps.filter(client => {
+        if (!acceptsWorkspaceGo(client)) return false;
+        const mode = identity.adapterOptions[client.pack]?.serverMode;
+        return mode === 'create' || (mode === undefined && Boolean(client.creationForm?.sharedFields?.backend?.preferWorkspaceGo));
+      })
         .map(client => ({ id: client.id, targetPlatforms: platformScopes.get(client.pack) ?? identity.targetPlatforms })) : undefined;
     const result = await (await hook(step, 'initialize'))({ root: directory, ...initializerContext(step, prepared, adapterLayout),
         ...(backendClients ? { backendClients } : {}),
@@ -242,7 +241,7 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     ...(purpose ? { purpose } : {}), ...(requirements === undefined ? {} : { requirements }),
     identityResources: resources.receipt,
     initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
-  const files = scaffoldFiles(identity, record, harnessRoot, workspace, adapterLayout?.command);
+  const files = scaffoldFiles(identity, record, workspace, adapterLayout?.command);
   if (adapterLayout?.flatAdapter && fs.lstatSync(path.join(directory, 'README.md'), { throwIfNoEntry: false })?.isFile()) {
     files.delete('README.md');
   }
@@ -305,7 +304,19 @@ export async function createProject(input) {
     creationRoot(values.root, { expected: root });
     assertOutsideProject(root);
     emptyTarget(root);
-    fs.renameSync(workspace, root);
+    const existing = fs.lstatSync(root, { throwIfNoEntry: false });
+    const mode = existing?.mode & 0o777;
+    if (existing && process.platform !== 'win32') fs.chmodSync(workspace, mode);
+    if (existing) fs.rmdirSync(root);
+    try {
+      fs.renameSync(workspace, root);
+    } catch (error) {
+      if (existing && !fs.lstatSync(root, { throwIfNoEntry: false })) {
+        fs.mkdirSync(root);
+        if (process.platform !== 'win32') fs.chmodSync(root, mode);
+      }
+      throw error;
+    }
     return { status: 'created', title: preview.title, root, ...record };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
@@ -328,23 +339,41 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   }
   if (current && values.adopt) throw new Error('该项目已有受管层，请使用 upgrade');
   if (chosen) assertIds(chosen, '新增能力选择');
+  const deselected = values.deselect ?? [];
+  if (deselected.length) {
+    if (!current) throw new Error('--deselect 仅适用于已接入受管层的项目升级');
+    assertIds(deselected, '移除能力选择');
+  }
   const detectors = await loadProjectDetectors(catalog);
   const scanAt = target => scanProject(target, detectors);
   const scan = scanAt(root);
   if (!current && !scan.existing) throw new Error('需要既有项目。空目录请通过 create 或 add 创建');
   const automatic = !current && chosen === undefined;
-  const issues = adoptionScopeIssues(scan, automatic);
+  const issues = adoptionScopeIssues(scan, automatic, catalog);
   if (issues.length) {
     if (values.apply !== undefined) throw new Error(issues.join('\n'));
     return { status: 'needs-review', workflow: 'upgrade', action: current ? 'upgrade' : 'adopt', root, scan, issues };
   }
   const before = current ? planSelection(catalog, current.selection.selected) : null;
   const selected = before?.selected ?? [];
+  const removeSet = new Set(deselected.map(id => catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id));
+  for (const id of removeSet) {
+    if (!selected.includes(id)) throw new Error('无法移除未显式选择的能力：' + id);
+    if (catalog.capabilities.get(id)?.projectEntry) throw new Error('不能通过 --deselect 移除项目的核心适配器：' + id);
+  }
+  const remaining = selected.filter(id => !removeSet.has(id));
   const recommended = automatic ? await recommendAdoption(scan, catalog,
     (candidate, id) => checkProjectEntry(root, candidate, candidate.steps.find(step => step.id === id))) : null;
   const adoptionDefaults = current || automatic ? [] : [workspaceWorkflow, 'workflow.stages'];
   const additions = recommended?.selected ?? chosen ?? [];
-  const plan = planSelection(catalog, [...new Set([...selected, ...adoptionDefaults, ...additions, 'workflow.records'])]);
+  const nextSelection = [...new Set([...remaining, ...adoptionDefaults, ...additions,
+    ...(removeSet.has('workflow.records') ? [] : ['workflow.records'])])];
+  const plan = planSelection(catalog, nextSelection);
+  for (const id of removeSet) {
+    if (plan.steps.some(step => step.id === id)) {
+      throw new Error('能力 ' + id + ' 仍被其他已保留能力依赖，无法移除');
+    }
+  }
   if (before) {
     const existing = new Set(projectEntries(before, 'check', true).map(step => step.id));
     if (existing.size && projectEntries(plan, 'check', true).some(step => !existing.has(step.id))) {
@@ -389,10 +418,12 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const previous = new Map(current?.packSources?.map(source => [source.id, source.commit]));
   const packUpdates = bundle.lock.packSources?.filter(source => previous.get(source.id) !== source.commit)
     .map(({ id, commit, url, branch }) => ({ id, url, branch, before: previous.get(id) ?? null, after: commit }));
+  const removedCapabilities = selected.filter(id => !plan.selected.includes(id));
   const preview = { workflow: 'upgrade', root, before: current?.sha256 ?? null, after: bundle.lock.sha256,
     action: current ? 'upgrade' : 'adopt', scan, ...describeUpgrade(scan, plan, verified, recommended?.decisions),
     migration: migration.summary, framework: plannedFramework,
     selection: plan.selected, addedCapabilities: plan.selected.filter(id => !selected.includes(id)),
+    ...(removedCapabilities.length ? { removedCapabilities } : {}),
     writeRoot: layerPath, operations, verified,
     ...(packUpdates ? { packSources: bundle.lock.packSources, packUpdates } : {}) };
   const expected = digest(preview);
@@ -416,10 +447,13 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
         throw new Error('项目或 framework 在应用时发生变化，请重新预览');
       }
     };
+    const mutated = Boolean(changes.libraries.length || changes.files.length || core);
     return installLayer(project, bundle, preview.before, async layer => {
       const installation = await verifyInstallation(project, layer, plan, catalog.roles, true);
       recheck();
-      if (digest(installation.adapters) !== digest(verified)) throw new Error('适配器核对结果发生变化，请重新预览');
+      if (!mutated && digest(installation.adapters) !== digest(verified)) {
+        throw new Error('适配器核对结果发生变化，请重新预览');
+      }
       return { ...installation, framework: report };
     }, recheck);
   });

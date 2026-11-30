@@ -209,23 +209,19 @@ export function scanProject(root, detectors) {
     const scripts = scriptsFrom(manifest, effectiveManager);
     let targets = [];
     const candidates = [];
-    const desktopHosts = [...(tauri ? ['tauri'] : []), ...(nsh ? ['nsh'] : [])];
-    for (const host of desktopHosts) {
-      if (files.evidence.has('Cargo.toml')) seen.add('Cargo.toml');
-      const id = host + '.adapter';
-      const configPath = host === 'tauri'
-        ? tauriConfig && relative(nestedTauri ? 'src-tauri/' + tauriConfig : tauriConfig)
-        : nshConfig ? relative('nsh.json') : undefined;
-      const mark = file => {
-        if (!files.mark(file)) return false;
-        seen.add(file);
-        return true;
-      };
-      const detect = detectors?.get(id) ?? legacyDesktopDetectors.get(id);
-      const result = detect({ directory, configPath, cargoFacts: facts, files: {
-        mark, readText: file => mark(file) ? files.readText(file) : null,
-        readJson: file => mark(file) ? files.readJson(file) : null,
-      } });
+    const mark = file => {
+      if (!files.mark(file)) return false;
+      seen.add(file);
+      return true;
+    };
+    const detectorFiles = {
+      mark,
+      readText: file => mark(file) ? files.readText(file) : null,
+      readJson: file => mark(file) ? files.readJson(file) : null,
+    };
+    const runDetector = (id, detect, context) => {
+      const result = detect(context);
+      if (result === null || result === undefined) return false;
       assertFields(result, ['selection', 'targets', 'reason'], id + ' detect');
       assertIds(result.selection, id + ' detect selection');
       if (!Array.isArray(result.targets) || result.targets.some(target => typeof target !== 'string') ||
@@ -235,8 +231,31 @@ export function scanProject(root, detectors) {
       const { selection, targets: detectedTargets, reason } = result;
       candidates.push({ id, selection, ...(reason ? { reason } : {}) });
       targets = [...new Set([...targets, ...detectedTargets])];
+      return true;
+    };
+    const desktopHosts = [...(tauri ? ['tauri'] : []), ...(nsh ? ['nsh'] : [])];
+    const desktopIds = new Set(['tauri.adapter', 'nsh.adapter']);
+    for (const host of desktopHosts) {
+      if (files.evidence.has('Cargo.toml')) seen.add('Cargo.toml');
+      const id = host + '.adapter';
+      const configPath = host === 'tauri'
+        ? tauriConfig && relative(nestedTauri ? 'src-tauri/' + tauriConfig : tauriConfig)
+        : nshConfig ? relative('nsh.json') : undefined;
+      const detect = detectors?.get(id) ?? legacyDesktopDetectors.get(id);
+      runDetector(id, detect, { directory, configPath, cargoFacts: facts, manifest, dependencies, goMod: go, files: detectorFiles });
     }
-    if (!desktopHosts.length && plasmo) {
+    const handled = new Set(candidates.map(candidate => candidate.id));
+    if (detectors) {
+      for (const [id, detect] of detectors) {
+        if (desktopIds.has(id) || handled.has(id)) continue;
+        if (desktopHosts.length && ['plasmo-extension.adapter', 'react-web.adapter'].includes(id)) continue;
+        if (runDetector(id, detect, { directory, cargoFacts: facts, manifest, dependencies, goMod: go, files: detectorFiles })) {
+          handled.add(id);
+        }
+      }
+    }
+    // 兼容未提供 hooks.detect 的旧版远端缓存。
+    if (!desktopHosts.length && plasmo && !handled.has('plasmo-extension.adapter')) {
       if (observed('extension-targets.json')) {
         const registered = files.readJson(relative('extension-targets.json'));
         if (Array.isArray(registered)) targets = registered.filter(target => typeof target === 'string');
@@ -245,7 +264,7 @@ export function scanProject(root, detectors) {
           .flatMap(command => command.match(/\b(?:chrome-mv3|firefox-mv2)\b/gu) ?? []))];
       }
       candidates.push({ id: 'plasmo-extension.adapter', selection: ['plasmo-extension.adapter'] });
-    } else if (!desktopHosts.length && dependencies.has('react') && dependencies.has('vite')) {
+    } else if (!desktopHosts.length && !plasmo && dependencies.has('react') && dependencies.has('vite') && !handled.has('react-web.adapter')) {
       targets = ['web'];
       candidates.push({ id: 'react-web.adapter', selection: ['react-web.adapter'] });
     }
@@ -253,14 +272,14 @@ export function scanProject(root, detectors) {
     const goReleaseHelpers = go === null ? [] : ['scripts/harness-release.mjs', 'cmd/harness-package/main.go'].filter(observed);
     for (const helper of goReleaseHelpers) files.read(relative(helper));
     const goPackaging = goReleaseHelpers.length > 0;
-    if (gin) candidates.push({ id: 'go-server.adapter', selection: ['go-server.adapter'] });
+    if (gin && !handled.has('go-server.adapter')) candidates.push({ id: 'go-server.adapter', selection: ['go-server.adapter'] });
     if (nsh) observed('App.tsx');
     for (const name of ['about.tsx', 'sponsor.tsx']) if (nsh) observed(name);
-    if (go !== null) ['configs/config.yaml', 'internal/api/router.go'].forEach(observed);
-    if (candidates.some(candidate => candidate.id === 'react-web.adapter')) {
+    if (go !== null && !handled.has('go-server.adapter')) ['configs/config.yaml', 'internal/api/router.go'].forEach(observed);
+    if (candidates.some(candidate => candidate.id === 'react-web.adapter') && !handled.has('react-web.adapter')) {
       ['index.html', 'vite.config.ts', 'src/main.tsx'].forEach(observed);
     }
-    if (plasmo) ['src/popup.tsx', 'src/options.tsx', 'locales/en/messages.json'].forEach(observed);
+    if (plasmo && !handled.has('plasmo-extension.adapter')) ['src/popup.tsx', 'src/options.tsx', 'locales/en/messages.json'].forEach(observed);
     projects.push({ directory, technologies: [...technologies], evidence: [...seen].sort(),
       ...(node && effectiveManager ? { packageManager: effectiveManager } : {}), targets, scripts,
       ...(go !== null ? { goServer, goPackaging } : {}), candidates });

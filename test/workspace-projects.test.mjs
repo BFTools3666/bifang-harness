@@ -445,19 +445,33 @@ test('Workspace member append rejects an occupied sibling before changing the Wo
   }
 });
 
-test('Workspace member append leaves no staged members or framework files after a later scaffold fails', t => {
+test('Workspace member append leaves no staged members or framework files after a later scaffold fails', async t => {
   const { scratch, root, inventory, harness, cli } = fixture(t);
   harness('create', '--empty-workspace', '--root', root, '--apply');
   const before = fs.readFileSync(inventory);
   const beforeEntries = fs.readdirSync(root).sort();
   const harnessEntries = fs.readdirSync(path.join(root, '.harness')).sort();
   const frameworkEntries = fs.readdirSync(path.join(root, 'framework')).sort();
-  const args = ['--root', root, ...workspaceMemberInputs(scratch, ['macos', 'web'],
+  const invalidArgs = ['--root', root, ...workspaceMemberInputs(scratch, ['macos', 'web'],
     ['nsh.desktop', 'react-web.adapter'], { adapterOptions: { 'react-web': { serverMode: 'existing' } } })];
+  rejected(cli('add', ...invalidArgs), /服务接线需要 devBaseUrl/u);
 
-  const preview = harness('add', ...args);
-  assert.deepEqual(preview.projects.map(project => project.identity.projectId), ['member_suite_nsh', 'member_suite_web']);
-  rejected(cli('add', ...args, '--apply'), /服务接线需要 devBaseUrl/u);
+  const chosen = ['nsh.desktop', 'react-web.adapter'];
+  const [, , request] = workspaceMemberInputs(scratch, ['macos', 'web'], chosen);
+  const failingHook = path.join(scratch, 'failing-web.mjs');
+  fs.writeFileSync(failingHook, 'export function initialize() { throw new Error("模拟第二个成员脚手架失败"); }\n');
+  const catalog = testCatalog();
+  const webAdapter = catalog.capabilities.get('react-web.adapter');
+  catalog.capabilities.set('react-web.adapter', {
+    ...webAdapter,
+    hooks: { ...webAdapter.hooks, initialize: failingHook },
+  });
+  await assert.rejects(addWorkspaceProject({
+    catalog,
+    chosen,
+    values: { root, request, 'workspace-members': true, apply: true },
+    harnessRoot: path.dirname(path.dirname(engineFile)),
+  }), /模拟第二个成员脚手架失败/u);
   assert.deepEqual(fs.readFileSync(inventory), before);
   assert.deepEqual(fs.readdirSync(root).sort(), beforeEntries);
   assert.deepEqual(fs.readdirSync(path.join(root, '.harness')).sort(), harnessEntries);

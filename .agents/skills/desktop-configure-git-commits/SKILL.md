@@ -17,7 +17,7 @@ description: 仅在用户明确要求配置 Git，或下一步将实际创建提
 
 ## 工作流程
 
-1. 先确认用户已明确要求配置 Git，或已授权流程的下一步将实际运行 `git commit`；否则停止且不读取或设置提交模板配置。满足触发条件后，读取项目 `AGENTS.md`、当前 Git 状态和本次变更事实，确认传入目录的规范化路径恰好等于 `git rev-parse --show-toplevel`。父仓库、裸仓库和非独立目录都停止处理。
+1. 先确认用户已明确要求配置 Git，或已授权流程的下一步将实际运行 `git commit`；否则停止且不读取或设置提交模板配置。满足触发条件后，读取项目 `AGENTS.md`、当前 Git 状态和本次变更事实，确认传入目录的规范化路径恰好等于 `git rev-parse --show-toplevel`（Monorepo 场景传入 Workspace 根目录，存量独立仓传入项目根）。非顶层目录、裸仓库和父仓库外溢都停止处理。
 2. 实际提交前先运行身份只读报告。若 `user.name` 与 `user.email` 已经有效生效，无论来自 local/global/conditional 配置都原样保留；不得为了统一格式创建 local 覆盖。任一字段缺失时，由 Agent 从宿主账户读取设备用户名（POSIX 使用 `id -un`，Windows PowerShell 使用 `[Environment]::UserName`）：安全 ASCII 英文用户名直接使用，非英文值先由 Agent 翻译并归一化为单一 ASCII username/slug；本 Skill 不实现、猜测或调用固定翻译算法。只把该单一值传给 bootstrap，脚本从同一输入确定派生 `user.name = <asciiDeviceUsername>` 与 `user.email = <asciiDeviceUsername>@gmail.com`，并只为缺失字段执行 `git config --local`，然后独立检查并返回 scope/origin/derivation：
 
    ```text
@@ -43,7 +43,9 @@ description: 仅在用户明确要求配置 Git，或下一步将实际创建提
 
 ## 初始化接入
 
-新下游开始初始化时由环境门禁检查/安装 Git 可执行文件，但那一阶段还没有仓库 local 配置；不得在初始化表单、复制、身份改写、环境门禁、脚手架编写或测试阶段提前运行身份或模板写入。脚手架接线和按需安装的 Skill 已核对，且下一步是创建唯一基线提交时，即时建立或确认独立 Git 边界，按上文运行 `identity-report` → 必要时 `identity-bootstrap` → `identity-check`，再运行模板 `install` 与 `check`，完成实际消息检查后创建 `chore: 初始化项目` 并复读。已有有效身份保持不变；缺失身份从 Agent 已解析的单一 ASCII 英文设备 username 确定派生名称及同名 Gmail，只写仓库 local。该基线属于规范允许的简单单行提交。身份/模板冲突、字节不一致、复探或检查失败都阻断初始化；不得通过修改全局 Git 配置绕过。初始化完成必须向用户返回最终 Git 版本、身份值及各自 scope/source/derivation、仓库根、分支与基线 commit。
+新建 Monorepo Workspace 时，根 Git 仓库在 `create --apply` 阶段建立；新建成员或 `upgrade --adopt` 成员核对完脚手架和受管层后，统一通过 `node scripts/harness.mjs finalize --root <Workspace> --project <ID> [--fallback-username "<ASCII 用户名>"] [--apply <摘要>]` 编排身份检查、模板安装、消息校验和基线提交。不得在表单、脚手架编写或测试阶段提前写入仓库 Git 配置。
+
+存量独立仓库无 Monorepo 根时，在脚手架接线和按需安装的 Skill 已核对且下一步是创建唯一基线提交时，即时建立或确认独立 Git 边界，按上文运行 `identity-report` → 必要时 `identity-bootstrap` → `identity-check`，再运行模板 `install` 与 `check`，完成实际消息检查后创建 `chore: 初始化项目` 并复读。已有有效身份保持不变；缺失身份从 Agent 已解析的单一 ASCII 英文设备 username 确定派生名称及同名 Gmail，只写仓库 local。该基线属于规范允许的简单单行提交。身份/模板冲突、字节不一致、复探或检查失败都阻断初始化；不得通过修改全局 Git 配置绕过。初始化完成必须向用户返回最终 Git 版本、身份值及各自 scope/source/derivation、仓库根、分支与基线 commit。
 
 ## 完成输出
 

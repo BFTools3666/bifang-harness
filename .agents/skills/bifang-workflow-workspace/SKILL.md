@@ -17,10 +17,10 @@ description: 引导创建项目、追加子项目或准备空 Workspace，确定
 
 各端把业务规则、领域模型、用例、计算逻辑和业务测试放在根 `framework/<库名>/`。例如，NSH 的初始化模板会生成宿主调用的 Core API，Harness 把业务实现及单元测试移到 `framework/bifang_demo_domain/`，成员里的 Core 通过相对 Cargo 依赖重新导出接口。用 Node 包、Rust crate、Go module 等语言原生清单声明库，应用成员通过相对于清单的路径引用。拒绝本机绝对路径，跨成员本地依赖解析到当前 Workspace 的 `framework/`。产品发布记录中的共享库摘要随产品提交一并核对。
 
-下游项目升级用 `upgrade --root <项目根> --format markdown`。首次接入既有项目时加 `--adopt`，按扫描证据和适配器检查生成接入建议。追加或调整能力时传入 `--select <能力 ID>` 或 `--selection <文件>`，已受管的项目复用已确认的选择。
+下游项目升级用 `upgrade --root <项目根> --format markdown`。首次接入既有项目时加 `--adopt`，按扫描证据和适配器检查生成接入建议。追加能力时传入 `--select <能力 ID>` 或 `--selection <文件>`，移除不再需要的可选能力时传入 `--deselect <能力 ID>`（核心适配器及仍被依赖的能力不可移除），已受管的项目复用已确认的选择。
 
 用 Plan 核对技术栈、迁移路径、Git 状态、能力包版本、待补接线和文件变化。存量独立项目沿用接入迁移规则，原项目和 Git 整体下移以保留历史和工作状态。同属一个 Workspace 的成员按所在目录登记或升级。先按实际业务边界审查共享库及调用方，用 `--framework-plan <迁移.json>` 提交库移动、文件更新和回归用例。
 
-把当前 Plan 提交给用户，收到明确确认后用同一组参数加 `--apply <摘要>`。扫描证据或变更清单变化时再提交新版。应用后从回执的 `root` 进入子项目，从 `verification` 核对 Skill、适配器和共享库。基础接入可用 `verify` 检查清单，接线满足适配器条件后用 `upgrade --select` 提交启用 Plan。
+把当前 Plan 提交给用户，收到明确确认后用同一组参数加 `--apply <摘要>`。扫描证据或变更清单变化时再提交新版。应用后从回执的 `root` 进入子项目，从 `verification` 核对 Skill、适配器和共享库。基础接入可用 `verify` 检查清单，通过 `upgrade --adopt` 首次接入的成员在核对完成后由 `finalize --root <Workspace> --project <ID>` 建立或纳入初始化基线；接线满足适配器条件后可用 `upgrade --select` 提交启用 Plan。
 
 命令和请求示例见 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加) 和 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。

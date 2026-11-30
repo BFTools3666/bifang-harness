@@ -93,10 +93,16 @@ async function prepareWorkspaceMembers(input, workspace, command) {
   model.targetPlatforms = mergeWorkspacePlatforms(adapterPlatforms, model.targetPlatforms, plan.members);
   const { identity, platformScopes, logoCandidates, logoMaster } = readCreateRequest(values.request, plan, true, model);
   const logo = prepareLogoSelection(values.request, logoCandidates, logoMaster);
-  const server = plan.members.find(member => member.adapter.id === 'go-server.adapter')?.adapter;
+  const server = plan.members.find(member =>
+    member.adapter.workspaceRole === 'backend' || member.adapter.id === 'go-server.adapter')?.adapter;
   const platformsFor = adapter => adapterPlatforms?.[adapter.pack] ?? platformScopes.get(adapter.pack) ?? identity.targetPlatforms;
   const backendClients = plan.members.map(member => member.adapter)
-    .filter(adapter => acceptsWorkspaceGo(adapter) && identity.adapterOptions[adapter.pack]?.serverMode === 'create')
+    .filter(adapter => {
+      if (!acceptsWorkspaceGo(adapter)) return false;
+      const mode = identity.adapterOptions[adapter.pack]?.serverMode;
+      return mode === 'create' || (mode === undefined && Boolean(server) &&
+        Boolean(adapter.creationForm?.sharedFields?.backend?.preferWorkspaceGo));
+    })
     .map(adapter => ({ id: adapter.id, targetPlatforms: platformsFor(adapter) }));
   const entries = await Promise.all(plan.members.map(async ({ adapter, selected, steps, suffix }) => {
     const projectId = identity.projectId + '_' + suffix;
@@ -110,9 +116,11 @@ async function prepareWorkspaceMembers(input, workspace, command) {
       adapterOptions: option ? { [adapter.pack]: option } : {} };
     delete scoped.framework;
     if (!steps.some(step => step.id === 'ui.brand-support')) delete scoped.brandSupportRoot;
+    const isFlat = adapter.workspaceLayout === 'flat' ||
+      (adapter.workspaceLayout === undefined && ['server', 'web', 'extension'].includes(suffix));
     const layout = { projectId: suffix === 'tauri' ? projectId : identity.projectId, server, backendClients, logo,
       command: command + ' --workspace-members',
-      flatAdapter: ['server', 'web', 'extension'].includes(suffix) ? adapter.id : undefined };
+      flatAdapter: isFlat ? adapter.id : undefined };
     const prepared = await prepareProject({ ...input, chosen: selected }, workspace, scoped, layout);
     return { prepared, layout };
   }));

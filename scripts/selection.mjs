@@ -62,9 +62,9 @@ function activate(catalog, roots, selected, includeProjectDefaults = false) {
       active.add(dependency);
     }
   }
-  for (const id of active) {
+  for (const id of [...active].sort()) {
     const item = getCapability(catalog, id);
-    const conflict = item.conflicts.find(other => active.has(other));
+    const conflict = [...item.conflicts].sort().find(other => active.has(other));
     if (conflict) throw new Error(`${id} 与 ${conflict} 互斥`);
   }
   return active;

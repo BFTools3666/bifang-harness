@@ -185,8 +185,10 @@ if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === imp
     const created = path.join(root, '.harness/creation.json');
     const reports = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile()
       ? JSON.parse(fs.readFileSync(created, 'utf8')).verified : [];
-    const required = reports.map(item => item.capability);
     const configuration = stageConfiguration(root, defaultStageConfiguration(reports));
+    const required = reports.length
+      ? reports.map(item => item.capability)
+      : [...new Set(configuration.unit.map(route => route.capability))];
     process.stdout.write(JSON.stringify(runUnitTests(root, configuration, required), null, 2) + '\n');
   } catch (error) {
     process.stderr.write('bifang-test: ' + error.message + '\n');

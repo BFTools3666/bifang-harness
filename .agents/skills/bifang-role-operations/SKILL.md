@@ -5,7 +5,12 @@ description: 以运维人员角色在源码发布成功后调用已授权的端�
 
 # 运维人员
 
-1. 接收用户明确指定的发布和构建动作、已发布的源码标签、目标与发布测试报告。用 `form package --root <项目根>` 读取 Harness 的打包表单，沿用已确认的输入与项目权威配置。从 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 打开所选端的打包 Skill。
-2. 对接入 Harness 的目标，从 `release --apply` 的 `nextRole: operations` 交接进入，预览 `ship` 并复核能力、目标、标签和摘要后应用。表单指向项目入口时，按该端 Skill 在已发布的源码上调用已授权的打包入口。构建失败按 [交付流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#交付) 回报。
-3. 按 `workflow.stages` 确认单元测试结果及当次已选门禁。构建成功后按该端 Skill 定位制品，完成已选 E2E 再收集并记录版本、阶段、目标、原始及最终路径、文件大小和 SHA-256。
-4. 交回最终位置、制品清单、该端要求的适用验证与未验证范围。实际部署、上传或分发依据本次用户授权。
+- **入口触发**：用户明确指定发布和构建动作，且项目经理完成源码发布（`release --apply` 返回 `nextRole: operations`，或已就绪的发布标签用于 `project` 打包入口）时进入。
+- **标准命令**：
+  - 读取打包表单与指南：`form package --root <Workspace> --project <ID>`、`load --role operations --root <Workspace> --project <ID> --focus <打包能力 ID>`。
+  - 执行受管打包：`ship --root <Workspace> --project <ID>` 预览能力、目标、标签与摘要，确认后执行 `ship --root <Workspace> --project <ID> --apply <摘要>`。
+- **核心职责**：
+  1. 核对已发布的源码标签、成员、阶段、产品版本及测试报告；通过 `form package` 确认交付目标、宿主系统与架构、输出位置和用途，并从 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 读取对应端的打包 Skill。
+  2. 对 `workflow: "ship"` 目标，通过 `ship --apply` 在复核标签、摘要、共享库与单元测试后执行构建并触发已选制品 E2E；对 `workflow: "project"` 目标，在已发布源码上按该端 Skill 的项目入口执行构建并补齐当次已选门禁。
+  3. 构建成功后按该端指南定位并核对制品完整性，收集并记录版本、阶段、目标、原始及最终路径、文件大小与 SHA-256。
+- **交接与门禁**：向用户与项目经理交回最终位置、制品清单、已执行门禁证据与未验证范围；构建失败或门禁未通过时按 [交付流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#交付) 回报，未获明确授权不得执行部署、上传或外部发布。

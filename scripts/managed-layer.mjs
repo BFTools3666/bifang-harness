@@ -107,8 +107,10 @@ export function buildLayer(plan, catalog, harnessRoot) {
   files.set(stageRunnerName, readEntry(path.join(harnessRoot, 'scripts', stageRunnerName)));
   const selection = { schemaVersion: 1, selected: plan.selected };
   files.set('capabilities.json', { bytes: jsonBytes(selection) });
+  const usedPacks = new Set(plan.steps.map(step => step.pack));
+  const lockedSources = packSources?.filter(source => usedPacks.has(source.id));
   const inventory = { schemaVersion: 1, selection, active: plan.steps.map(step => step.id),
-    ...(packSources ? { packSources } : {}), files: fileRecords(files) };
+    ...(lockedSources?.length ? { packSources: lockedSources } : {}), files: fileRecords(files) };
   const lock = { ...inventory, sha256: digest(inventory) };
   files.set(lockName, { bytes: jsonBytes(lock) });
   return { files, lock };

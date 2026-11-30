@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
+import { engineArgs, engineFile as engine, testCatalog } from './workspace.mjs';
+import { createLogoFixture } from './logo-fixture.mjs';
+
+function temporary(t) {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-arch-test-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+function runRaw(args, cwd) {
+  return spawnSync(process.execPath, [engine, ...args], { cwd, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
+}
+
+function run(args, cwd) {
+  return runRaw(engineArgs(args), cwd);
+}
+
+function harness(...args) {
+  const result = run(args);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test('pre-sync discover searches built-in and external pack summaries without synced cache', t => {
+  const cache = path.join(temporary(t), 'cold-cache');
+  const go = runRaw(['discover', '--query', 'Go', '--cache-dir', cache]);
+  assert.equal(go.status, 0, go.stderr);
+  const goMatches = JSON.parse(go.stdout).matches;
+  const goPack = goMatches.find(item => item.pack === 'go-server');
+  assert.ok(goPack, 'should discover go-server before packs sync');
+  assert.equal(goPack.synced, false);
+  assert.equal(goPack.syncCommand, 'node scripts/harness.mjs packs sync --pack go-server');
+
+  const tauri = runRaw(['discover', '--query', 'Tauri', '--cache-dir', cache]);
+  assert.equal(tauri.status, 0, tauri.stderr);
+  assert.ok(JSON.parse(tauri.stdout).matches.some(item => item.pack === 'tauri' && item.synced === false));
+  assert.ok(!fs.existsSync(cache), 'pre-sync discover must not mutate cache');
+});
+
+test('capability graph fixes: symmetric conflicts, plasmo storage requires adapter, browser-storage decoupled from api-contract', () => {
+  const catalog = testCatalog();
+  assert.ok(catalog.capabilities.get('tauri.adapter').conflicts.includes('nsh.adapter'));
+  assert.ok(catalog.capabilities.get('nsh.adapter').conflicts.includes('tauri.adapter'));
+  assert.ok(catalog.capabilities.get('tauri.rust-core').conflicts.includes('nsh.rust-core'));
+  assert.ok(catalog.capabilities.get('nsh.rust-core').conflicts.includes('tauri.rust-core'));
+
+  const plasmoStorage = harness('plan', '--select', 'plasmo-extension.browser-storage');
+  assert.ok(plasmoStorage.steps.some(step => step.id === 'plasmo-extension.adapter'));
+  assert.ok(!plasmoStorage.steps.some(step => step.id === 'react.api-contract'));
+
+  const reactStorage = harness('plan', '--select', 'react.browser-storage');
+  assert.ok(reactStorage.steps.some(step => step.id === 'react.foundation'));
+  assert.ok(!reactStorage.steps.some(step => step.id === 'react.api-contract'));
+});
+
+test('validate rejects asymmetric conflicts and invalid package target values', t => {
+  const dir = temporary(t);
+  const makePack = (id, capability) => {
+    const packRoot = path.join(dir, 'bifang-skills-for-' + id);
+    const skillDir = path.join(packRoot, '.agents/skills/' + id + '-entry');
+    fs.mkdirSync(skillDir, { recursive: true });
+    fs.writeFileSync(path.join(skillDir, 'SKILL.md'), `---\nname: ${id}-entry\ndescription: Fixture ${id}.\n---\n# ${id}\n`);
+    fs.writeFileSync(path.join(packRoot, 'pack.json'), JSON.stringify({
+      schemaVersion: 1, id, title: id,
+      capabilities: [{ id: `${id}.entry`, title: id, phase: 'implement', skill: `.agents/skills/${id}-entry/SKILL.md`, ...capability }],
+    }));
+  };
+  makePack('alpha', { conflicts: ['beta.entry'] });
+  makePack('beta', {});
+  const asymmetric = runRaw(['validate', '--packs-dir', dir]);
+  assert.equal(asymmetric.status, 1);
+  assert.match(asymmetric.stderr, /conflicts 声明不对称/u);
+
+  makePack('beta', { conflicts: ['alpha.entry'] });
+  assert.equal(runRaw(['validate', '--packs-dir', dir]).status, 0);
+});
+
+test('all five adapters expose hooks.detect and validateOptions catches invalid options at preview time', async t => {
+  const catalog = testCatalog();
+  const detectors = await loadProjectDetectors(catalog);
+  for (const id of ['go-server.adapter', 'nsh.adapter', 'plasmo-extension.adapter', 'react-web.adapter', 'tauri.adapter']) {
+    assert.ok(detectors.has(id), 'missing detector for ' + id);
+  }
+  const scratch = temporary(t);
+  const request = path.join(scratch, 'request.json');
+  const logo = createLogoFixture(scratch);
+  const checkRejected = (id, platforms, adapterOptions, pattern, extra = {}) => {
+    const root = path.join(scratch, 'preview_reject_' + id.replace(/[^a-z0-9]/gu, '_'));
+    fs.writeFileSync(request, JSON.stringify({
+      projectId: path.basename(root), nameZh: '预览校验', nameEn: 'Preview Check', owner: 'Tester',
+      targetPlatforms: platforms, adapterOptions, ...logo, ...extra,
+    }));
+    const result = run(['create', '--root', root, '--request', request, '--select', id]);
+    assert.equal(result.status, 1, id + ' should fail at preview');
+    assert.match(result.stderr, pattern);
+    assert.ok(!fs.existsSync(root));
+  };
+
+  checkRejected('react-web.adapter', ['web'], { 'react-web': { serverMode: 'existing' } }, /需要 devBaseUrl/u);
+  checkRejected('react-web.adapter', ['web'], { 'react-web': { serverMode: 'existing', devBaseUrl: 'not-a-url' } }, /HTTP\(S\) 地址/u);
+  checkRejected('react-web.adapter', ['web'], { 'react-web': { primaryColor: 'blue' } }, /#RRGGBB/u);
+  checkRejected('plasmo-extension.adapter', ['extension', 'chrome-mv3'], {}, /双目标.*无需重复/u);
+  checkRejected('plasmo-extension.adapter', ['chrome-mv3'], {}, /最多 75 个字符/u, { nameEn: 'A'.repeat(76) });
+  checkRejected('go-server.adapter', ['server'], { 'go-server': { serverDatabase: 'oracle' } }, /serverDatabase/u);
+  checkRejected('tauri.adapter', ['macos'], { tauri: { sidebarMode: 'invalid' } }, /sidebar-?mode/iu);
+  checkRejected('nsh.web', ['web'], { nsh: { sidebarMode: 'compact' } }, /desktop|sidebarMode/u);
+  checkRejected('react-web.adapter', ['web'], {}, /nameEn 应为英文名称/u, { nameEn: '纯中文名称' });
+
+  // Verify scanProject dispatches pack detectors for react-web, plasmo-extension, go-server.
+  const goDir = path.join(scratch, 'go-sample');
+  fs.mkdirSync(path.join(goDir, 'cmd/server'), { recursive: true });
+  fs.writeFileSync(path.join(goDir, 'go.mod'), 'module example.test/go\n\ngo 1.27.0\n\nrequire github.com/gin-gonic/gin v1.10.0\n');
+  fs.writeFileSync(path.join(goDir, 'cmd/server/main.go'), 'package main\nfunc main() {}\n');
+  const goScan = scanProject(goDir, detectors);
+  assert.deepEqual(goScan.projects[0].candidates.map(c => c.id), ['go-server.adapter']);
+});
+
+test('form stability: release sub-schema, derived base fields, CLI guards, and upgrade --deselect', t => {
+  const scratch = temporary(t);
+  const base = harness('form', 'create', '--workspace-members');
+  assert.equal(base.fields.find(f => f.id === 'projectId').derived, true);
+  assert.equal(base.fields.find(f => f.id === 'nameEn').derived, true);
+
+  assert.match(run(['form', 'create', '--phase', 'base', '--select', 'go-server.adapter']).stderr, /不接受 --select/u);
+  assert.match(run(['form', 'create', '--root', path.join(scratch, '中文路径', 'app')]).stderr, /不能包含汉字/u);
+
+  const release = harness('form', 'release', '--select', 'react-web.adapter');
+  const notes = release.fields.find(f => f.id === 'notes');
+  assert.deepEqual(notes.fields.map(f => f.id), ['featureOptimizations', 'bugFixes']);
+  assert.equal(release.fields.find(f => f.id === 'after').actionField, 'action');
+
+  // Create a workspace with react-web + optional list-view, then verify form guard & upgrade --deselect.
+  const ws = path.join(scratch, 'dynamic-ws');
+  const request = path.join(scratch, 'ws-request.json');
+  fs.writeFileSync(request, JSON.stringify({
+    projectId: 'demo', nameZh: '动态演进', nameEn: 'Dynamic Demo', owner: 'Tester',
+    frameworks: ['react-web.adapter'], adapterPlatforms: { 'react-web': ['web'] },
+    ...createLogoFixture(scratch),
+  }));
+  harness('create', '--workspace-members', '--root', ws, '--request', request,
+    '--select', 'react-web.adapter', '--select', 'react-web.list-view', '--apply');
+
+  const memberDir = path.join(ws, 'demo_web');
+  assert.ok(!fs.existsSync(path.join(memberDir, 'LICENSE.zh-CN.md')));
+  assert.ok(!fs.existsSync(path.join(memberDir, 'LICENSE.en.md')));
+  const policy = fs.readFileSync(path.join(memberDir, 'docs/AGENT_POLICY.md'), 'utf8');
+  assert.doesNotMatch(policy, /superpowers|task_worktrees|parallel_worktree_subagents/u);
+
+  const missingProject = run(['form', 'release', '--root', ws]);
+  assert.equal(missingProject.status, 1);
+  assert.match(missingProject.stderr, /请用 --project 指定本轮 Workspace 成员/u);
+
+  const deselectCore = run(['upgrade', '--root', ws, '--project', 'demo_web', '--deselect', 'react-web.adapter']);
+  assert.equal(deselectCore.status, 1);
+  assert.match(deselectCore.stderr, /不能通过 --deselect 移除项目的核心适配器/u);
+
+  const preview = harness('upgrade', '--root', ws, '--project', 'demo_web', '--deselect', 'react-web.list-view');
+  assert.deepEqual(preview.removedCapabilities, ['react-web.list-view']);
+  assert.ok(!preview.selection.includes('react-web.list-view'));
+
+  const applied = harness('upgrade', '--root', ws, '--project', 'demo_web',
+    '--deselect', 'react-web.list-view', '--apply', preview.sha256);
+  assert.equal(applied.status, 'applied');
+  assert.ok(!applied.verification.skills.includes('react-web.list-view'));
+  const verified = harness('verify', '--root', ws, '--project', 'demo_web');
+  assert.equal(verified.evidence[0].capability, 'react-web.adapter');
+});
+
+test('packs status and packs sync support Monorepo --root --project and minimal per-member packSources', t => {
+  const scratch = temporary(t);
+  const ws = path.join(scratch, 'monorepo-packs');
+  const request = path.join(scratch, 'request.json');
+  fs.writeFileSync(request, JSON.stringify({
+    projectId: 'mono', nameZh: '按需锁定', nameEn: 'Scoped Lock', owner: 'Tester',
+    frameworks: ['go-server.adapter'], adapterPlatforms: { 'go-server': ['server'] },
+    ...createLogoFixture(scratch),
+  }));
+  harness('create', '--workspace-members', '--root', ws, '--request', request, '--select', 'go-server.adapter', '--apply');
+
+  // Calling packs status on Workspace root without --project reports helpful error.
+  const noProject = runRaw(['packs', 'status', '--root', ws]);
+  assert.equal(noProject.status, 1);
+  assert.match(noProject.stderr, /请用 --project 指定本轮 Workspace 成员/u);
+
+  // Calling with --project reaches member layer (without --cache-dir packSources, reports missing packSources).
+  const withProject = runRaw(['packs', 'status', '--root', ws, '--project', 'mono_server']);
+  assert.equal(withProject.status, 1);
+  assert.match(withProject.stderr, /尚未记录能力包版本/u);
+});

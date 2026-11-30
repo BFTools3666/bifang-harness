@@ -162,10 +162,10 @@ export function git({ root, initialization = false, env = process.env }) {
     ]);
   }
 
-  function withLock(callback) {
+  async function withLock(callback) {
     const directory = path.join(repo.commonDir, 'bifang-release.lock');
     fs.mkdirSync(directory);
-    try { return callback(); }
+    try { return await callback(); }
     finally { fs.rmdirSync(directory); }
   }
 

@@ -47,41 +47,42 @@ const commands = {
   test: workspaceScope,
   push: { ...workspaceScope, remote: string, apply: string },
   finalize: { ...workspaceScope, evidence: string, 'fallback-username': string, apply: string },
-  upgrade: { ...workspaceScope, ...choice, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
+  upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
   release: { ...workspaceScope, request: string, apply: string },
   ship: { ...workspaceScope, apply: string },
 };
 const help = `用法
   node scripts/harness.mjs scope --root <Workspace> --project <ID> [--project <ID> ...]
   node scripts/harness.mjs record <plan|adr|changelog> --root <Workspace> --project <ID> [--project <ID> ...] --request <JSON> [--apply]
-  node scripts/harness.mjs packs status [--root <项目根>]
-  node scripts/harness.mjs packs sync [--pack <包 ID> ...]
-  node scripts/harness.mjs packs restore --root <项目根>
+  node scripts/harness.mjs packs status [--root <项目根>] [--project <ID> ...]
+  node scripts/harness.mjs packs sync [--pack <包 ID> ...] [--root <项目根>] [--project <ID> ...]
+  node scripts/harness.mjs packs restore --root <项目根> [--project <ID>]
   node scripts/harness.mjs map [--format json|markdown]
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
   node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
-  node scripts/harness.mjs form <create|add|workspace|release|package> [--root <项目根>] [--select <id> ... | --selection <文件>]
-  node scripts/harness.mjs form <create|add> --phase <base|capabilities|details|logo|review> [--select <id> ...]
+  node scripts/harness.mjs form workspace
   node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
-  node scripts/harness.mjs form <add|create> --phase <direction|framework> [--direction <方向 ID> ...]
+  node scripts/harness.mjs form <release|package> --root <项目根> [--project <ID>]
   node scripts/harness.mjs version --root <项目根> [--stage beta|release] [--expect <x.y.z>]
   node scripts/harness.mjs validate [--check-map]
-  node scripts/harness.mjs create --root <单项目根> --request <项目 JSON> --select <能力 ID> [--apply]
-  node scripts/harness.mjs add --root <Workspace> --request <子项目 JSON> --select <能力 ID> [--apply]
   node scripts/harness.mjs <create|add> --workspace-members --root <Workspace> --request <项目 JSON> --select <能力 ID> ... [--apply]
   node scripts/harness.mjs create --empty-workspace --root <Workspace> [--request <Workspace JSON>] [--apply]
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
   node scripts/harness.mjs push --root <项目根> --remote <远端名> [--apply <摘要>]
-  node scripts/harness.mjs upgrade --root <下游项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
+  node scripts/harness.mjs upgrade --root <下游项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--deselect <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--apply <摘要>]
-从 Workspace 根运行成员命令时用 --project <ID>。plan、load、discover、test、verify 和 Monorepo finalize、push 可选择多个成员。
+从 Workspace 根运行成员命令时用 --project <ID>。plan、load、discover、test、verify、packs status/sync 和 Monorepo finalize、push 可选择多个成员。
 可用 --cache-dir <目录> 指定远端检出缓存，开发联调命令接受 --packs-dir <目录>。
+兼容历史脚本（单项目 / 旧方向表单）：
+  form <create|add> [--phase <base|capabilities|details|logo|review|direction|framework>] [--direction <方向 ID> ...]
+  create --root <单项目根> --request <项目 JSON> --select <能力 ID> [--apply]
+  add --root <Workspace> --request <子项目 JSON> --select <能力 ID> [--apply]
 `;
 
 function json(value) {
@@ -104,23 +105,56 @@ function createSelection(file, contents) {
   }
 }
 
+function resolvePackTargets(values, action) {
+  if (values.root === undefined) {
+    if (values.project) throw new Error('--project 需要搭配 --root <Workspace>');
+    return null;
+  }
+  const root = projectRoot(values.root);
+  if (values.project) {
+    if (!workspaceAt(root)) throw new Error('--root 必须为 Harness Workspace 根');
+    const targets = resolveWorkspaceProjects(root, values.project);
+    if (action === 'restore' && targets.length > 1) throw new Error('packs restore 每次只接受一个 --project');
+    return { workspace: root, targets };
+  }
+  if (workspaceAt(root)) throw new Error('请用 --project 指定本轮 Workspace 成员');
+  return { targets: [{ root }] };
+}
+
 async function packsCommand([action, ...args]) {
   if (!['status', 'sync', 'restore'].includes(action)) throw new Error('packs 请选择 status、sync 或 restore');
   const { values } = parseArgs({ args, allowPositionals: false,
-    options: { 'cache-dir': string, ...(action === 'sync' ? { pack: multiple } : project) } });
+    options: { 'cache-dir': string, ...workspaceScope, ...(action === 'sync' ? { pack: multiple } : {}) } });
   const registry = readPackRegistry();
   const cache = packCache(values['cache-dir']);
   if (action === 'restore' && values.root === undefined) throw new Error('需要 --root <项目根>');
-  const pins = values.root !== undefined ? readLayer(projectRoot(values.root))?.packSources : undefined;
-  if ((action === 'restore' || values.root !== undefined) && !pins) {
-    throw new Error('此项目的受管清单尚未记录能力包版本');
-  }
+  const resolved = resolvePackTargets(values, action);
+  const readPins = directory => {
+    const pins = readLayer(directory)?.packSources;
+    if (!pins) throw new Error('此项目的受管清单尚未记录能力包版本');
+    return pins;
+  };
   if (action === 'status') {
+    if (resolved?.targets.length > 1) {
+      const projects = [];
+      for (const target of resolved.targets) {
+        const packs = await packStatus(cache, registry, readPins(target.root));
+        if (packs.some(entry => entry.status === 'unreachable')) process.exitCode = 1;
+        projects.push({ id: target.id, root: target.root, packs });
+      }
+      return json({ cache, workspace: resolved.workspace, projects });
+    }
+    const pins = resolved ? readPins(resolved.targets[0].root) : undefined;
     const packs = await packStatus(cache, registry, pins);
     if (packs.some(entry => entry.status === 'unreachable')) process.exitCode = 1;
     return json({ cache, packs });
   }
-  if (values.pack) return json(await syncScopedPacks(cache, registry, values.pack));
+  if (action === 'sync' && (values.pack || resolved)) {
+    const pinnedIds = resolved ? resolved.targets.flatMap(target => readPins(target.root).map(source => source.id)) : [];
+    const requested = [...new Set([...pinnedIds, ...(values.pack ?? [])])];
+    return json(await syncScopedPacks(cache, registry, requested));
+  }
+  const pins = action === 'restore' ? readPins(resolved.targets[0].root) : undefined;
   return json({ cache, ...await syncPacks(cache, registry, pins) });
 }
 
@@ -138,20 +172,24 @@ function installedLayer(command, values) {
   return project && readLayer(project);
 }
 
-function standaloneCatalog(command, values, chosen) {
-  if (values.root !== undefined || values.selection !== undefined || values.focus) return undefined;
+function standaloneCatalog(command, values, chosen, stage) {
+  if (values.root !== undefined) return undefined;
+  if (values.selection !== undefined && managedSelectionRoot(values.selection)) return undefined;
   const searchPack = command === 'discover' ? values.pack : undefined;
   if (searchPack === undefined && !['plan', 'load', 'select', 'form'].includes(command)) return undefined;
+  if (command === 'form' && ['release', 'package'].includes(stage) && !chosen?.length) return undefined;
   const catalog = readCatalog();
   const builtIn = new Set(catalog.packs.map(pack => pack.id));
-  const requested = searchPack === undefined ? (chosen ?? []).map(id => id.split('.')[0]) : [searchPack];
+  const requested = searchPack === undefined
+    ? [...(chosen ?? []), ...(values.focus ?? [])].map(id => id.split('.')[0])
+    : [searchPack];
   return requested.every(id => builtIn.has(id)) ? catalog : undefined;
 }
 
-function commandCatalog(command, values, installed, chosen) {
+function commandCatalog(command, values, installed, chosen, stage) {
   if (values['packs-dir'] !== undefined) return readCatalog(values['packs-dir']);
   const cache = packCache(values['cache-dir']);
-  const local = standaloneCatalog(command, values, chosen);
+  const local = standaloneCatalog(command, values, chosen, stage);
   if (local) return local;
   return openPackCatalog(cache, readPackRegistry(), installed?.packSources);
 }
@@ -251,13 +289,24 @@ async function runSingle(command, values, stage) {
   if (command === 'create' && values['empty-workspace']) {
     return json(await createWorkspace({ values, harnessRoot: root }));
   }
+  if (command === 'form' && ['create', 'add'].includes(stage) && values.root !== undefined) {
+    const expanded = expandCreationPath(values.root);
+    if (typeof expanded === 'string' && expanded.trim() && /\p{Script=Han}/u.test(path.resolve(expanded))) {
+      throw new Error('保存路径不能包含汉字，请提供不含汉字的保存位置：' + path.resolve(expanded));
+    }
+  }
   if (command === 'form' && (stage === 'workspace' || ['base', 'capabilities', 'direction', 'framework'].includes(values.phase))) {
+    if (['base', 'capabilities'].includes(values.phase) && (values.select !== undefined || values.selection !== undefined)) {
+      throw new Error('--phase ' + values.phase + ' 不接受 --select 或 --selection');
+    }
     const phase = resolveFormPhase(stage, values);
     return json(await describeForm(stage, { selected: [], steps: [] }, { phase, direction: values.direction, members }));
   }
   if (values.focus && !values.selection && !values.root) throw new Error('--focus 需要 --selection 或 --root');
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
-  if (values.root !== undefined && ['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'ship'].includes(command) &&
+  if (values.root !== undefined &&
+      (['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'ship'].includes(command) ||
+        (command === 'form' && ['release', 'package'].includes(stage))) &&
       workspaceAt(projectRoot(values.root))) {
     throw new Error('请用 --project 指定本轮 Workspace 成员');
   }
@@ -277,14 +326,26 @@ async function runSingle(command, values, stage) {
   if (phase === 'base') {
     return json(await describeForm(stage, { selected: [], steps: [] }, { phase, members }));
   }
-  const catalog = commandCatalog(command, values, installed, chosen);
+  if (command === 'discover') {
+    let catalog;
+    let includeUnsynced = false;
+    try {
+      catalog = commandCatalog(command, values, installed, chosen, stage);
+    } catch (error) {
+      if (values['packs-dir'] === undefined && values.root === undefined && /尚未同步远端能力包/u.test(error.message)) {
+        catalog = readCatalog();
+        includeUnsynced = true;
+      } else {
+        throw error;
+      }
+    }
+    return json({ matches: discoverSkills(catalog, { ...values, includeUnsynced }) });
+  }
+  const catalog = commandCatalog(command, values, installed, chosen, stage);
   if (command === 'map') {
     if (!values.format || values.format === 'markdown') return renderMap(catalog, root);
     if (values.format !== 'json') throw new Error('--format 请选择 json 或 markdown');
     return json({ roles: [...catalog.roles.values()], packs: catalog.packs, capabilities: [...catalog.capabilities.values()] });
-  }
-  if (command === 'discover') {
-    return json({ matches: discoverSkills(catalog, values) });
   }
   if (command === 'validate') {
     validateCatalog(catalog);

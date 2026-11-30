@@ -4,13 +4,108 @@
     "branch": "main"
   },
   "externalPacks": {
-    "go-server": { "url": "https://github.com/BFTools3666/bifang-skills-for-go-server", "branch": "main" },
-    "nsh": { "url": "https://github.com/BFTools3666/bifang-skills-for-nsh", "branch": "main" },
-    "plasmo-extension": { "url": "https://github.com/BFTools3666/bifang-skills-for-plasmo-extension", "branch": "main" },
-    "react": { "url": "https://github.com/BFTools3666/bifang-skills-for-react", "branch": "main" },
-    "react-web": { "url": "https://github.com/BFTools3666/bifang-skills-for-react-web", "branch": "main" },
-    "rust": { "url": "https://github.com/BFTools3666/bifang-skills-for-rust", "branch": "main" },
-    "tauri": { "url": "https://github.com/BFTools3666/bifang-skills-for-tauri", "branch": "main" }
+    "go-server": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-go-server",
+      "branch": "main",
+      "title": "Go Server",
+      "summary": "Go + Gin 后端服务、GORM/SQLite 持久化、REST/GraphQL 与多平台打包。",
+      "keywords": ["Go", "Gin", "后端服务", "REST API", "GraphQL", "SQLite", "MySQL", "PostgreSQL"],
+      "creation": {
+        "order": 5,
+        "adapter": "go-server.adapter",
+        "label": "Go 后端服务",
+        "description": "创建向网页、客户端或其他系统提供 API 的服务。",
+        "memberSuffix": "server",
+        "workspaceLayout": "flat",
+        "workspaceRole": "backend",
+        "directions": [{ "direction": "server", "label": "Go Server", "selection": "go-server.adapter" }]
+      }
+    },
+    "nsh": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-nsh",
+      "branch": "main",
+      "title": "NSH",
+      "summary": "Native Shell Mixed 全端应用，按需启用桌面、移动、Web 或终端界面与共享 Rust Core。",
+      "keywords": ["NSH", "Native Shell", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端"],
+      "creation": {
+        "order": 2,
+        "adapter": "nsh.adapter",
+        "label": "NSH 全端应用",
+        "description": "在同一个项目中按需启用桌面、移动、Web 或终端界面。",
+        "memberSuffix": "nsh",
+        "workspaceLayout": "nested",
+        "conflicts": ["tauri.adapter"],
+        "directions": [
+          { "direction": "desktop", "label": "Native Shell（NSH）", "selection": "nsh.desktop" },
+          { "direction": "mobile", "label": "Native Shell（NSH）", "selection": "nsh.mobile" },
+          { "direction": "web", "label": "Native Shell（NSH）", "selection": "nsh.web" },
+          { "direction": "terminal", "label": "Native Shell（NSH）", "selection": "nsh.tui" }
+        ]
+      }
+    },
+    "plasmo-extension": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-plasmo-extension",
+      "branch": "main",
+      "title": "Plasmo Extension",
+      "summary": "Chrome MV3 与 Firefox MV2 浏览器扩展、React popup/options 与扩展存储。",
+      "keywords": ["Plasmo", "浏览器扩展", "Web Extension", "Chrome MV3", "Firefox MV2", "popup", "options"],
+      "creation": {
+        "order": 4,
+        "adapter": "plasmo-extension.adapter",
+        "label": "Plasmo 浏览器扩展",
+        "description": "创建运行在 Chrome 或 Firefox 中的浏览器扩展。",
+        "memberSuffix": "extension",
+        "workspaceLayout": "flat",
+        "directions": [{ "direction": "extension", "label": "Plasmo", "selection": "plasmo-extension.adapter" }]
+      }
+    },
+    "react": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-react",
+      "branch": "main",
+      "title": "共用 React 标准",
+      "summary": "跨宿主 React 组件基线、API 契约、HTTP 接线、身份会话、访问控制、存储、事件流与国际化。",
+      "keywords": ["React", "HTTP", "API 契约", "身份会话", "权限控制", "浏览器存储", "SSE", "i18n"]
+    },
+    "react-web": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-react-web",
+      "branch": "main",
+      "title": "React Web",
+      "summary": "React + Vite + Mantine Web 应用、路由主题、列表页与静态构建。",
+      "keywords": ["React Web", "Vite", "Mantine", "网站", "管理后台", "Web 前端", "列表页"],
+      "creation": {
+        "order": 3,
+        "adapter": "react-web.adapter",
+        "label": "React Web",
+        "description": "创建通过浏览器访问的网站、管理后台或其他 Web 应用。",
+        "memberSuffix": "web",
+        "workspaceLayout": "flat",
+        "directions": [{ "direction": "web", "label": "React Web", "selection": "react-web.adapter" }]
+      }
+    },
+    "rust": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-rust",
+      "branch": "main",
+      "title": "共用 Rust 标准",
+      "summary": "BeautifulRust 写法规范、Cargo 工作区、依赖准入、文件与进程契约、代码审查与 Rust 迁移。",
+      "keywords": ["Rust", "Cargo", "BeautifulRust", "Core", "rust-anything", "代码审查", "迁移"]
+    },
+    "tauri": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-tauri",
+      "branch": "main",
+      "title": "Tauri",
+      "summary": "Tauri 2 + Rust Core + React WebView 跨平台桌面应用与本机安装包。",
+      "keywords": ["Tauri", "Tauri 2", "桌面应用", "WebView", "IPC", "托盘", "深链接", "DMG", "NSIS"],
+      "creation": {
+        "order": 1,
+        "adapter": "tauri.adapter",
+        "label": "Tauri 桌面应用",
+        "description": "创建可安装在 macOS、Windows 或 Linux 上的桌面软件。",
+        "memberSuffix": "tauri",
+        "workspaceLayout": "nested",
+        "conflicts": ["nsh.adapter"],
+        "directions": [{ "direction": "desktop", "label": "Tauri", "selection": "tauri.adapter" }]
+      }
+    }
   },
   "roles": [
     {
@@ -75,6 +170,7 @@
         {
           "id": "ui.foundation",
           "title": "跨框架界面基座与数据网格",
+          "keywords": ["UI 规范", "设计基座", "主题", "数据网格", "可访问性"],
           "phase": "prepare",
           "skill": ".agents/skills/bifang-ui-foundation/SKILL.md"
         },
@@ -89,12 +185,14 @@
         {
           "id": "ui.identity",
           "title": "共用 Logo、应用身份与图标生成",
+          "keywords": ["Logo", "图标生成", "PNG", "ICO", "ICNS", "应用身份"],
           "phase": "prepare",
           "skill": ".agents/skills/bifang-ui-identity/SKILL.md"
         },
         {
           "id": "ui.brand-support",
           "title": "双语品牌与本地支持页资产",
+          "keywords": ["品牌资料", "关于页", "赞助页", "brandSupportRoot", "bifang"],
           "phase": "prepare",
           "skill": ".agents/skills/bifang-ui-brand-support/SKILL.md"
         }

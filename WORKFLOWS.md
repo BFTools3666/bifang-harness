@@ -29,25 +29,23 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 ## 项目创建
 
-1. 用户说「创建项目」时，从 `form create --workspace-members` 开始，新建一个包含所选成员的 Workspace。用户指定已有下游 Workspace，或继续之前已为同一请求创建 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的答案。仅在用户明确要求创建空 Workspace 时，用 `form workspace` 和 `create --empty-workspace`。名称尚未确认时问「您要创建的项目名称叫什么？」。保留用户提供的展示名，用户只给中文名时主动译为英文，沿用已提供的英文名。单独确认保存位置。新建 Workspace 选择已有项目之外的最终目录，追加成员选择 Harness 源码工程之外的已有下游 Workspace。路径各级目录均不得含中文。
-2. 根据英文名拟定 `snake_case` 项目标识作为成员命名前缀，沿用已有的有效标识。补译缺失的展示名，在最终汇总中核对双语名称及项目标识。确认负责人后，用 `--phase capabilities` 一次展示 Harness 当前可创建的开发能力，说明每项能创建什么，让用户一次选择一项或多项，并复用已有明确选择。用户询问可提供哪些功能时，直接展示这份能力清单。互斥约束按单个成员检查，Tauri 与 NSH 可在同一 Workspace 分别创建。
-3. 对所选包和能力分别去重。用 `packs sync` 重复传 `--pack` 同步各包及前置包。将返回的缓存路径传给 `--cache-dir`，按成员用 `load` 读取 Skill。用完整选择及 `--workspace-members` 读取创建表单。展示各端可用的起步能力，收齐适用的平台和适配设置，复用用户主动提供的用途及需求。
-4. 用 `--phase logo` 进入 `ui.identity`。以已确认的双语名称、设计规划和用户提供的信息为依据，分别生成三张不同的正方形 PNG，按 `candidate-1` 至 `candidate-3` 的顺序在同一轮展示原图。用户选择一张或要求重新生成。包括 Go 服务在内的实际成员共用本批选中的母版。图像生成能力不可用时，等待恢复后才进入汇总。创建空 Workspace 跳过 Logo 阶段。
-5. 用户选定 Logo 后，用 `--phase review` 生成一份创建请求。`adapterPlatforms` 按包 ID 记录各成员的平台，`logoCandidates` 按编号记录三张图片路径，`logoMaster` 记录选中的同一路径。把选择和 Workspace 目录传给 `create --workspace-members` 或 `add --workspace-members` 核对。以「创建项目」为标题向用户展示完整汇总、Workspace 路径和各成员的实际目录。用户确认后，用命令返回的 Workspace 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。
-6. 六个角色和适用的 Harness 工程规则随各成员的能力计划安装。新 Workspace 提供统一 Git、开发、调试和测试入口。应用后核对各端的实际入口、选中母版的摘要、根层成员目录和 `workspace.json` 的成员登记。业务核心和业务测试用语言原生库放在根 `framework/`，应用通过依赖声明中的相对路径引用。项目设置、版本和接口以各成员自身配置为准。
-7. 在 `dev` 用 `verify` 验证接线，再从 Workspace 根用 `finalize --project <ID>` 提交所选成员的初始化基线。一次登记多个新成员时同批指定尚未提交登记的成员。已有测试和宿主证据可用 `verify --snapshot` 绑定源码后附上。
+1. 产品经理按 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) 启动 `form create --workspace-members`（新建 Workspace）或 `form add --workspace-members`（追加已有 Workspace），按单问制先确认展示名（名称尚未确认时问「您要创建的项目名称叫什么？」）、外部不含中文的保存位置、负责人及 `--phase capabilities` 多选开发能力；仅用户明确要求空 Workspace 时走 `form workspace` 与 `create --empty-workspace`（初始化空根 Git 仓库，首个提交在追加成员并 `finalize` 后建立，跳过 Logo）。
+2. 对所选包去重后执行 `packs sync --pack <包 ID>`，按成员 `load` Skill 并读取 `--workspace-members --phase details` 补齐各端目标、平台与适配参数；互斥约束按单个成员检查，同一 Workspace 可同时创建 Tauri 和 NSH。
+3. 设计人员通过 `--phase logo` 与 `ui.identity` 同轮展示三张正方形 PNG 候选供用户选定或重做；图像生成不可用或用户未选定时停在 Logo 阶段。
+4. 项目经理通过 `--phase review` 生成创建请求，运行 `create --workspace-members` 或 `add --workspace-members` 预览校验（全量适配器在预览期校验选项、URL 与平台），以「创建项目」向用户展示完整汇总、Workspace 路径与各成员实际路径；获用户明确确认后，将返回的绝对路径作为 `--root` 加 `--apply` 执行创建，并核对根层成员目录、入口、Logo 摘要与 `workspace.json` 登记。
+5. 开发人员接手已创建的成员（业务核心与业务测试放在根 `framework/`），在 `dev` 阶段用 `verify` 校验接线，再通过 `finalize --root <Workspace> --project <ID>` 提交初始化基线；已有测试或宿主证据可通过 `verify --snapshot` 绑定源码后附上，`dev` 阶段允许延后单测与宿主验收。
 
 ## 按需安装与工程层升级
 
-下游升级用 `upgrade`，首次接入既有项目用 `upgrade --adopt`。独立项目整体下移成为 Workspace 成员，原路径作为 Workspace 入口。已有成员按原目录升级。项目经理核对扫描证据、迁移路径、Git 状态、能力选择、业务库拆分与文件变更，把 Plan 提交给用户确认。已有项目可先接入工作流和适用的 Skill。追加能力用 `--select` 或 `--selection`，业务库迁移用 `--framework-plan`。收到该版 Plan 的确认后按摘要应用。
+下游升级用 `upgrade`，首次接入既有项目用 `upgrade --adopt`。追加可选能力用 `--select` 或 `--selection`，移除不再需要的可选能力用 `--deselect`（核心适配器及仍被依赖的能力不可移除），业务库迁移用 `--framework-plan`。独立项目整体下移成为 Workspace 成员，原路径作为 Workspace 入口；已有成员按原目录升级。
 
-开发人员从 `verification` 核对清单、Skill 与打包表单入口、适配器接线和共享库引用。校验失败时 Harness 回退本次目录和文件改动，项目经理按失败项安排修正。产品验证沿用当前阶段。新建项目按项目创建流程评审，Harness 源码维护按本仓入口评审。步骤见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。
+项目经理核对扫描证据、迁移路径、Git 状态、能力增删、业务库拆分与文件变更，把 Markdown/JSON Plan 提交给用户确认，收到确认后按摘要执行 `--apply`。开发人员从 `verification` 核对清单、Skill 与打包表单入口、适配器接线和共享库引用；首次通过 `upgrade --adopt` 接入的成员在核对完成后由开发人员执行 `finalize` 建立或纳入基线。校验失败时 Harness 回退本次目录和文件改动，项目经理按失败项安排修正。步骤见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。
 
 ## 日常变更
 
-1. 通过 `scope --root <Workspace> --project <ID>` 确认本轮成员，跨项目变更重复传入 `--project`。按评审与迭代流程准备并确认本轮材料。沿用成员的正常运行入口、约束及现有用户修改。
-2. 用 `load --root <Workspace> --project <ID> --role developer` 为所选成员加载已确认的 Skill。需要聚焦时用 `--focus` 取当次入口及其前置。追加能力时走对应成员的 `upgrade`。共享库变更按实际消费方确定项目范围。
-3. `dev` 可延后单元测试和宿主验收，交接时写明待验证项。进入 `test` 时用 Harness `test` 对所选成员执行单元测试。需要推送时按 Git 工作流预览并应用。长期决策和已经验证的用户可感知变化按 `workflow.records` 记录。
+1. 项目经理与开发人员通过 `scope --root <Workspace> --project <ID>` 确认本轮成员，跨项目变更重复传入 `--project`，共享库变更按实际消费方确定范围；按评审与迭代流程确认本轮 Plan、原型与接口合同。
+2. 开发人员用 `load --root <Workspace> --project <ID> --role developer [--focus <能力 ID>]` 按需加载已确认的 Skill 完成实施，沿用成员正常运行入口与现有用户修改；需要调整能力时由项目经理走对应成员的 `upgrade`。
+3. `dev` 可延后单元测试和宿主验收，交接时写明待验证项。进入 `test` 或下游分支 `push` 前，开发人员须通过 `harness.mjs test` 跑通非空单元测试；进入正式验收或发布门禁时交由测试人员执行验收并输出报告。长期决策和已验证的用户可感知变化由项目经理按 `workflow.records` 记录。
 
 ## 专项验证
 
@@ -55,9 +53,9 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 ## 交付
 
-从 `form release` 读取 `beta` 或 `release` 的字段，对当次 E2E 和语义审查分别确认，并记录已有证据、原因与风险。用 `form package` 核对适用目标。更新版本及镜像后，用 `version --stage <阶段> --expect <版本>` 复核，从干净的源码分支用 `release` 冻结门禁选择、双语更新日志和后续动作。仅本地发布时，先执行单元测试和已选 E2E，再提交发布元数据和创建标签。
-
-预览并应用 `ship` 时，Harness 复核标签和摘要，运行单元测试。推送动作在已选 E2E 完成后更新显式选定的远端并复读引用。打包动作通过 `nextRole: operations` 交给运维，构建完成后执行已选制品 E2E，再核对和收集。表单指向项目入口时，按该次发布规则完成单元测试，在已发布的源码上调用包内指南，并在交付前完成已选门禁。
+1. 项目经理从 `form release --root <Workspace> --project <ID>` 读取 `beta` 或 `release` 字段，对当次 E2E 与语义审查分别确认，并结合 `form package` 核对适用目标。测试人员负责执行单元测试、手工/补充 E2E 及语义审查并产出绑定源码提交的审查证据。
+2. 更新版本及镜像后，项目经理用 `version --root <Workspace> --project <ID> --stage <阶段> --expect <版本>` 复核，在干净源码分支上预览并应用 `release`，冻结门禁选择、双语更新日志和后续动作并创建本地标签。当 `after.action === "none"` 时，在打标签前完成单元测试和已选 E2E（若目标属于 `project` 打包工作流，此时尚未产出制品，依赖制品的 E2E 须在调用包内项目打包入口后补验）。
+3. 当 `after.action === "package"` 时，`release --apply` 返回 `nextRole: operations` 交接运维人员；运维预览并应用 `ship`，由 Harness 复核标签、摘要、共享库并执行单元测试、端打包命令及已选制品 E2E，再按端指南核对与收集制品。当 `after.action === "push"` 时，项目经理（或授权执行人）预览并应用 `ship`，在单元测试和已选 E2E 通过后推送渠道分支与标签并复读远端引用。表单指向 `project` 入口时，由运维在已发布源码上按包内指南打包并在交付前完成已选门禁。
 
 ## 交接
 

@@ -234,7 +234,7 @@ export async function shipRelease({ catalog, values }) {
   if (collectArtifacts !== undefined && typeof collectArtifacts !== 'function') {
     throw new Error(routes.capability + ' 的 collectArtifacts 应为函数');
   }
-  return driver.withLock(() => {
+  return driver.withLock(async () => {
     const verifySource = () => {
       const now = inspectSource();
       if (now.head !== position.head || now.tagged !== position.head) throw new Error('发布引用发生变化');
@@ -254,7 +254,7 @@ export async function shipRelease({ catalog, values }) {
     verifySource();
     const artifact = routes.artifact ?? routes.output;
     const artifacts = collectArtifacts
-      ? collectArtifacts({ route: routes, stdout, stderr })
+      ? await collectArtifacts({ route: routes, stdout, stderr })
       : routes.artifacts ?? (typeof artifact === 'string' ? [artifact] : []);
     if (!Array.isArray(artifacts) || artifacts.some(file => typeof file !== 'string' || !file)) {
       throw new Error(routes.capability + ' 返回了无效的制品路径');

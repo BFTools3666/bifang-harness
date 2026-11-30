@@ -193,7 +193,10 @@ export function librarySnapshot(directory, { pathDependency = false } = {}) {
     const file = path.join(directory, relative);
     if (stat.isSymbolicLink()) {
       const link = fs.readlinkSync(file);
-      if (localReference(link).absolute || !relativeInside(directory, fs.realpathSync(file))) {
+      let resolved;
+      try { resolved = fs.realpathSync(file); }
+      catch { throw new Error('framework 库包含失效的符号链接：' + relative); }
+      if (localReference(link).absolute || !relativeInside(directory, resolved)) {
         throw new Error('framework 库包含指向外部的链接：' + relative);
       }
       files.push({ path: relative, link });

@@ -84,6 +84,26 @@ function verifyCheckout(directory, source) {
   }
 }
 
+function resolveSnapshot(cache, sources) {
+  const exact = snapshotDir(cache, sources);
+  if (fs.existsSync(exact)) {
+    for (const source of sources) verifyCheckout(exact, source);
+    return exact;
+  }
+  const snapshotsRoot = ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots');
+  if (!fs.existsSync(snapshotsRoot)) return null;
+  for (const entry of fs.readdirSync(snapshotsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const candidate = path.join(snapshotsRoot, entry.name);
+    if (!sources.every(source => fs.existsSync(path.join(candidate, packDir(source.id))))) continue;
+    try {
+      for (const source of sources) verifyCheckout(candidate, source);
+      return candidate;
+    } catch { /* ignore mismatched snapshot */ }
+  }
+  return null;
+}
+
 export function openPackCatalog(cache, registry, pins) {
   const scope = cacheScope(cache);
   const requested = pins ?? currentSources(cache);
@@ -92,12 +112,11 @@ export function openPackCatalog(cache, registry, pins) {
   if (pins === undefined && scope && !checkedPackIds(registry, scope.ids).every(id => sources.some(source => source.id === id))) {
     throw new Error('定向能力包版本清单不完整，请运行 packs sync');
   }
-  const directory = snapshotDir(cache, sources);
-  if (!fs.existsSync(directory)) {
+  const directory = resolveSnapshot(cache, sources);
+  if (!directory) {
     throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>'
       : '已登记的能力包缓存缺失，请运行 packs sync');
   }
-  for (const source of sources) verifyCheckout(directory, source);
   return readCatalog(directory, sources);
 }
 
@@ -106,7 +125,9 @@ export async function packStatus(cache, registry, pins) {
   const current = pins === undefined ? currentSources(cache) : undefined;
   const cached = current && fs.existsSync(snapshotDir(cache, current)) ? current : [];
   const installed = new Map((pins ?? cached).map(source => [source.id, source]));
-  const tracked = scope ? new Set((pins ?? current)?.map(source => source.id) ?? checkedPackIds(registry, scope.ids)) : undefined;
+  const tracked = pins
+    ? new Set(pins.map(source => source.id))
+    : scope ? new Set(current?.map(source => source.id) ?? checkedPackIds(registry, scope.ids)) : undefined;
   return checkPackStatus(tracked ? registry.filter(source => tracked.has(source.id)) : registry, installed);
 }
 
@@ -128,8 +149,33 @@ async function checkPackStatus(sources, installed = new Map()) {
   }));
 }
 
-async function fetchPack(stage, source) {
+function findCachedCheckout(snapshotsRoot, source) {
+  if (!fs.existsSync(snapshotsRoot)) return null;
+  for (const entry of fs.readdirSync(snapshotsRoot, { withFileTypes: true })) {
+    if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
+    const candidate = path.join(snapshotsRoot, entry.name);
+    const cwd = path.join(candidate, packDir(source.id));
+    if (!fs.existsSync(cwd)) continue;
+    try {
+      verifyCheckout(candidate, source);
+      return cwd;
+    } catch { /* ignore mismatched or dirty snapshot */ }
+  }
+  return null;
+}
+
+async function fetchPack(stage, source, snapshotsRoot) {
   const directory = path.join(stage, packDir(source.id));
+  const existing = snapshotsRoot && findCachedCheckout(snapshotsRoot, source);
+  if (existing) {
+    try {
+      fs.cpSync(existing, directory, { recursive: true, verbatimSymlinks: true });
+      verifyCheckout(stage, source);
+      return;
+    } catch {
+      fs.rmSync(directory, { recursive: true, force: true });
+    }
+  }
   try {
     await runGit('git', ['init', '--quiet', directory], gitOptions);
     const args = ['-C', directory, '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=' + path.join(directory, '.git', 'disabled-hooks')];
@@ -148,8 +194,8 @@ function validateSnapshot(directory, sources) {
   orderCapabilities(catalog, catalog.capabilities.keys());
 }
 
-async function fetchPacks(stage, sources) {
-  const results = await Promise.allSettled(sources.map(source => fetchPack(stage, source)));
+async function fetchPacks(stage, sources, snapshotsRoot) {
+  const results = await Promise.allSettled(sources.map(source => fetchPack(stage, source, snapshotsRoot)));
   const failure = results.find(result => result.status === 'rejected');
   if (failure) throw failure.reason;
 }
@@ -178,9 +224,10 @@ async function cacheSnapshot(cache, sources) {
     validateSnapshot(directory, sources);
     return;
   }
+  const snapshotsRoot = ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots');
   const stage = incomingSnapshot(cache);
   try {
-    await fetchPacks(stage, sources);
+    await fetchPacks(stage, sources, snapshotsRoot);
     publishSnapshot(stage, directory, sources);
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
@@ -225,12 +272,13 @@ async function syncSelectedPacks(cache, registry, ids) {
   const registered = new Map(registry.map(source => [source.id, source]));
   let pending = checkedPackIds(registry, ids);
   let sources = [];
+  const snapshotsRoot = ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots');
   const stage = incomingSnapshot(cache);
   try {
     // Creation-form choices may mention other packs that the user can opt into later.
     while (pending.length) {
       const next = await remoteSources(pending.map(id => registered.get(id)));
-      await fetchPacks(stage, next);
+      await fetchPacks(stage, next, snapshotsRoot);
       sources = checkedSources(registry, [...sources, ...next]);
       pending = missingDependencies(readCatalog(stage, sources), registered);
     }
