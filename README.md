@@ -231,7 +231,7 @@ node scripts/harness.mjs test --root /path/to/quick-start \
   --project quick_start_billing_server --project quick_start_portal_web
 ```
 
-涉及共享库时，将实际受影响的消费方列入本轮。用同一组项目 ID 生成 Plan、ADR 和 ChangeLog。记录保存在 Workspace 根 `docs/work_plan/`、`docs/adr/` 和 `docs/changelog/` 下。每个成员的双语发版记录由 `release` 生成。 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md)
+涉及共享库时，将实际受影响的消费方列入本轮。用同一组项目 ID 生成 Plan、ADR 和 ChangeLog。记录保存在 Workspace 根 `docs/work_plan/`、`docs/adr/` 和 `docs/changelog/` 下，文件名自动带 `-YYYYMMDDHHmmss` 时间后缀。每个成员的双语发版记录由 `release` 生成。 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md)
 
 在 Workspace 根查看清单并启动。
 
@@ -267,7 +267,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `form create --workspace-members [--phase <阶段>] [--select <能力 ID>]` | 读取新建 Workspace 与其成员的基础、开发能力、详情、Logo 或汇总表单 |
 | `form add --workspace-members [--phase <阶段>] [--select <能力 ID>]` | 读取向已有 Workspace 追加根级成员的对应表单 |
 | `scope --root <Workspace> --project <ID>` | 确认本轮一个或多个项目 |
-| `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON>` | 为本轮项目预览工程记录，加 `--apply` 创建 |
+| `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>]` | 为本轮项目预览带时间戳后缀的工程记录，加 `--apply` 创建 |
 | `form release --root <项目根>` | 读取发布阶段、门禁选择、后续动作及适用的 `ship` 目标 |
 | `form package --root <项目根>` | 读取已选端的打包目标和核对项 |
 | `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本，核对成员内各适配器的版本 |

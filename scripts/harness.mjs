@@ -32,7 +32,7 @@ const workspaceScope = { ...project, project: multiple };
 const rolePlan = { ...choice, ...workspaceScope, focus: multiple, role: string };
 const commands = {
   scope: workspaceScope,
-  record: { ...workspaceScope, request: string, apply: { type: 'boolean' } },
+  record: { ...workspaceScope, request: string, timestamp: string, apply: { type: 'boolean' } },
   map: { format: string },
   discover: { ...workspaceScope, query: string, pack: string, phase: string },
   select: { select: multiple, out: string },
@@ -53,7 +53,7 @@ const commands = {
 };
 const help = `用法
   node scripts/harness.mjs scope --root <Workspace> --project <ID> [--project <ID> ...]
-  node scripts/harness.mjs record <plan|adr|changelog> --root <Workspace> --project <ID> [--project <ID> ...] --request <JSON> [--apply]
+  node scripts/harness.mjs record <plan|adr|changelog> --root <Workspace> --project <ID> [--project <ID> ...] --request <JSON> [--timestamp <YYYYMMDDHHmmss>] [--apply]
   node scripts/harness.mjs packs status [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs sync [--pack <包 ID> ...] [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs restore --root <项目根> [--project <ID>]
@@ -234,7 +234,7 @@ async function run([command, ...args]) {
   if (command === 'scope' || command === 'record' || values.project) {
     const workspace = projectRoot(values.root);
     if (command === 'record') return json(writeWorkspaceRecord({ root: workspace, kind: stage,
-      projects: values.project, request: values.request, apply: values.apply }));
+      projects: values.project, request: values.request, timestamp: values.timestamp, apply: values.apply }));
     const targets = resolveWorkspaceProjects(workspace, values.project);
     if (command === 'scope') return json({ workspace, projects: targets });
     const { manifest } = workspaceAt(workspace) ?? {};

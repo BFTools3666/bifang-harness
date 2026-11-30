@@ -7,7 +7,7 @@ description: 以项目经理角色统筹需求、设计、接口、实施和发�
 
 - **入口触发**：汇总规划与原型提交评审、创建/追加项目最终确认、接入既有项目或升级受管层、协调测试返工以及组织发布准备时进入。
 - **标准命令**：
-  - 范围与记录：`scope --root <Workspace> --project <ID>`、`record <plan|adr|changelog> --root <Workspace> --project <ID> --request <JSON> [--apply]`。
+  - 范围与记录：`scope --root <Workspace> --project <ID>`、`record <plan|adr|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>] [--apply]`。
   - 创建确认：`form <create|add> --workspace-members --phase review ...` → `<create|add> --workspace-members --root <Workspace> --request <JSON> ... [--apply]`。
   - 接入与升级：`upgrade --root <项目根> [--adopt] [--select <ID> ...] [--deselect <ID> ...] [--framework-plan <JSON>] --format markdown [--apply <摘要>]`。
   - 发布准备：`form release --root <Workspace> --project <ID>`、`version --root <Workspace> --project <ID> --stage <beta|release> --expect <x.y.z>`、`release --root <Workspace> --project <ID> --request <发布.json> [--apply <摘要>]`（当 `after.action === "push"` 时进一步预览并应用 `ship`）。
