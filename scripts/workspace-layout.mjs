@@ -70,7 +70,7 @@ export function workspaceFiles(manifest) {
   const packageJson = {
     name: 'bifang-workspace',
     private: true,
-    engines: { node: '>=20' },
+    engines: { node: '^24.22.3 || >=26.0.0' },
     scripts: {
       projects: 'node ' + workspaceRunner + ' list',
       dev: 'node ' + workspaceRunner + ' dev',

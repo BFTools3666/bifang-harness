@@ -77,7 +77,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 ## 查看、选择和加载
 
-需要 Node.js 20 或更新版本和 Git。在 Harness 目录执行。
+需要 Node.js 24 LTS（`^24.22.3 || >=26.0.0`）和 Git。在 Harness 目录执行。
 
 ```sh
 node scripts/harness.mjs map
@@ -337,7 +337,7 @@ Markdown 与默认 JSON 使用同一个 Plan 摘要。摘要绑定迁移路径�
 
 ### React Web、Plasmo Extension 与 Go Server
 
-可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`go-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。前端使用 Node.js 24 或更新版本，各自持有 `package.json` 和锁文件。服务使用 Go 1.27 或更新版本。
+可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`go-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。前端使用 Node.js 24 LTS（`^24.22.3 || >=26.0.0`）与 TypeScript 6.0.3，各自持有 `package.json` 和锁文件。服务使用 Go 1.27 或更新版本。
 
 例如，向已有 Workspace 追加 Web 和 Go 时，用 `packs sync --pack react-web --pack go-server` 同步对应能力包，把返回的 `cache` 路径赋给 `pack_cache`。读取详情后按 Logo 阶段生成并展示三张候选，取得选择后再提交创建请求。
 
