@@ -179,9 +179,9 @@ export function checkInstalledSkills(project, layer, plan, roles) {
   return active;
 }
 
-export async function installLayer(project, bundle, expected, verify) {
+export async function installLayer(project, bundle, expected, verify, recheck) {
   const target = ordinaryPath(project, layerPath);
-  fs.mkdirSync(path.dirname(target), { recursive: true });
+  const directory = fs.mkdirSync(path.dirname(target), { recursive: true });
   const lock = ordinaryPath(project, writeLockPath);
   fs.mkdirSync(lock);
   const staged = path.join(lock, 'next');
@@ -204,6 +204,7 @@ export async function installLayer(project, bundle, expected, verify) {
       writeTree(staged, bundle.files);
     }
     if ((readLayerContents(project)?.sha256 ?? null) !== expected) throw new Error('受管层在规划后发生变化，请重做预览');
+    recheck?.();
     if (!changed) return await verifyInstallation();
     if (expected) fs.renameSync(target, backup);
     let installed = false;
@@ -213,7 +214,10 @@ export async function installLayer(project, bundle, expected, verify) {
       return await verifyInstallation();
     } catch (error) {
       try {
-        if (installed) fs.renameSync(target, staged);
+        if (installed) {
+          installedLayer();
+          fs.renameSync(target, staged);
+        }
         if (expected) fs.renameSync(backup, target);
       } catch (rollback) {
         keepBackup = true;
@@ -226,6 +230,12 @@ export async function installLayer(project, bundle, expected, verify) {
       throw error;
     }
   } finally {
-    if (!keepBackup) fs.rmSync(lock, { recursive: true, force: true });
+    if (!keepBackup) {
+      fs.rmSync(lock, { recursive: true, force: true });
+      if (directory && !fs.existsSync(target)) {
+        try { fs.rmdirSync(directory); }
+        catch (error) { if (!['ENOENT', 'ENOTEMPTY', 'EEXIST'].includes(error.code)) throw error; }
+      }
+    }
   }
 }

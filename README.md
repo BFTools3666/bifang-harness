@@ -46,7 +46,7 @@ node scripts/harness.mjs load --role developer --select react-web.adapter --sele
 | 能力 | Harness 维护 | 项目与适配器提供 |
 | --- | --- | --- |
 | `workflow.forms` | 创建和发布字段顺序、请求校验、打包目标的路由规则 | 已选能力、适配参数、目标选项及适用性检查 |
-| `workflow.workspace` | 初始化外层、追加子项目、生成目录清单与统一开发入口 | 各子项目的用途、实际技术栈及开发命令 |
+| `workflow.workspace` | 创建 Workspace、追加子项目，或为既有项目接入与下游升级生成 Plan | 各项目的用途、技术栈、开发入口及已确认的接入范围 |
 | `workflow.stages` | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
 | `workflow.version` | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
 | `git.commits`、`git.release` | 独立仓库、提交模板、基线、发布分支、标签和远端引用复核 | 实际仓库状态、已确认分支和发布后动作 |
@@ -99,14 +99,16 @@ node scripts/harness.mjs upgrade --root /path/to/project
 
 ## Workspace 创建与追加
 
-Workspace 从一个空目录开始。外层的 `workspace.json` 登记每个子项目的目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本。NSH、Tauri、Web、扩展和服务都可以放在独立子目录，同一技术可以用于多个独立项目。每个子项目的当前能力选择以其 `.harness/bifang/capabilities.json` 为准。
+Workspace 从一个空目录开始。外层的 `workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展和服务各自位于独立子目录，同一技术可以用于多个独立项目。每个子项目的当前能力选择以其 `.harness/bifang/capabilities.json` 为准。
+
+子项目和 `framework/` 库统一按 `{项目名}-{类型}-{其他附加}` 命名。每套 Workspace 使用自己的下游项目名作为前缀。类型取实际宿主或库类型，附加部分用来标明用途。例如，`quick-start` 可以有 `quick-start-tauri-desktop` 和 `framework/quick-start-node-rules`，`billing-suite` 可以有 `billing-suite-go-server-api`。创建表单的 `projectId` 使用对应的 `snake_case` 形式。
 
 ```sh
-node scripts/harness.mjs create --root /path/to/product_workspace --apply
+node scripts/harness.mjs create --root /path/to/quick-start --apply
 node scripts/harness.mjs form add --select go-server.adapter
-node scripts/harness.mjs add --root /path/to/product_workspace --request /path/to/billing_api.json \
+node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/billing_api.json \
   --select go-server.adapter --apply
-node scripts/harness.mjs add --root /path/to/product_workspace --request /path/to/infra_api.json \
+node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/infra_api.json \
   --select go-server.adapter --apply
 ```
 
@@ -114,7 +116,7 @@ node scripts/harness.mjs add --root /path/to/product_workspace --request /path/t
 
 ```json
 {
-  "projectId": "billing_api",
+  "projectId": "quick_start_go_server_billing",
   "nameZh": "账单服务",
   "nameEn": "Billing API",
   "owner": "Sample Team",
@@ -129,13 +131,27 @@ node scripts/harness.mjs add --root /path/to/product_workspace --request /path/t
 
 ```sh
 pnpm run projects
-pnpm run dev billing_api
-pnpm run debug nsh_desktop
-pnpm run dev tauri_desktop
-pnpm run test billing_api
+pnpm run dev quick_start_go_server_billing
+pnpm run debug quick_start_nsh_desktop
+pnpm run dev quick_start_tauri_desktop
+pnpm run test quick_start_go_server_billing
 ```
 
-单个子项目有多个开发入口时，通过 `pnpm run projects` 查看入口 ID，再传入 `pnpm run dev <项目 ID> <入口 ID>`。`debug` 沿用该端开发命令并提供 Rust 和 Go 的调试栈输出。各子项目按自身清单准备依赖。并行启动使用各项目的开发端口，例如在支持 POSIX 环境变量赋值的终端运行 `APP_SERVER_PORT=8081 pnpm run dev infra_api`。
+单个子项目有多个开发入口时，通过 `pnpm run projects` 查看入口 ID，再传入 `pnpm run dev <项目 ID> <入口 ID>`。`debug` 沿用该端开发命令并提供 Rust 和 Go 的调试栈输出。各子项目按自身清单准备依赖。并行启动使用各项目的开发端口，例如在支持 POSIX 环境变量赋值的终端运行 `APP_SERVER_PORT=8081 pnpm run dev quick_start_go_server_infra`。
+
+### framework 业务库
+
+各端把领域模型、业务规则、用例、计算逻辑和对应测试放入 `framework/<库名>/`，应用成员实现界面、HTTP、IPC 及平台接线。单项目使用的业务核心也放在这里。共享库使用自己的清单，多个子项目可直接使用同一版本的源码。
+
+以声明该依赖的文件所在目录为基准计算相对路径。下面的例子假设清单位于 Workspace 的直接子项目内。
+
+| 清单 | 本地依赖 |
+| --- | --- |
+| `package.json` | `"@product/quick-start-node-rules": "file:../framework/quick-start-node-rules"` |
+| `Cargo.toml` | `quick-start-rust-rules = { path = "../framework/quick-start-rust-rules" }` |
+| `go.mod` | `require example.test/quick-start-go-rules v0.0.0` 与 `replace example.test/quick-start-go-rules => ../framework/quick-start-go-rules` |
+
+Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。桌面模板的产品 Core API 引用根 `framework/` 的 Rust 实现和单元测试。
 
 ## 下游生命周期
 
@@ -148,11 +164,11 @@ pnpm run test billing_api
 | `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取指定发布阶段的实际版本，检查组合项目一致性 |
 | `create --root <Workspace>` | 预览 Workspace 外层。加 `--apply` 创建 |
 | `add --root <Workspace> --request <子项目.json> --selection <能力.json>` | 预览新成员。加 `--apply` 创建并登记 |
-| `verify --root <项目根>` | 检查受管层和所选适配器。初始化收尾前可加 `--snapshot` 取得源码摘要 |
+| `verify --root <项目根>` | 检查受管层、所选适配器和共享库路径。初始化收尾前可加 `--snapshot` 取得源码摘要 |
 | `finalize --root <项目根> [--evidence <证据.json>]` | 在 `dev` 阶段建立本地 Git 基线。使用 `--apply <sha256>` 应用，可附已有证据 |
 | `test --root <项目根>` | 执行各适配器单元测试，每条已登记的单元测试命令须报告非空通过结果 |
 | `push --root <项目根> --remote <远端名>` | 应用预览时运行单元测试，推送当前工作分支并复读远端引用 |
-| `upgrade --root <项目根> [--select <能力 ID>]` | 按已保存的选择更新工程层，可追加能力。应用后核对安装、Skill 入口和适配器接线 |
+| `upgrade --root <项目根> [--adopt] [--select <能力 ID>]` | 为下游升级或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
 | `release --root <项目根> --request <发布.json>` | 冻结源码、版本、双语更新日志、门禁选择和后续动作，创建本地标签 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选打包或推送。打包由运维调用对应端的能力 |
 
@@ -162,16 +178,37 @@ pnpm run test billing_api
 
 ### 按需安装与升级
 
-`create` 和 `add` 按已确认的选择、前置关系和固定随附能力生成受管层。已有子项目可以更新锁定版本，也可以追加新的 Skill。
+对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Tauri、NSH，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原文件、Git 和本地改动整体进入同名子目录。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)，Harness 源码维护走本仓 [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)。
 
 ```sh
-node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view
-node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view --apply '<预览摘要>'
+node scripts/harness.mjs upgrade --root /path/to/existing_project --adopt --format markdown
+node scripts/harness.mjs upgrade --root /path/to/existing_project --adopt --apply '<用户确认的 Plan 摘要>'
+
+node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view --format markdown
+node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view --apply '<用户确认的 Plan 摘要>'
 ```
 
-`--select` 可重复使用，也可通过 `--selection <能力.json>` 提供新增能力。两者都与子项目已安装的选择合并。首次接入已有工程时，用 `upgrade --adopt --selection <能力.json>` 提供完整选择。所选的宿主及产品设置须已经接好。
+`--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
 
-预览先检查项目是否满足目标适配器的接线合同，并列出文件差异。应用后重新读取整份受管清单与文件摘要，核对已选 Skill、角色和打包表单入口，复查项目中的受管 Node 脚本路径及各适配器接线。结果见 `verification`，即使文件没有变化也会复查。应用后检查失败会恢复原受管层，首次接入失败会撤回新装的工程层。产品的单元测试、运行验收和 E2E 按 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁) 执行。
+Markdown 与默认 JSON 使用同一个 Plan 摘要。摘要绑定迁移路径、Git 状态、扫描证据、能力包版本、共享库源码和文件变更。用同一组选择和摘要应用用户确认的版本。应用回执的 `root` 是子项目的新路径，`migration.workspaceRoot` 是入口。应用失败会回退目录、受管层与本次库变更。进程中断或回退未完成时，保留迁移暂存目录和其中的 `recovery.json`，先按记录定位原项目再重试。
+
+既有业务先按实际职责列出模块、调用方和测试，再随 `--framework-plan <迁移.json>` 提交审阅。标准桌面模板的原版 Core 可由 Harness 自动生成迁移方案。自定义业务按项目评审准备库目录、接线文件和测试。以下请求将已抽取的 Node 包移入共享目录，并更新消费方清单。
+
+```json
+{
+  "schemaVersion": 1,
+  "moves": [{ "from": "packages/billing-rules", "name": "quick-start-node-billing-rules" }],
+  "edits": [
+    {
+      "path": "package.json",
+      "content": "{\"name\":\"quick-start-react-web-billing\",\"dependencies\":{\"@product/quick-start-node-billing-rules\":\"file:../framework/quick-start-node-billing-rules\"}}\n"
+    }
+  ],
+  "tests": ["订单总额和税额的原有用例"]
+}
+```
+
+`from` 和 `edits[].path` 相对于原项目根，`name` 是目标库目录名。文件写入使用完整内容，`null` 表示删除该文件。用 `afterMove: true` 在库移出后向原目录写入薄接口文件。按实际依赖清单填写并同步锁文件。Plan 绑定修改前后的内容摘要和待回归用例。应用后从 `verification` 查看工程接线和引用的共享库。从 Workspace 根运行已登记的开发和测试入口。产品单元测试、运行验收和 E2E 由 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁) 执行。
 
 ### React Web、Plasmo Extension 与 Go Server
 
@@ -228,6 +265,8 @@ Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和
 发布 JSON 包含 `branch`、`channel`、`version`、`date`、`notes`、`gates` 和 `after`。使用实际已提交的版本，日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
 
 `gates.e2e.enabled` 和 `gates.semanticReview.enabled` 均由本次用户决定。两项都选择启用时执行全部发布门禁。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，发布记录保存摘要与结论。执行结果从发布或交付命令的 `verification` 查看。
+
+应用按自己的 Git 仓库发布。发布记录中的 `framework` 字段锁定用到的共享库相对目录、清单版本和源码摘要，包括传递引用。换机器或 CI 构建时，将该提交和对应的共享库源码按同一 Workspace 布局检出，使用 `ship` 复核摘要后交付。
 
 ### 打包指引表单
 

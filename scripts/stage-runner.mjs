@@ -11,7 +11,7 @@ export const stageRunnerName = 'stage-runner.mjs';
 
 export function defaultStageConfiguration(reports) {
   const unit = [];
-  for (const { capability, member } of reports) {
+  for (const { capability, member, frameworkCore } of reports) {
     if (typeof member !== 'string' || !member) continue;
     const cwd = member.split(path.sep).join('/');
     if (capability === 'go-server.adapter') {
@@ -19,6 +19,11 @@ export function defaultStageConfiguration(reports) {
     } else if (capability === 'react-web.adapter' || capability === 'plasmo-extension.adapter') {
       unit.push({ capability, cwd, command: 'pnpm', args: ['run', 'test', '--reporter=json'], reporter: 'vitest-json' });
     } else if (capability === 'tauri.adapter' || capability === 'nsh.adapter') {
+      if (frameworkCore) {
+        unit.push({ capability, cwd: '.', command: 'cargo', args: ['test', '--manifest-path', frameworkCore, '--lib'],
+          reporter: 'cargo' });
+        continue;
+      }
       const suffix = capability === 'tauri.adapter' ? '_gui' : '_nsh';
       if (!cwd.endsWith(suffix)) continue;
       const core = cwd.slice(0, -suffix.length) + '_core';
@@ -169,9 +174,11 @@ export function runE2E(root, configuration, stage, artifacts = []) {
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
     const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-    const creation = JSON.parse(fs.readFileSync(path.join(root, '.harness/creation.json'), 'utf8'));
-    const required = creation.verified.map(item => item.capability);
-    const configuration = stageConfiguration(root, defaultStageConfiguration(creation.verified));
+    const created = path.join(root, '.harness/creation.json');
+    const reports = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile()
+      ? JSON.parse(fs.readFileSync(created, 'utf8')).verified : [];
+    const required = reports.map(item => item.capability);
+    const configuration = stageConfiguration(root, defaultStageConfiguration(reports));
     process.stdout.write(JSON.stringify(runUnitTests(root, configuration, required), null, 2) + '\n');
   } catch (error) {
     process.stderr.write('bifang-test: ' + error.message + '\n');

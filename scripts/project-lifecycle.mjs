@@ -8,22 +8,36 @@ import { scaffoldIcon } from '../.agents/skills/bifang-ui-identity/scripts/icons
 import { readCreateRequest } from './workflow-forms.mjs';
 import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
+import { adoptionScopeIssues, describeUpgrade, recommendAdoption, workspaceWorkflow } from './project-adoption.mjs';
+import { scanProject } from './project-scan.mjs';
+import { checkProjectFramework, parentWorkspace, workspaceAt } from './workspace-layout.mjs';
+import { applyWorkspaceMigration, planWorkspaceMigration } from './workspace-migration.mjs';
+import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
+import { dependencyReferences, inspectFramework, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
+import { applyRustCore, frameworkCoreReports, planRustCore } from './workspace-rust-core.mjs';
 
 const creationPath = '.harness/creation.json';
 
-function projectEntries(plan, operation) {
+function projectEntries(plan, operation, allowWorkflow = false) {
   const entries = plan.steps.filter(step => step.projectEntry);
-  if (!entries.length) throw new Error('请选择一个有项目接线入口的适配器');
+  if (!entries.length && !(allowWorkflow && plan.steps.some(step => step.id === workspaceWorkflow))) {
+    throw new Error('请选择一个有项目接线入口的适配器');
+  }
   for (const entry of entries) {
     if (!entry.hooks[operation]) throw new Error(entry.id + ' 尚无自动 ' + operation + ' 入口');
   }
   return entries;
 }
 
-export async function checkProject(root, plan) {
+async function checkProjectEntry(root, plan, step) {
+  if (!step?.hooks.check) throw new Error('所选能力缺少项目接线检查入口');
+  return { capability: step.id, ...(await (await hook(step, 'check'))({ root, plan })) };
+}
+
+export async function checkProject(root, plan, allowWorkflow = false) {
   const reports = [];
-  for (const step of projectEntries(plan, 'check')) {
-    reports.push({ capability: step.id, ...(await (await hook(step, 'check'))({ root, plan })) });
+  for (const step of projectEntries(plan, 'check', allowWorkflow)) {
+    reports.push(await checkProjectEntry(root, plan, step));
   }
   return reports;
 }
@@ -56,14 +70,14 @@ function checkManagedProjectScripts(root, reports) {
   return verified;
 }
 
-async function verifyInstallation(root, layer, plan, roles) {
+async function verifyInstallation(root, layer, plan, roles, allowWorkflow = false) {
   const skills = checkInstalledSkills(root, layer, plan, roles);
-  const adapters = await checkProject(root, plan);
+  const adapters = await checkProject(root, plan, allowWorkflow);
   const managedScripts = checkManagedProjectScripts(root, adapters);
   return { inventorySha256: layer.sha256, skills, adapters, managedScripts };
 }
 
-function scaffoldFiles(identity, record, root) {
+function scaffoldFiles(identity, record, root, workspace) {
   const files = new Map();
   const put = (file, content) => files.set(file, { bytes: Buffer.from(content) });
   put('README.md', '# ' + identity.nameZh + '\n\n' + identity.nameEn + '\n\n' +
@@ -71,7 +85,8 @@ function scaffoldFiles(identity, record, root) {
     '项目负责人 ' + identity.owner + '\n\n开发入口见 [AGENTS.md](AGENTS.md)。\n');
   put('AGENTS.md', '# 项目入口\n\n先读项目事实和 [角色与工作流程](.harness/bifang/WORKFLOWS.md)，从当前阶段继续。\n' +
     '按 [能力地图](.harness/bifang/SKILLS.md) 读取角色和适用能力的 Skill。' +
-    '项目的四阶段入口见 [阶段配置](.harness/stages.json)，流程见 [阶段 Skill](.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n');
+    '项目的四阶段入口见 [阶段配置](.harness/stages.json)，流程见 [阶段 Skill](.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n' +
+    (workspace ? '\n业务规则和业务测试放在 Workspace 的 [framework/](../framework/)，通过依赖清单中的相对路径接入。\n' : ''));
   put('docs/AGENT_POLICY.md', '---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
     'confirmed_by: "bifang-harness ' + (record.purpose ? 'add' : 'create') + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
     'superpowers: disabled\nuser_owned_tasks: disabled\ntask_worktrees: disabled\n' +
@@ -95,7 +110,7 @@ export function emptyTarget(root) {
   if (entry && (!entry.isDirectory() || fs.readdirSync(root).length)) throw new Error('创建目标必须为空：' + root);
 }
 
-export function assertCreationLocation(root, catalog, harnessRoot) {
+export function assertDownstreamLocation(root, catalog, harnessRoot) {
   if ([harnessRoot, ...catalog.packs.map(pack => pack.root)].some(directory => relativeInside(directory, root) || relativeInside(root, directory))) {
     throw new Error('下游根须位于 Harness 与能力包目录之外');
   }
@@ -104,7 +119,7 @@ export function assertCreationLocation(root, catalog, harnessRoot) {
 export function prepareProject({ catalog, chosen, values, harnessRoot }, workspaceRoot) {
   let root = workspaceRoot === undefined ? projectRoot(values.root, true) : undefined;
   if (root) {
-    assertCreationLocation(root, catalog, harnessRoot);
+    assertDownstreamLocation(root, catalog, harnessRoot);
     emptyTarget(root);
   }
   const plan = planSelection(catalog, chosen);
@@ -113,7 +128,7 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   const { identity, purpose } = readCreateRequest(values.request, plan, workspaceRoot !== undefined);
   if (workspaceRoot !== undefined) {
     root = path.join(workspaceRoot, identity.projectId);
-    assertCreationLocation(root, catalog, harnessRoot);
+    assertDownstreamLocation(root, catalog, harnessRoot);
   }
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
   const initializers = plan.steps.filter(step => step.hooks.initialize);
@@ -124,7 +139,14 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   return { root, plan, identity, purpose, initializers, bundle, roles: catalog.roles, preview };
 }
 
-export async function scaffoldProject(prepared, directory, harnessRoot) {
+function generatedRustCore(root, plan, id) {
+  const selected = plan.steps.find(step => step.id === 'rust.core');
+  if (!selected || !id) return null;
+  const seed = path.join(path.dirname(selected.skill), 'assets/core-workspace/example_tool_core/src/lib.rs');
+  return fs.existsSync(seed) ? planRustCore(root, id, seed) : null;
+}
+
+export async function scaffoldProject(prepared, directory, harnessRoot, workspace) {
   const { identity, purpose, plan, initializers, bundle, roles } = prepared;
   fs.mkdirSync(directory);
   const initialized = [];
@@ -133,13 +155,59 @@ export async function scaffoldProject(prepared, directory, harnessRoot) {
       ...(await (await hook(step, 'initialize'))({ root: directory, identity, plan,
         options: identity.adapterOptions[step.pack] ?? {}, scaffoldIcon })) });
   }
+  const core = workspace && generatedRustCore(directory, plan, identity.projectId);
+  if (core) applyRustCore(directory, workspace, core, []);
   const { adapters: verified } = await installLayer(directory, bundle, null,
     layer => verifyInstallation(directory, layer, plan, roles));
+  const projectChecks = workspace
+    ? frameworkCoreReports(verified, requireFrameworkPaths(inspectFramework(directory, workspace)))
+    : verified;
   const { adapterOptions, ...project } = identity;
   const record = { schemaVersion: 1, createdAt: new Date().toISOString(), project, inventorySha256: bundle.lock.sha256,
-    ...(purpose ? { purpose } : {}), initialized, verified, stage: 'dev', nativeVerification: 'pending' };
-  writeTree(directory, scaffoldFiles(identity, record, harnessRoot));
+    ...(purpose ? { purpose } : {}), initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
+  writeTree(directory, scaffoldFiles(identity, record, harnessRoot, workspace));
   return record;
+}
+
+function stageEdits(root, scan, checks, core) {
+  const afterCore = defaultStageConfiguration(checks.map(report =>
+    core && ['tauri.adapter', 'nsh.adapter'].includes(report.capability)
+      ? { ...report, frameworkCore: '../' + core.to + '/Cargo.toml' } : report));
+  const file = ordinaryPath(root, stageConfigPath);
+  if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+    if (!core) return [];
+    const config = readJson(file);
+    const old = defaultStageConfiguration(checks).test.unit;
+    let changed = false;
+    if (!Array.isArray(config.test?.unit)) return [];
+    config.test.unit = config.test.unit.map(route => {
+      const previous = old.find(item => item.capability === route.capability);
+      const next = afterCore.test.unit.find(item => item.capability === route.capability);
+      if (!previous || next?.command !== 'cargo' || digest(route) !== digest(previous)) return route;
+      changed = true;
+      return next;
+    });
+    return changed ? [{ path: stageConfigPath, content: jsonBytes(config).toString() }] : [];
+  }
+  if (scan.stages) return [];
+  afterCore.test.unit = afterCore.test.unit.filter(route => {
+    if (route.command !== 'pnpm') return true;
+    return scan.projects.some(project => project.directory === route.cwd && project.packageManager === 'pnpm' &&
+      project.scripts.some(script => script.name === 'test' && script.reporter === 'vitest-json'));
+  });
+  return afterCore.test.unit.length ? [{ path: stageConfigPath, content: jsonBytes(afterCore).toString() }] : [];
+}
+
+function summarizeCandidates(scan, core, changes) {
+  const planned = new Set([...changes.libraries.map(library => library.from), core?.from]);
+  const candidates = scan.projects.filter(project => project.directory !== '.' &&
+    !planned.has(project.directory) && !project.candidates.length && !project.scripts.some(script => /^dev(?:$|:)/u.test(script.name)))
+    .filter(project => project.evidence.some(file => /(?:Cargo\.toml|package\.json|go\.mod)$/u.test(file)));
+  return candidates.map(project => ({
+    directory: project.directory,
+    suggested: 'framework/' + path.basename(project.directory),
+    technologies: project.technologies,
+  }));
 }
 
 export async function createProject(input) {
@@ -162,36 +230,114 @@ export async function createProject(input) {
 
 export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const root = projectRoot(values.root);
-  const current = readLayer(root);
-  if (!current && (!values.adopt || !chosen?.length)) {
-    throw new Error('目标缺少受管清单。已有项目接入使用 upgrade --adopt 并明确选择能力');
+  assertDownstreamLocation(root, catalog, harnessRoot);
+  const workspace = workspaceAt(root);
+  if (workspace) {
+    const issue = '请选择实际下游子项目作为 --root。' + workspace.manifest.projects.map(project => project.directory).join('、');
+    if (values.apply !== undefined) throw new Error(issue);
+    return { status: 'needs-review', workflow: 'upgrade', action: 'upgrade', root, scan: scanProject(root), issues: [issue] };
   }
-  if (current && values.adopt) throw new Error('该项目已有受管层');
+  const parent = parentWorkspace(root);
+  const current = readLayer(root);
+  if (!current && !values.adopt) {
+    throw new Error('目标缺少受管清单。已有项目接入使用 upgrade --adopt 查看 Plan');
+  }
+  if (current && values.adopt) throw new Error('该项目已有受管层，请使用 upgrade');
   if (chosen) assertIds(chosen, '新增能力选择');
+  const scan = scanProject(root);
+  if (!current && !scan.existing) throw new Error('需要既有项目。空目录请通过 create 或 add 创建');
+  const automatic = !current && chosen === undefined;
+  const issues = adoptionScopeIssues(scan, automatic);
+  if (issues.length) {
+    if (values.apply !== undefined) throw new Error(issues.join('\n'));
+    return { status: 'needs-review', workflow: 'upgrade', action: current ? 'upgrade' : 'adopt', root, scan, issues };
+  }
   const before = current ? planSelection(catalog, current.selection.selected) : null;
-  const selected = new Set(before?.selected);
-  const plan = planSelection(catalog, [...new Set([...selected, ...(chosen ?? [])])]);
+  const selected = before?.selected ?? [];
+  const recommended = automatic ? await recommendAdoption(scan, catalog,
+    (candidate, id) => checkProjectEntry(root, candidate, candidate.steps.find(step => step.id === id))) : null;
+  const adoptionDefaults = current || automatic ? [] : [workspaceWorkflow, 'workflow.stages'];
+  const additions = recommended?.selected ?? chosen ?? [];
+  const plan = planSelection(catalog, [...new Set([...selected, ...adoptionDefaults, ...additions])]);
   if (before) {
-    const existing = new Set(projectEntries(before, 'check').map(step => step.id));
-    if (projectEntries(plan, 'check').some(step => !existing.has(step.id))) {
+    const existing = new Set(projectEntries(before, 'check', true).map(step => step.id));
+    if (existing.size && projectEntries(plan, 'check', true).some(step => !existing.has(step.id))) {
       throw new Error('新增适配器需要对应的项目接线，请通过 Workspace 添加子项目');
     }
   }
-  const verified = await checkProject(root, plan);
+  const verified = await checkProject(root, plan, true);
+  const migration = planWorkspaceMigration(root, parent, scan);
+  const migratedRoot = migration.summary.projectRoot;
+  const created = path.join(root, creationPath);
+  const projectId = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile() ? readCreation(root).project?.projectId : undefined;
+  const core = !values['framework-plan'] && typeof projectId === 'string' && /^[a-z][a-z0-9_]*$/u.test(projectId)
+    ? generatedRustCore(root, plan, projectId) : null;
+  if (core && parent && fs.lstatSync(ordinaryPath(parent.root, core.to), { throwIfNoEntry: false })) {
+    throw new Error('framework 库目录已存在：' + core.to);
+  }
+  const changes = frameworkChanges(root, parent?.root, values['framework-plan'], { edits: stageEdits(root, scan, verified, core) });
+  const currentFramework = inspectFramework(root, parent?.root, { snapshot: true });
+  const patchedPaths = new Map(changes.files.map(edit => [edit.path, edit.content]));
+  const references = patchedPaths.size ? dependencyReferences(root, patchedPaths)
+    .filter(entry => patchedPaths.has(entry.file)) : [];
+  const invalid = [...currentFramework.issues.filter(issue => !patchedPaths.has(issue.file)),
+    ...references.filter(entry => localReference(entry.reference).absolute)
+      .map(entry => ({ ...entry, reason: '本地依赖使用了绝对路径' }))];
+  const plannedFramework = {
+    ...changes.summary, ...(core ? { core: { from: core.from, to: core.to, sourceSha256: core.sourceSha256,
+      manifestSha256: core.manifestSha256, backup: 'core-Cargo.toml' } } : {}),
+    candidates: summarizeCandidates(scan, core, changes),
+    references: references.map(({ file, field, reference }) => ({ file, field, reference })),
+    libraries: currentFramework.libraries,
+    ...(invalid.length ? { issues: invalid } : {}),
+  };
+  if (invalid.length) {
+    const issues = invalid.map(issue => issue.file + ' ' + issue.reason + '：' + issue.reference);
+    if (values.apply !== undefined) throw new Error(issues.join('\n'));
+    return { status: 'needs-review', workflow: 'upgrade', action: current ? 'upgrade' : 'adopt',
+      root, scan, migration: migration.summary, framework: plannedFramework, issues };
+  }
   const bundle = buildLayer(plan, catalog, harnessRoot);
   const operations = diffFiles(current?.files ?? [], bundle.lock.files);
+  if (current?.sha256 !== bundle.lock.sha256) operations.push({ action: current ? 'update' : 'add', path: 'inventory.json' });
   const previous = new Map(current?.packSources?.map(source => [source.id, source.commit]));
   const packUpdates = bundle.lock.packSources?.filter(source => previous.get(source.id) !== source.commit)
     .map(({ id, commit, url, branch }) => ({ id, url, branch, before: previous.get(id) ?? null, after: commit }));
   const preview = { workflow: 'upgrade', root, before: current?.sha256 ?? null, after: bundle.lock.sha256,
-    selection: plan.selected, addedCapabilities: plan.selected.filter(id => !selected.has(id)), operations, verified,
-    ...(packUpdates ? { packUpdates } : {}) };
+    action: current ? 'upgrade' : 'adopt', scan, ...describeUpgrade(scan, plan, verified, recommended?.decisions),
+    migration: migration.summary, framework: plannedFramework,
+    selection: plan.selected, addedCapabilities: plan.selected.filter(id => !selected.includes(id)),
+    writeRoot: layerPath, operations, verified,
+    ...(packUpdates ? { packSources: bundle.lock.packSources, packUpdates } : {}) };
   const expected = digest(preview);
   if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
   if (values.apply !== expected) throw new Error('预览摘要不匹配，请重新预览');
-  const verification = await installLayer(root, bundle, preview.before,
-    layer => verifyInstallation(root, layer, plan, catalog.roles));
-  return { status: 'applied', sha256: expected, ...preview, verification };
+  const scanSha256 = digest(scan);
+  const recheckSource = () => {
+    if (digest(scanProject(root)) !== scanSha256 ||
+        digest(inspectFramework(root, parent?.root, { snapshot: true })) !== digest(currentFramework)) {
+      throw new Error('项目扫描或共享库证据发生变化，请重新预览');
+    }
+  };
+  const verification = await applyWorkspaceMigration(migration, plannedFramework, recheckSource, async (project, workspaceRoot, staging, undo) => {
+    applyFrameworkChanges(project, workspaceRoot, changes, staging, undo);
+    if (core) applyRustCore(project, workspaceRoot, core, undo, staging);
+    const report = requireFrameworkPaths(inspectFramework(project, workspaceRoot, { snapshot: true }));
+    const stagedScan = digest(scanProject(project));
+    const recheck = () => {
+      if (digest(scanProject(project)) !== stagedScan ||
+          digest(inspectFramework(project, workspaceRoot, { snapshot: true })) !== digest(report)) {
+        throw new Error('项目或 framework 在应用时发生变化，请重新预览');
+      }
+    };
+    return installLayer(project, bundle, preview.before, async layer => {
+      const installation = await verifyInstallation(project, layer, plan, catalog.roles, true);
+      recheck();
+      if (digest(installation.adapters) !== digest(verified)) throw new Error('适配器核对结果发生变化，请重新预览');
+      return { ...installation, framework: report };
+    }, recheck);
+  });
+  return { status: 'applied', sha256: expected, ...preview, root: migratedRoot, verification };
 }
 
 export async function verifyProject({ catalog, values }) {
@@ -199,9 +345,12 @@ export async function verifyProject({ catalog, values }) {
   const layer = readLayer(root);
   if (!layer) throw new Error('项目尚无受管清单');
   const plan = planSelection(catalog, layer.selection.selected);
-  const report = await checkProject(root, plan);
+  const { workspaceRoot, report: framework } = checkProjectFramework(root);
+  const checks = await checkProject(root, plan, true);
+  const report = workspaceRoot ? frameworkCoreReports(checks, framework) : checks;
   const managedScripts = checkManagedProjectScripts(root, report);
-  return { root, stage: 'dev', inventorySha256: layer.sha256, evidence: report, managedScripts };
+  return { root, stage: 'dev', inventorySha256: layer.sha256, evidence: report, managedScripts,
+    ...(workspaceRoot ? { framework } : {}) };
 }
 
 export async function testProject({ catalog, values }) {

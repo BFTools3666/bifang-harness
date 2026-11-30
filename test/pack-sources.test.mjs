@@ -148,6 +148,6 @@ test('registered Git sources sync atomically and projects keep using their adopt
   assert.equal(applied.status, 'applied');
   assert.equal(applied.verification.adapters[0].status, 'updated');
   assert.equal(applied.verification.inventorySha256, upgrade.after);
-  assert.equal(harness('verify', '--root', root).evidence[0].status, 'updated');
-  assert.equal(fs.readFileSync(path.join(root, 'product.txt'), 'utf8'), 'product');
+  assert.equal(harness('verify', '--root', applied.root).evidence[0].status, 'updated');
+  assert.equal(fs.readFileSync(path.join(applied.root, 'product.txt'), 'utf8'), 'product');
 });

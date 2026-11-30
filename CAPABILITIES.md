@@ -149,6 +149,6 @@
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `workflow.forms` | [创建、发布和打包表单](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) | 准备 | — | — | — | — |
-| `workflow.workspace` | [Workspace 创建、子项目与工程层升级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-workspace/SKILL.md) | 准备 | `workflow.forms` | — | — | — |
+| `workflow.workspace` | [Workspace 创建、既有项目接入与下游升级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-workspace/SKILL.md) | 准备 | `workflow.forms` | — | — | — |
 | `workflow.stages` | [开发、测试与发布门禁](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/SKILL.md) | 准备 | — | — | — | — |
 | `workflow.version` | [项目版本与镜像一致性](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-version/SKILL.md) | 准备 | — | — | — | — |

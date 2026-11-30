@@ -12,10 +12,22 @@ import { planSelection } from './selection.mjs';
 import { releaseStages, spawnStage, stageEnvironment } from './stage-runner.mjs';
 import { readReleaseRequest, requireShipTarget } from './workflow-forms.mjs';
 import { git } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
+import { checkProjectFramework } from './workspace-layout.mjs';
+import { frameworkCoreReports } from './workspace-rust-core.mjs';
 
 const notesPath = 'release-notes.json';
 const contextPath = '.harness/release-context.json';
 const touched = [contextPath, notesPath];
+
+function projectFramework(root) {
+  return checkProjectFramework(root).report;
+}
+
+function verifyFramework(root, expected) {
+  if (digest(projectFramework(root).libraries) !== digest(expected ?? [])) {
+    throw new Error('Workspace 的 framework 源码与本次确认的版本不一致');
+  }
+}
 
 function releaseProject(catalog, root, stage) {
   const layer = readLayer(root);
@@ -93,7 +105,8 @@ export async function prepareRelease({ catalog, values }) {
   const choice = readReleaseRequest(values.request);
   const state = releaseProject(catalog, root, choice.channel);
   const { layer, plan, driver } = state;
-  const checks = await checkProject(root, plan);
+  const framework = projectFramework(root);
+  const checks = frameworkCoreReports(await checkProject(root, plan), framework);
   const { version } = await readProjectVersion(root, plan, choice.channel);
   if (version !== choice.version) throw new Error('先更新项目版本和镜像，再发布');
   const betaPrefix = 'v' + choice.version + '-beta.';
@@ -114,7 +127,7 @@ export async function prepareRelease({ catalog, values }) {
   parseDocumentBytes(notesBytes);
   const body = { schemaVersion: 1, version: choice.version, date: choice.date, branch: choice.branch,
     channel: choice.channel, tag, selectionSha256: layer.sha256, notesSha256: sha256(notesBytes),
-    gates: choice.gates, after: choice.after };
+    gates: choice.gates, after: choice.after, ...(framework.libraries.length ? { framework: framework.libraries } : {}) };
   const saved = context.before ? JSON.parse(context.before.toString('utf8')) : null;
   const resuming = saved && position.parent === saved.sourceHead &&
     digest({ ...body, sourceHead: position.parent }) === digest(saved) &&
@@ -127,8 +140,10 @@ export async function prepareRelease({ catalog, values }) {
   if (values.apply === undefined) return { status: position.tagged ? 'released' : 'preview', ...preview };
   if (values.apply !== fingerprint) throw new Error('发布预览摘要不匹配');
   return driver.withLock(() => {
+    verifyFramework(root, release.framework);
     const verification = choice.after.action === 'none'
       ? releaseGateResults(root, config, release, testProjectUnits(root, checks, config)) : undefined;
+    verifyFramework(root, release.framework);
     const now = driver.inspect(choice.branch, tag);
     if (JSON.stringify(now) !== JSON.stringify(position) || readLayer(root).sha256 !== layer.sha256) {
       throw new Error('源码或工程层在发布准备后发生变化');
@@ -175,6 +190,10 @@ export async function shipRelease({ catalog, values }) {
   const release = readJson(ordinaryPath(root, contextPath));
   if (!releaseStages.includes(release.channel)) throw new Error('发布上下文需要 beta 或 release 阶段');
   const state = releaseProject(catalog, root, release.channel);
+  const framework = projectFramework(root);
+  if (digest(framework.libraries) !== digest(release.framework ?? [])) {
+    throw new Error('Workspace 的 framework 源码与发布版本不一致');
+  }
   const routes = await shippingRoute(catalog, root, state, release);
   const { driver, layer, plan } = state;
   const position = driver.inspect(release.branch, release.tag);
@@ -183,10 +202,10 @@ export async function shipRelease({ catalog, values }) {
       sha256(fs.readFileSync(ordinaryPath(root, notesPath))) !== release.notesSha256) {
     throw new Error('发布状态、标签、版本、发布后动作或更新日志无法复核');
   }
-  const checks = await checkProject(root, plan);
+  const checks = frameworkCoreReports(await checkProject(root, plan), framework);
   const config = releaseGateConfiguration(root, checks, release);
   const preview = { releaseHead: position.head, tag: release.tag, stage: release.channel, route: routes,
-    gates: release.gates ?? null };
+    gates: release.gates ?? null, ...(release.framework ? { framework: release.framework } : {}) };
   const expected = digest(preview);
   if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
   if (values.apply !== expected) throw new Error('交付预览摘要不匹配');
@@ -194,6 +213,7 @@ export async function shipRelease({ catalog, values }) {
     const verifySource = () => {
       const now = driver.inspect(release.branch, release.tag);
       if (now.head !== position.head || now.tagged !== position.head) throw new Error('发布引用发生变化');
+      verifyFramework(root, release.framework);
     };
     verifySource();
     const unit = testProjectUnits(root, checks, config);
@@ -221,14 +241,17 @@ export async function pushProject({ catalog, values }) {
   driver.remoteKnown(remote);
   const position = driver.inspectBranch();
   if (releaseStages.includes(position.branch)) throw new Error('beta 和 release 渠道从 release 与 ship 发布');
-  const checks = await checkProject(root, plan);
-  const preview = { root, stage: 'test', ...position, remote, inventorySha256: layer.sha256 };
+  const framework = projectFramework(root);
+  const checks = frameworkCoreReports(await checkProject(root, plan), framework);
+  const preview = { root, stage: 'test', ...position, remote, inventorySha256: layer.sha256,
+    ...(framework.libraries.length ? { framework: framework.libraries } : {}) };
   const expected = digest(preview);
   if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
   if (values.apply !== expected) throw new Error('推送预览摘要不匹配');
   return driver.withLock(() => {
     const verifySource = () => {
       if (driver.inspectBranch(position.branch).head !== position.head) throw new Error('源码提交发生变化');
+      verifyFramework(root, preview.framework);
     };
     verifySource();
     const verification = testProjectUnits(root, checks);

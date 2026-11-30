@@ -1,51 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { jsonBytes, ordinaryPath, projectRoot, writeTree } from './lifecycle-io.mjs';
-import { assertCreationLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
+import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
 import { describeWorkspaceProject } from './workspace-project.mjs';
-import { readWorkspace, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
+import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
 import { readWorkspaceRequest } from './workflow-forms.mjs';
-import { stageRunnerName } from './stage-runner.mjs';
-
-const runner = '.harness/run-workspace.mjs';
-const runnerSource = fileURLToPath(new URL('./workspace-runner.mjs', import.meta.url));
-
-function workspaceFiles(manifest) {
-  const packageJson = {
-    name: 'bifang-workspace',
-    private: true,
-    engines: { node: '>=20' },
-    scripts: {
-      projects: 'node ' + runner + ' list',
-      dev: 'node ' + runner + ' dev',
-      debug: 'node ' + runner + ' debug',
-      test: 'node ' + runner + ' test',
-    },
-  };
-  const agents = '# Workspace\n\n从 [项目目录清单](workspace.json) 找到子项目、用途和技术栈，再进入其目录读取项目入口。\n\n' +
-    '从此目录运行 `pnpm run projects` 列出项目，运行 `pnpm run dev <项目 ID> [开发入口]` 启动，' +
-    '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。' +
-    '开发依赖与发布通过各子项目声明的入口管理。\n\n' +
-    '使用 Harness 的 `add` 命令追加子项目。' +
-    '步骤见 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)。\n';
-  return new Map([
-    ['package.json', { bytes: jsonBytes(packageJson) }],
-    [workspaceManifest, { bytes: jsonBytes(manifest) }],
-    [runner, { bytes: fs.readFileSync(runnerSource) }],
-    ['.harness/' + stageRunnerName, { bytes: fs.readFileSync(new URL('./' + stageRunnerName, import.meta.url)) }],
-    ['AGENTS.md', { bytes: Buffer.from(agents) }],
-  ]);
-}
+import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
+import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 
 export function createWorkspace({ values, harnessRoot }) {
   const root = projectRoot(values.root, true);
-  assertCreationLocation(root, { packs: [] }, harnessRoot);
+  assertDownstreamLocation(root, { packs: [] }, harnessRoot);
   emptyTarget(root);
   const { name } = readWorkspaceRequest(values.request, path.basename(root));
-  const manifest = { schemaVersion: 1, name, projects: [] };
+  const manifest = withFramework({ schemaVersion: 1, name, projects: [] });
   const result = { root, name, projects: [], manifest: workspaceManifest,
-    scripts: ['projects', 'dev', 'debug', 'test'] };
+    framework: frameworkDirectory, scripts: ['projects', 'dev', 'debug', 'test'] };
   if (!values.apply) return { status: 'preview', ...result };
 
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
@@ -53,6 +23,7 @@ export function createWorkspace({ values, harnessRoot }) {
     const stagedRoot = path.join(stage, 'workspace');
     fs.mkdirSync(stagedRoot);
     writeTree(stagedRoot, workspaceFiles(manifest));
+    ensureFramework(stagedRoot);
     emptyTarget(root);
     const previous = path.join(stage, 'empty-root');
     const existing = fs.lstatSync(root, { throwIfNoEntry: false });
@@ -71,16 +42,18 @@ export function createWorkspace({ values, harnessRoot }) {
 }
 
 function vacant(target, manifest, id) {
-  if (manifest.projects.some(project => project.id === id) || fs.lstatSync(target, { throwIfNoEntry: false })) {
+  if (id === frameworkDirectory || manifest.projects.some(project => project.id === id ||
+      project.directory.toLowerCase() === id.toLowerCase()) || fs.lstatSync(target, { throwIfNoEntry: false })) {
     throw new Error('子项目 ID 或目录已存在：' + id);
   }
 }
 
-function publishProject(target, staged, current, stagedManifest) {
+function publishProject(target, staged, current, stagedManifest, verify) {
   const source = fs.lstatSync(staged);
   fs.renameSync(staged, target);
   try {
     if (!fs.readFileSync(current.file).equals(current.bytes)) throw new Error('Workspace 清单已改变，请重新预览');
+    verify();
     fs.renameSync(stagedManifest, current.file);
   } catch (error) {
     const installed = fs.lstatSync(target, { throwIfNoEntry: false });
@@ -96,11 +69,11 @@ export async function addWorkspaceProject(input) {
   const prepared = prepareProject(input, workspace);
   const { root, identity: { projectId }, purpose } = prepared;
   vacant(root, original.manifest, projectId);
-  const preview = { workspace, ...prepared.preview, purpose };
+  const preview = { workspace, ...prepared.preview, purpose, framework: frameworkDirectory };
   if (!values.apply) return { status: 'preview', ...preview };
 
   const directory = ordinaryPath(workspace, '.harness');
-  const lock = path.join(directory, 'workspace-add.lock');
+  const lock = ordinaryPath(workspace, workspaceLock);
   try {
     fs.mkdirSync(lock);
   } catch (error) {
@@ -111,11 +84,13 @@ export async function addWorkspaceProject(input) {
     const current = readWorkspace(workspace);
     vacant(root, current.manifest, projectId);
     const stage = fs.mkdtempSync(path.join(directory, '.bifang-project-'));
+    let preserveStage = false;
     try {
       const staged = path.join(stage, projectId);
-      const record = await scaffoldProject(prepared, staged, harnessRoot);
+      ensureFramework(stage);
+      const record = await scaffoldProject(prepared, staged, harnessRoot, stage);
       const member = describeWorkspaceProject(staged, record);
-      const next = validateWorkspace({ ...current.manifest, projects: [...current.manifest.projects, member] });
+      const next = withFramework({ ...current.manifest, projects: [...current.manifest.projects, member] });
       for (const entry of member.development) {
         const cwd = ordinaryPath(staged, entry.cwd);
         if (!fs.lstatSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
@@ -125,10 +100,31 @@ export async function addWorkspaceProject(input) {
       const stagedManifest = path.join(stage, workspaceManifest);
       fs.writeFileSync(stagedManifest, jsonBytes(next));
       vacant(root, current.manifest, projectId);
-      publishProject(root, staged, current, stagedManifest);
+      const frameworkCreated = ensureFramework(workspace);
+      const installed = [];
+      try {
+        for (const name of fs.readdirSync(path.join(stage, frameworkDirectory))) {
+          const relative = frameworkDirectory + '/' + name;
+          const target = ordinaryPath(workspace, relative);
+          const source = ordinaryPath(stage, relative);
+          if (fs.lstatSync(target, { throwIfNoEntry: false })) throw new Error('framework 库目录已存在：' + relative);
+          fs.renameSync(source, target);
+          installed.push({ source, target });
+        }
+        publishProject(root, staged, current, stagedManifest, () => requireFrameworkPaths(inspectFramework(root, workspace)));
+      } catch (error) {
+        try {
+          for (const { source, target } of installed.reverse()) fs.renameSync(target, source);
+          if (frameworkCreated) fs.rmdirSync(path.join(workspace, frameworkDirectory));
+        } catch (rollback) {
+          preserveStage = true;
+          throw new AggregateError([error, rollback], '子项目或 framework 未能完整回退：' + stage);
+        }
+        throw error;
+      }
       return { status: 'added', workspace, root, member, ...record };
     } finally {
-      fs.rmSync(stage, { recursive: true, force: true });
+      if (!preserveStage) fs.rmSync(stage, { recursive: true, force: true });
     }
   } finally {
     fs.rmdirSync(lock);

@@ -87,6 +87,15 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.ok(fs.existsSync(path.join(root, 'tauri_desktop/Cargo.toml')));
   assert.ok(!fs.existsSync(path.join(root, 'Cargo.toml')));
   assert.ok(!fs.existsSync(path.join(root, '.git')));
+  assert.equal(manifest().framework, 'framework');
+  for (const id of ['nsh_desktop', 'tauri_desktop']) {
+    const facade = fs.readFileSync(path.join(root, id, id + '_core/src/lib.rs'), 'utf8');
+    assert.match(facade, new RegExp('pub use ' + id + '_domain', 'u'));
+    const core = path.join(root, 'framework', id + '_domain', 'Cargo.toml');
+    assert.ok(fs.lstatSync(core).isFile());
+    const stages = JSON.parse(fs.readFileSync(path.join(root, id, '.harness/stages.json'), 'utf8'));
+    assert.ok(stages.test.unit[0].args.includes('../framework/' + id + '_domain/Cargo.toml'));
+  }
   assert.equal(harness('verify', '--root', path.join(root, 'nsh_desktop')).evidence[0].capability, 'nsh.adapter');
   assert.deepEqual(manifest().projects.find(item => item.id === 'extension').development.map(entry => entry.id),
     ['chrome-mv3', 'firefox-mv2']);
@@ -105,7 +114,8 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.equal(fs.readFileSync(path.join(reserved, 'own.txt'), 'utf8'), 'owner data');
   assert.ok(!fs.existsSync(path.join(root, 'incomplete')));
   assert.deepEqual(fs.readFileSync(inventory), bytes);
-  assert.deepEqual(fs.readdirSync(path.join(root, '.harness')).sort(), ['run-workspace.mjs', 'stage-runner.mjs']);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.harness')).sort(),
+    ['lifecycle-io.mjs', 'run-workspace.mjs', 'stage-runner.mjs', 'workspace-framework.mjs']);
   const next = member('scheduled_jobs', '调度服务', '处理定时任务', 'go-server.adapter', ['server']);
   const lock = path.join(root, '.harness/workspace-add.lock');
   fs.mkdirSync(lock);

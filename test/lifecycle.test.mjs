@@ -154,7 +154,8 @@ test('frontend service composition installs optional guidance on demand without 
   fs.writeFileSync(request, JSON.stringify(input));
   const result = engine(root, 'create', ...createArgs, '--apply');
   assert.deepEqual(result.verified.map(item => item.capability), adapters);
-  const index = () => fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
+  let memberRoot = root;
+  const index = () => fs.readFileSync(path.join(memberRoot, managed, 'SKILLS.md'), 'utf8');
   assert.doesNotMatch(index(), /`react-web\.list-view`/u);
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/web-implement-list-view')));
   assert.match(index(), /`ui\.foundation`/u);
@@ -180,13 +181,14 @@ test('frontend service composition installs optional guidance on demand without 
   assert.ok(preview.operations.some(item => item.path.includes('web-implement-list-view') && item.action === 'add'));
   assert.ok(preview.operations.every(item => item.action !== 'remove'));
   const applied = engine(root, 'upgrade', ...args, '--apply', preview.sha256);
+  memberRoot = applied.root;
   assert.deepEqual(applied.verification.adapters.map(item => item.capability), adapters);
   assert.equal(applied.verification.inventorySha256, preview.after);
   assert.match(index(), /`react-web\.list-view`[^\n]+skills\/web-implement-list-view\/SKILL\.md/u);
-  assert.deepEqual(fs.readFileSync(config), before);
-  const unchanged = engine(root, 'upgrade', ...args);
+  assert.deepEqual(fs.readFileSync(path.join(memberRoot, path.relative(root, config))), before);
+  const unchanged = engine(memberRoot, 'upgrade', ...args);
   assert.deepEqual(unchanged.operations, []);
-  const rechecked = engine(root, 'upgrade', ...args, '--apply', unchanged.sha256);
+  const rechecked = engine(memberRoot, 'upgrade', ...args, '--apply', unchanged.sha256);
   assert.equal(rechecked.verification.inventorySha256, preview.after);
   assert.deepEqual(rechecked.verification.adapters, applied.verification.adapters);
 });
@@ -384,7 +386,7 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   const nshSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-nsh-adapter/SKILL.md'), 'utf8');
   assert.match(nshSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-rust\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-rust-core\/SKILL\.md/u);
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/bifang-react-foundation')));
-  const product = path.join(root, 'Cargo.toml');
+  let product = path.join(root, 'Cargo.toml');
   const original = fs.readFileSync(product);
   failed(root, 'upgrade', /选择与现有 NSH 设置不同/u, ...packs, '--select', 'nsh.tray');
   const args = [...packs, '--select', 'nsh.core-review'];
@@ -394,6 +396,8 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   assert.ok(upgrade.operations.every(item => item.action !== 'remove'));
   failed(root, 'upgrade', /摘要不匹配/u, ...args, '--apply', 'wrong');
   const applied = engine(root, 'upgrade', ...args, '--apply', upgrade.sha256);
+  const member = applied.root;
+  product = path.join(member, 'Cargo.toml');
   assert.equal(applied.verification.inventorySha256, upgrade.after);
   assert.ok(applied.verification.skills.includes('rust.core-review'));
   assert.ok(applied.verification.adapters.some(item => item.capability === 'nsh.adapter' && item.status === 'structure-verified'));
@@ -401,27 +405,27 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
     item.entry.endsWith('check_nsh_toolchain.mjs')));
   for (const filename of ['bifang-nsh-file-operations/SKILL.md', 'bifang-rust-file-operations/SKILL.md',
     'bifang-package-nsh/references/package-form.json', 'desktop-configure-git-commits/SKILL.md']) {
-    assert.ok(fs.existsSync(path.join(root, managed, 'skills', filename)), filename);
+    assert.ok(fs.existsSync(path.join(member, managed, 'skills', filename)), filename);
   }
-  assert.equal(engine(root, 'verify', ...packs).inventorySha256, upgrade.after);
+  assert.equal(engine(member, 'verify', ...packs).inventorySha256, upgrade.after);
   assert.deepEqual(fs.readFileSync(product), original);
 
   const runtime = 'skills/desktop-add-nsh-adapter/assets/runtime/check_nsh_toolchain.mjs';
   const sourceRuntime = path.join(packs[1], 'bifang-skills-for-nsh', '.agents', runtime);
   const backup = path.join(scratch, 'removed-runtime.mjs');
   fs.renameSync(sourceRuntime, backup);
-  const broken = engine(root, 'upgrade', ...packs);
+  const broken = engine(member, 'upgrade', ...packs);
   assert.ok(broken.operations.some(item => item.path === runtime && item.action === 'remove'));
-  failed(root, 'upgrade', /已恢复原受管层[\s\S]+缺失的受管脚本/u, ...packs, '--apply', broken.sha256);
-  assert.equal(engine(root, 'verify', ...packs).inventorySha256, upgrade.after);
-  assert.equal(fs.existsSync(path.join(root, '.harness/bifang', runtime)), true);
-  assert.ok(!fs.existsSync(path.join(root, '.harness/.bifang-write-lock')));
+  failed(member, 'upgrade', /已恢复原受管层[\s\S]+缺失的受管脚本/u, ...packs, '--apply', broken.sha256);
+  assert.equal(engine(member, 'verify', ...packs).inventorySha256, upgrade.after);
+  assert.equal(fs.existsSync(path.join(member, '.harness/bifang', runtime)), true);
+  assert.ok(!fs.existsSync(path.join(member, '.harness/.bifang-write-lock')));
   assert.deepEqual(fs.readFileSync(product), original);
   fs.renameSync(backup, sourceRuntime);
 
-  const edited = path.join(root, managed, 'SKILLS.md');
+  const edited = path.join(member, managed, 'SKILLS.md');
   fs.appendFileSync(edited, '\nLocal edit.\n');
-  failed(root, 'upgrade', /受管层存在本地修改/u, ...packs);
+  failed(member, 'upgrade', /受管层存在本地修改/u, ...packs);
   assert.match(fs.readFileSync(edited, 'utf8'), /Local edit/u);
 });
 
@@ -435,9 +439,9 @@ test('legacy adoption installs locally linked roles and preserves the project en
   const argv = ['--adopt', '--select', 'nsh.desktop'];
   const preview = engine(root, 'upgrade', ...argv);
   assert.equal(preview.before, null);
-  engine(root, 'upgrade', ...argv, '--apply', preview.sha256);
-  assert.equal(fs.readFileSync(agents, 'utf8'), 'Legacy entry with local rules.\n');
-  const localRoot = path.join(root, managed);
+  const applied = engine(root, 'upgrade', ...argv, '--apply', preview.sha256);
+  assert.equal(fs.readFileSync(path.join(applied.root, 'AGENTS.md'), 'utf8'), 'Legacy entry with local rules.\n');
+  const localRoot = path.join(applied.root, managed);
   const index = fs.readFileSync(path.join(localRoot, 'SKILLS.md'), 'utf8');
   const workflow = fs.readFileSync(path.join(localRoot, 'WORKFLOWS.md'), 'utf8');
   for (const role of creation.retainedRoles) {

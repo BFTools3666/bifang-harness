@@ -14,6 +14,7 @@ import { openPackCatalog, packCache, packStatus, syncPacks } from './pack-source
 import { readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
 import { describeForm, formStages } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace } from './workspace-lifecycle.mjs';
+import { renderUpgradePlan } from './project-adoption.mjs';
 import { releaseStages } from './stage-runner.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -37,7 +38,7 @@ const commands = {
   test: project,
   push: { ...project, remote: string, apply: string },
   finalize: { ...project, evidence: string, 'fallback-username': string, apply: string },
-  upgrade: { ...project, ...choice, adopt: { type: 'boolean' }, apply: string },
+  upgrade: { ...project, ...choice, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
   release: { ...project, request: string, apply: string },
   ship: { ...project, apply: string },
 };
@@ -60,8 +61,8 @@ const help = `用法
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
   node scripts/harness.mjs push --root <项目根> --remote <远端名> [--apply <摘要>]
-  node scripts/harness.mjs upgrade --root <项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--apply <摘要>]
-  node scripts/harness.mjs upgrade --root <已有项目根> --adopt --selection <能力JSON> [--apply <摘要>]
+  node scripts/harness.mjs upgrade --root <下游项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
+  node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--apply <摘要>]
 可用 --cache-dir <目录> 指定远端检出缓存，开发联调命令接受 --packs-dir <目录>。
@@ -182,7 +183,14 @@ async function run([command, ...args]) {
   if (command === 'test') return json(await testProject(lifecycle));
   if (command === 'push') return json(await pushProject(lifecycle));
   if (command === 'finalize') return json(await finalizeProject(lifecycle));
-  if (command === 'upgrade') return json(await upgradeProject(lifecycle));
+  if (command === 'upgrade') {
+    const format = values.format ?? 'json';
+    if (!['json', 'markdown'].includes(format)) throw new Error('--format 请选择 json 或 markdown');
+    // Adapter checks may query Cargo metadata with the project's existing toolchain.
+    process.env.RUSTUP_AUTO_INSTALL = '0';
+    const result = await upgradeProject(lifecycle);
+    return format === 'markdown' ? renderUpgradePlan(result) : json(result);
+  }
   if (command === 'release') return json(await prepareRelease(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = planSelection(catalog, chosen ?? [], values.focus);

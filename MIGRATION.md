@@ -28,7 +28,7 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 
 已有选择中的 `react-web.http-service`、`react-web.api-contract`、`react-web.api-documentation`、`react-web.i18n`、`react-web.auth-session`、`react-web.access-control`、`react-web.write-recovery` 和 `react-web.event-stream` 会解析为对应的 `react.*` 能力。已有项目可直接预览 `upgrade`，升级受管层时安装共用 Skill 和本地引用。
 
-独立项目用 `upgrade --adopt` 接入时，先对照自身 Cargo 和适配器配置核对能力，审阅新增的 `.harness/bifang/`，再按需要由项目入口链接到其中的能力地图。老模板的所有权清单、产品源码及历史发布记录继续由该项目保存。兼容性有差异的产品需沿自身迁移流程处理，接入命令会报告不匹配项。
+独立项目用 `upgrade --adopt` 生成接入 Plan，已受管项目用 `upgrade`。独立项目以原路径作为 Workspace 入口，原项目和 Git 随目录下移。核对扫描出的适配器配置、业务库拆分、依赖相对路径及测试后，按确认的摘要应用，在成员的 `.harness/bifang/SKILLS.md` 打开能力入口。已有 Workspace 的成员按所在目录登记或升级。
 
 现有的自动创建接线覆盖 Tauri 固定基线、单实例和受限深链接，以及 NSH Mixed 已支持的目标和中性桌面选项。Tauri 其余可选能力仍由各自 Skill 接线。各端的打包指南和指引表单随适配器装入下游。桌面的 `ship` 路由按所选端的表单确认适用目标，其他打包路线、专项签名和完整验收沿用对应端的指南和产品配置。
 

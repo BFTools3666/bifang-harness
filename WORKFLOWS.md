@@ -27,12 +27,14 @@ Harness 维护流程、门禁、角色、表单、项目版本、Git 与跨平�
 
 1. 确认 Workspace 根和名称，预览并应用 `create`。外层从空的项目清单开始，提供根开发、调试和测试脚本。
 2. 每次追加确认子项目的用途、身份、适配器和目标。用 `form add` 读取字段，复用确认过的选择。用 `add` 预览并应用，Harness 检查接线后登记目录、用途、技术栈和实际开发入口。
-3. 按已确认的选择及其前置关系装入 Skill。六个角色和适用的 Harness 工程规则随能力计划安装。项目设置、版本和接口以其自身配置为准。
+3. 按已确认的选择及其前置关系装入 Skill。六个角色和适用的 Harness 工程规则随能力计划安装。业务核心和业务测试用语言原生库放在根 `framework/`，应用通过依赖声明中的相对路径引用。项目设置、版本和接口以其自身配置为准。
 4. 在 `dev` 用 `verify` 验证接线，再用 `finalize` 创建对应子项目的本地 Git 基线。已有测试和宿主证据可用 `verify --snapshot` 绑定源码后附上。
 
 ## 按需安装与工程层升级
 
-已有子项目用 `upgrade` 预览工程层更新。追加 Skill 时用 `--select` 提供本次确认的能力，保留已有选择。首次接入用 `upgrade --adopt` 并明确选择适配器。应用预览后，读取 `verification` 确认清单、Skill 与打包表单入口、受管脚本和适配器接线。校验失败时 Harness 恢复原受管层，项目经理根据失败项安排修正。产品验证沿用当前阶段。步骤见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。
+下游升级用 `upgrade`，首次接入既有项目用 `upgrade --adopt`。独立项目整体下移成为 Workspace 成员，原路径作为 Workspace 入口。已有成员按原目录升级。项目经理核对扫描证据、迁移路径、Git 状态、能力选择、业务库拆分与文件变更，把 Plan 提交给用户确认。已有项目可先接入工作流和适用的 Skill。追加能力用 `--select` 或 `--selection`，业务库迁移用 `--framework-plan`。收到该版 Plan 的确认后按摘要应用。
+
+开发人员从 `verification` 核对清单、Skill 与打包表单入口、适配器接线和共享库引用。校验失败时 Harness 回退本次目录和文件改动，项目经理按失败项安排修正。产品验证沿用当前阶段。新建项目按项目创建流程评审，Harness 源码维护按本仓入口评审。步骤见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。
 
 ## 日常变更
 
