@@ -25,7 +25,7 @@ const logoCandidatesField = { id: 'logoCandidates', label: '本次生成的三�
   keys: logoCandidateIds, help: '由 Harness 以候选 ID 为键，记录逐张展示的 PNG 路径。' };
 const logoField = { id: 'logoMaster', label: '用户选中的 Logo 候选 PNG 路径', type: 'string', required: true };
 const brandSupportField = { id: 'brandSupportRoot', label: '已确认的品牌支持资料目录', type: 'string', required: false,
-  help: '选填含 brand-support-profile.json 的已确认本地目录，或填写 "bifang" 使用内置毕方预设。' };
+  help: '默认直接使用内置毕方预设（"bifang"），无需询问；仅在覆盖品牌资料时选填含 brand-support-profile.json 的已确认本地目录。' };
 const frameworkField = { id: 'framework', label: '您希望选用哪些方案？', type: 'list', required: true };
 const purposeField = { id: 'purpose', label: '子项目用途', type: 'string', required: false,
   help: '仅记录用户已主动提供的用途，省略时使用所选开发能力的名称。' };
@@ -297,12 +297,10 @@ function describeCreationForm(header, plan, phase, direction, members) {
     const adapters = creationAdapters(plan.steps);
     if (!adapters.length) throw new Error('请选择一个有创建入口的框架能力');
     const active = new Set(plan.steps.map(step => step.id));
-    const brandRequired = adaptersRequiringBrandSupport(adapters, active).length > 0;
-    const brand = { ...brandSupportField, required: brandRequired };
+    const usesBrandSupport = adaptersRequiringBrandSupport(adapters, active).length > 0 || active.has('ui.brand-support');
     result.adapterPacks = adapterPacks(plan);
     if (phase === 'details') {
       result.forms = adapters.map(adapter => describeAdapterCreationForm(adapter, active));
-      if (brandRequired || active.has('ui.brand-support')) result.fields.push(brand);
       const targets = adapters.flatMap(adapter => (adapter.creationRules?.requirePlatformsFor ?? [])
         .filter(id => active.has(id)));
       if (targets.length) result.requirePlatformsFor = targets;
@@ -310,7 +308,8 @@ function describeCreationForm(header, plan, phase, direction, members) {
         '在所选成员只有一个可用平台时直接填入。保留各端各自的平台和适配参数。' +
         '已确认的能力型表单字段写入 --select，再读取更新后的详情。' +
         '存在待选目标能力（如 NSH 目标）时先确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
-        '各客户端分别确认后端来源。按当前成员的 when 和 requiredWhen 判定后续问题；标记 ask: defer 的阶段地址可留到对应阶段。' +
+        '各客户端分别确认后端来源。接入本次创建的 Go 后端时开发地址直接使用 http://127.0.0.1:8080，不单独询问；test、beta、release 地址留待后续发布时补全，创建时不询问。按当前成员的 when 和 requiredWhen 判定后续问题。' +
+        (usesBrandSupport ? '品牌资料默认直接使用内置毕方预设，不单独询问。' : '') +
         '项目用途和需求仅记录用户主动提供的内容，不单独询问。' +
         (members ? '分别记录每个适配器成员确认的目标平台。' : '将各端所选平台合并去重。') + '填写完整后读取 --phase logo。');
     } else if (phase === 'logo') {
@@ -322,7 +321,6 @@ function describeCreationForm(header, plan, phase, direction, members) {
     } else {
       const command = header.stage;
       const fields = projectRequestFields(member, members).map(field => {
-        if (field === brandSupportField) return brand;
         if (members && field === projectIdField) return { ...field, help: workspaceProjectIdHelp };
         if (members && field.id === 'targetPlatforms') return adapterPlatformsField;
         return field;
@@ -399,12 +397,12 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(name + ' 适配参数应为 JSON 对象');
   }
   const { framework, frameworks, requirements, logoCandidates, logoMaster, brandSupportRoot } = model;
-  for (const adapter of adaptersRequiringBrandSupport(adapters, active)) {
+  const brandAdapters = adaptersRequiringBrandSupport(adapters, active);
+  let hasBundledBrand = false;
+  for (const adapter of brandAdapters) {
     const bundledBrand = adapterOptions[adapter.pack]?.brandSupportRoot;
-    if (bundledBrand === undefined) {
-      if (brandSupportRoot === undefined) throw new Error('所选功能需要已确认的品牌资料（brandSupportRoot）');
-      continue;
-    }
+    if (bundledBrand === undefined) continue;
+    hasBundledBrand = true;
     if (brandSupportRoot !== undefined) throw new Error('brandSupportRoot 只能填写一次');
     if (typeof bundledBrand !== 'string' || !path.isAbsolute(bundledBrand) ||
         !fs.lstatSync(bundledBrand, { throwIfNoEntry: false })?.isDirectory() ||
@@ -412,6 +410,10 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
       throw new Error('适配参数中的 brandSupportRoot 应指向含 brand-support-profile.json 的已确认绝对目录');
     }
   }
+  const usesBrandSupport = brandAdapters.length > 0 || active.has('ui.brand-support');
+  const resolvedBrandSupportRoot = brandSupportRoot !== undefined
+    ? textField(brandSupportRoot, 'brandSupportRoot', 4096)
+    : (!hasBundledBrand && usesBrandSupport ? 'bifang' : undefined);
   const adapterIds = new Set(adapters.map(adapter => adapter.id));
   if (framework !== undefined && !adapterIds.has(framework)) {
     throw new Error('framework 须与所选项目框架一致');
@@ -444,7 +446,7 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
     identity, platformScopes, frameworks: [...adapterIds],
     ...(member ? { purpose: model.purpose === undefined ? defaultPurpose : textField(model.purpose, 'purpose', 400) } : {}), requirements,
     logoCandidates: candidates, logoMaster: textField(logoMaster, 'logoMaster', 4096),
-    brandSupportRoot: brandSupportRoot === undefined ? undefined : textField(brandSupportRoot, 'brandSupportRoot', 4096),
+    brandSupportRoot: resolvedBrandSupportRoot,
   };
 }
 

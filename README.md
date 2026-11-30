@@ -55,7 +55,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 ## 共用 UI
 - 共用 UI 包括主题与控件规范、数据网格，以及关于页与赞助页可复用的双语文案和本地品牌素材。适配器按需加载 `ui.foundation` 和 `ui.brand-support`。
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
-- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。支持页资料可通过顶层 `brandSupportRoot` 选择已确认的资料目录或 `bifang` 预设。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
+- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 - React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 提供 Mantine 列表实现与验证资料。打包入口由选定的端提供。
 - 独立 Rust CLI 和 stdio MCP 的源码归档在 [deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md)，目前暂停加载。
 
@@ -128,7 +128,7 @@ node scripts/harness.mjs form add --workspace-members --phase capabilities
 node scripts/harness.mjs packs sync --pack go-server
 ```
 
-把上一步的 `cache` 路径赋给 `pack_cache`，加载所选 Skill 和详细表单。收齐详细设置和适用的品牌资料后，进入 Logo 阶段。
+把上一步的 `cache` 路径赋给 `pack_cache`，加载所选 Skill 和详细表单。收齐详细设置后进入 Logo 阶段（Tauri 与 NSH 的品牌资料默认直接使用内置毕方预设，无需询问）。
 
 ```sh
 node scripts/harness.mjs load --select go-server.adapter --cache-dir "$pack_cache"
@@ -361,7 +361,7 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
 }
 ```
 
-前端服务模式为 `none`、`existing` 或 `create`。同选 Go Server 时默认接入本项目服务，开发地址为 `http://127.0.0.1:8080`，也可显式覆盖。独立前端默认纯本地。联机前端使用 `devBaseUrl`、`testBaseUrl`、`betaBaseUrl` 和 `releaseBaseUrl` 写入对应阶段的公开配置。已有服务的创建请求须提供 `devBaseUrl`，旧字段 `developmentBaseUrl` 仍可读取。更多参数见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
+前端服务模式为 `none`、`existing` 或 `create`。同选 Go Server 且接入本次后端时，开发地址直接使用 `http://127.0.0.1:8080`（无需询问，仍支持显式覆盖）。独立前端默认纯本地。`test`、`beta`、`release` 阶段地址延迟在后续发布时补全，创建时不询问（如需预设仍支持通过 `testBaseUrl`、`betaBaseUrl`、`releaseBaseUrl` 写入公开配置）。已有服务的创建请求须提供 `devBaseUrl`，旧字段 `developmentBaseUrl` 仍可读取。更多参数见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
 
 Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。旧布局中登记为同一个成员的多个适配器须保持版本一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
 
@@ -423,13 +423,13 @@ node scripts/harness.mjs load --role operations --root /path/to/workspace --proj
 
 | 声明 | Harness 合成的字段 |
 | --- | --- |
-| `backend` | `serverMode` 和 `devBaseUrl`。可用 `stageAddresses: true` 增加可延后的阶段地址，或用 `preferWorkspaceGo: true` 沿用同批 Go 为建议值。需填写设备可达地址的平台传给 `requireDevelopmentAddressFor`。 |
+| `backend` | `serverMode` 和 `devBaseUrl`（仅接入已有后端时询问；接入本次 Go 后端时直接使用 `http://127.0.0.1:8080`，`test`/`beta`/`release` 地址留待后续发布时补全）。可用 `preferWorkspaceGo: true` 沿用同批 Go 为建议值。 |
 | `primaryColor: true` | `primaryColor`，默认使用 `#5B5BD6`。 |
 | `sidebarMode` | `sidebarMode`，可用 `when.capabilities` 限定适用目标。 |
 
 包内 `fields` 保留端侧字段并显式声明 `required`。已声明的共用字段由 Harness 生成。旧包的原字段由新版 Harness 继续识别。接入同批创建的 Go 服务时，初始化入口可读取同批后端适配器。初始化模块导出只读的 `validateOptions({ options, plan, identity, skillResource })`（兼容旧版 `validateBackendOptions`），在创建预览阶段即校验全部端侧参数、URL、身份与平台约束。`check` 核对实际接线，并返回 `workspace` 和 `unit`，由 Harness 登记启动与单元测试入口。所有适配器均可通过 `hooks.detect` 从既有配置识别适配能力，接入时由 Harness 动态分发收集扫描证据并调用 `check` 复核。
 
-创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记必须填写品牌资料的能力。Harness 在核对创建请求时校验这些规则。
+创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记需要品牌资料的能力（省略 `brandSupportRoot` 时默认自动派发内置 `bifang` 预设，不单独询问）。Harness 在核对创建请求时校验这些规则。
 
 版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。可在 `ship` 返回的路由中声明制品路径，或从同一模块导出 `collectArtifacts({ route, stdout, stderr })`，在命令成功后同步返回实际制品路径数组。`ship` 将这些路径写入执行结果的 `artifacts`，供运维收集与 E2E 核对。初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 

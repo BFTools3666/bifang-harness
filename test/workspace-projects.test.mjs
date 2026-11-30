@@ -398,8 +398,8 @@ test('Workspace members can choose their own backend while Web add-ons stay scop
     { adapterOptions: { nsh: backend } })), /需要同时选择 go-server\.adapter/u);
   rejected(cli(...create, ...workspaceMemberInputs(scratch, ['web', 'macos'], desktop,
     { adapterOptions: { tauri: { serverMode: 'existing' } } })), /devBaseUrl/u);
-  rejected(cli(...create, ...workspaceMemberInputs(scratch, ['android', 'server'], ['nsh.mobile', server],
-    { adapterOptions: { nsh: backend } })), /移动端.*devBaseUrl/u);
+  assert.equal(harness(...create, ...workspaceMemberInputs(scratch, ['android', 'server'], ['nsh.mobile', server],
+    { adapterOptions: { nsh: backend } })).status, 'preview');
   assert.ok(!fs.existsSync(root));
 
   const inputs = workspaceMemberInputs(scratch, undefined, selection, {
@@ -682,8 +682,7 @@ test('Harness previews the approved Logo and dispatches it on confirmed creation
   for (const [projectId, framework, targetPlatforms, selections, runtimeLogo] of inputs) {
     const request = path.join(scratch, projectId + '.json');
     fs.writeFileSync(request, JSON.stringify({ projectId, framework, targetPlatforms, nameZh: projectId,
-      nameEn: projectId, owner: 'Fixture Owner', purpose: '核对身份资源派发', ...logo,
-      ...(framework === 'nsh.adapter' ? { brandSupportRoot: 'bifang' } : {}) }));
+      nameEn: projectId, owner: 'Fixture Owner', purpose: '核对身份资源派发', ...logo }));
     const args = ['--root', root, '--request', request, ...selections.flatMap(id => ['--select', id])];
     const before = fs.readFileSync(inventory);
     const preview = harness('add', ...args);

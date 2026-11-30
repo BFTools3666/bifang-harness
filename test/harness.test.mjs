@@ -386,7 +386,7 @@ test('grouped creation records each adapter platform without sharing compatible 
   assert.ok(!review.request.fields.some(field => field.id === 'targetPlatforms'));
 
   const model = { projectId: 'desktop_platforms', nameZh: '桌面双端', nameEn: 'Desktop Platforms',
-    owner: 'Fixture', purpose: '确认各端平台独立', brandSupportRoot: 'bifang',
+    owner: 'Fixture', purpose: '确认各端平台独立',
     adapterPlatforms: { nsh: ['macos'], tauri: ['linux'] }, ...createLogoFixture(scratch) };
   const args = ['create', '--workspace-members', '--root', root, '--request', request, ...selection];
   for (const [adapterPlatforms, targetPlatforms, error] of [
@@ -405,6 +405,8 @@ test('grouped creation records each adapter platform without sharing compatible 
   const expected = [['desktop_platforms_nsh', ['macos']], ['desktop_platforms_tauri', ['linux']]];
   const preview = harness(...args);
   assert.deepEqual(preview.projects.map(({ identity }) => [identity.projectId, identity.targetPlatforms]), expected);
+  assert.equal(preview.projects.find(({ identity }) => identity.projectId === 'desktop_platforms_nsh').identityResources.brandSupport, undefined);
+  assert.equal(preview.projects.find(({ identity }) => identity.projectId === 'desktop_platforms_tauri').identityResources.brandSupport.source, 'bifang');
   assert.ok(!fs.existsSync(root));
   const result = harness(...args, '--apply');
   assert.deepEqual(result.projects.map(project => [project.id, project.targetPlatforms]), expected);
@@ -419,7 +421,8 @@ test('framework details precede the Logo step and the final creation request', t
     const capability = id + '.adapter';
     const selected = harness('form', 'add', '--select', capability);
     assert.equal(selected.phase, 'details');
-    assert.deepEqual(selected.fields.map(field => field.id), id === 'tauri' ? ['brandSupportRoot'] : []);
+    assert.deepEqual(selected.fields, []);
+    if (id === 'tauri') assert.match(selected.interaction.instructions, /内置毕方预设/u);
     assert.deepEqual(selected.forms.map(form => form.capability), [capability]);
     const [{ pack, file, source, capability: _, ...form }] = selected.forms;
     assert.equal(pack, id);
@@ -434,7 +437,7 @@ test('framework details precede the Logo step and the final creation request', t
       assert.deepEqual(serviceMode.options.map(option => option.value), ['none', 'existing']);
       assert.equal(serviceMode.default, 'none');
       assert.ok(serviceMode.required);
-      assert.deepEqual(fields.find(field => field.id === 'devBaseUrl').when.answers.serverMode, ['existing', 'create']);
+      assert.deepEqual(fields.find(field => field.id === 'devBaseUrl').when.answers.serverMode, ['existing']);
     }
     assert.ok(source.url.endsWith('/references/creation-form.json'));
     if (id === 'react-web') {
@@ -537,30 +540,30 @@ test('shared backend prompts are scoped per member for both current and cached a
   for (const pack of clients) {
     assert.deepEqual(field(pack, 'serverMode').options, field('nsh', 'serverMode').options);
     assert.equal(field(pack, 'serverMode').default, ['nsh', 'tauri'].includes(pack) ? 'none' : 'create');
-    assert.deepEqual(field(pack, 'devBaseUrl').requiredWhen[0], { answers: { serverMode: ['existing'] } });
+    assert.deepEqual(field(pack, 'devBaseUrl').when, { answers: { serverMode: ['existing'] } });
+    assert.deepEqual(field(pack, 'devBaseUrl').requiredWhen, [{ answers: { serverMode: ['existing'] } }]);
     for (const stage of ['testBaseUrl', 'betaBaseUrl', 'releaseBaseUrl']) {
-      assert.equal(field(pack, stage)?.ask, pack === 'nsh' ? undefined : 'defer');
+      assert.equal(field(pack, stage), undefined);
     }
   }
-  assert.deepEqual(field('nsh', 'devBaseUrl').requiredWhen[1],
-    { answers: { serverMode: ['create'] }, targetPlatforms: ['android', 'ios'] });
   assert.deepEqual(field('react-web', 'primaryColor'), field('plasmo-extension', 'primaryColor'));
 
   const step = testCatalog().capabilities.get('plasmo-extension.adapter');
   const { sharedFields, ...oldForm } = step.creationForm;
   const legacy = { ...step, creationForm: { ...oldForm, fields: [field('plasmo-extension', 'serverMode'),
-    field('plasmo-extension', 'devBaseUrl'), field('plasmo-extension', 'releaseBaseUrl'), field('plasmo-extension', 'primaryColor')] } };
+    field('plasmo-extension', 'devBaseUrl'), { id: 'releaseBaseUrl', type: 'string' }, field('plasmo-extension', 'primaryColor')] } };
   assert.ok(acceptsWorkspaceGo(step) && acceptsWorkspaceGo(legacy));
   assert.deepEqual(describeAdapterCreationForm(legacy, new Set(adapters)).fields, form.get('plasmo-extension'));
 });
 
-test('NSH creation preview requires a platform for every selected target and approved brand data when needed', t => {
+test('NSH creation preview requires a platform for every selected target and defaults brand data to bifang preset', t => {
   const selected = ['--select', 'nsh.desktop', '--select', 'nsh.mobile', '--select', 'nsh.about'];
   const details = harness('form', 'create', ...selected);
   assert.deepEqual(details.requirePlatformsFor, ['nsh.desktop', 'nsh.mobile']);
-  assert.equal(details.fields.find(field => field.id === 'brandSupportRoot').required, true);
+  assert.deepEqual(details.fields, []);
+  assert.match(details.interaction.instructions, /内置毕方预设/u);
   const review = harness('form', 'create', '--phase', 'review', ...selected);
-  assert.equal(review.request.fields.find(field => field.id === 'brandSupportRoot').required, true);
+  assert.equal(review.request.fields.find(field => field.id === 'brandSupportRoot').required, false);
 
   const scratch = temporary(t);
   const destination = path.join(scratch, 'nsh_preview');
@@ -577,7 +580,8 @@ test('NSH creation preview requires a platform for every selected target and app
   };
   missing(/nsh\.mobile 缺少适用的目标平台/u);
   model.targetPlatforms.push('android');
-  missing(/需要已确认的品牌资料/u);
+  fs.writeFileSync(request, JSON.stringify(model));
+  assert.equal(harness(...args).identityResources.brandSupport.source, 'bifang');
 
   model.brandSupportRoot = 'bifang';
   fs.writeFileSync(request, JSON.stringify(model));
@@ -591,7 +595,9 @@ test('NSH creation preview requires a platform for every selected target and app
   model.adapterOptions.nsh.brandSupportRoot = fileURLToPath(new URL(
     '../.agents/skills/bifang-ui-brand-support/assets/brand-support/', import.meta.url));
   fs.writeFileSync(request, JSON.stringify(model));
-  assert.equal(harness(...args).status, 'preview');
+  const legacyPreview = harness(...args);
+  assert.equal(legacyPreview.status, 'preview');
+  assert.equal(legacyPreview.identityResources.brandSupport, undefined);
   assert.equal(fs.existsSync(destination), false);
   model.brandSupportRoot = 'bifang';
   missing(/brandSupportRoot 只能填写一次/u);
