@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readPackRegistry } from '../scripts/catalog.mjs';
+import { createLogoFixture } from './logo-fixture.mjs';
 
 const engine = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
 const registry = readPackRegistry();
@@ -89,6 +90,7 @@ test('registered Git sources sync atomically and projects keep using their adopt
   const request = path.join(scratch, 'request.json');
   write(scratch, 'request.json', JSON.stringify({
     projectId: 'sample_project', nameZh: '夹具', nameEn: 'Fixture', owner: 'Tester', targetPlatforms: ['server'],
+    ...createLogoFixture(scratch),
   }));
   assert.match(engineRun(['map']).stderr, /packs sync/u);
   assert.ok(harness('packs', 'status').packs.every(pack => pack.status === 'missing'));
@@ -179,6 +181,7 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   const request = path.join(scratch, 'request.json');
   write(scratch, 'request.json', JSON.stringify({
     projectId: 'scoped_project', nameZh: '定向项目', nameEn: 'Scoped Project', owner: 'Tester', targetPlatforms: ['server'],
+    ...createLogoFixture(scratch),
   }));
   assert.equal(harness('create', '--root', root, '--request', request, '--select', 'go-server.adapter',
     '--apply', ...useScope).status, 'created');

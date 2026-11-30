@@ -1,9 +1,10 @@
-import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { lstatSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { decodeMaster, encodePng, resizeRgba } from './png.mjs';
+import { decodeMaster, encodePng, maxPngBytes, resizeRgba } from './png.mjs';
 
-const defaults = fileURLToPath(new URL('../assets/defaults', import.meta.url));
+export const logoCandidateIds = Object.freeze(['candidate-1', 'candidate-2', 'candidate-3']);
+const sha256 = bytes => createHash('sha256').update(bytes).digest('hex');
 
 function icns(png) {
   const header = Buffer.alloc(16);
@@ -25,43 +26,11 @@ function ico(png) {
   return Buffer.concat([header, png]);
 }
 
-function scaffoldRing(size) {
-  const pixels = Buffer.alloc(size * size * 4);
-  for (let y = 0; y < size; y += 1) {
-    for (let x = 0; x < size; x += 1) {
-      const distance = Math.hypot((x + 0.5) / size - 0.5, (y + 0.5) / size - 0.5);
-      if (distance > 0.46) continue;
-      const offset = (y * size + x) * 4;
-      pixels.set(distance > 0.16 && distance < 0.28 ? [244, 249, 252, 255] : [28, 78, 111, 255], offset);
-    }
-  }
-  return encodePng(size, pixels);
-}
-
-/** 兼容既有中性脚手架的默认资源，按适配器请求返回字节。 */
-export function scaffoldIcon(name) {
-  switch (name) {
-    case 'logo.png':
-    case 'favicon.png':
-    case 'icon.png':
-      return readFileSync(path.join(defaults, name));
-    case '32x32.png':
-      return scaffoldRing(32);
-    case 'icon.icns':
-      return icns(scaffoldRing(256));
-    case 'icon.ico':
-      return ico(scaffoldRing(256));
-    default:
-      throw new Error('未知的中性图标资源：' + name);
-  }
-}
-
 export function generateIconSet(source) {
-  const image = decodeMaster(source);
-  const smallest = resizeRgba(image, 32);
-  if (!smallest.some((value, index) => index % 4 === 3 && value !== 0)) {
-    throw new Error('母版缩小到 32 像素后没有可见像素');
-  }
+  return iconSet(source, decodeMaster(source));
+}
+
+function iconSet(source, image, smallest = visiblePreview(image)) {
   const png = size => encodePng(size, resizeRgba(image, size), image.color);
   const native = png(256);
   return new Map([
@@ -73,4 +42,45 @@ export function generateIconSet(source) {
     ['icon.icns', icns(native)],
     ['icon.ico', ico(native)],
   ]);
+}
+
+function visiblePreview(image) {
+  const pixels = Buffer.from(resizeRgba(image, 32));
+  if (!pixels.some((value, index) => index % 4 === 3 && value !== 0)) {
+    throw new Error('母版缩小到 32 像素后没有可见像素');
+  }
+  for (let offset = 0; offset < pixels.length; offset += 4) {
+    if (!pixels[offset + 3]) pixels.fill(0, offset, offset + 3);
+  }
+  return pixels;
+}
+
+export function prepareLogoSelection(request, logoCandidates, logoMaster) {
+  const base = path.dirname(path.resolve(request));
+  const master = path.resolve(base, logoMaster);
+  const entries = logoCandidateIds.map(id => [id, path.resolve(base, logoCandidates[id])]);
+  const selection = entries.find(([, file]) => file === master);
+  if (!selection) throw new Error('logoMaster 须为用户选中的三个 Logo 候选之一');
+
+  const appearances = new Set();
+  const candidates = {};
+  let icons;
+  for (const [id, file] of entries) {
+    try {
+      const entry = lstatSync(file, { throwIfNoEntry: false });
+      if (!entry?.isFile() || entry.size > maxPngBytes) throw new Error('须为不超过 32 MiB 的普通 PNG 文件');
+      const bytes = readFileSync(file);
+      const image = decodeMaster(bytes);
+      const preview = visiblePreview(image);
+      const appearance = sha256(preview);
+      if (appearances.has(appearance)) throw new Error('三个候选需要有不同的可见图案');
+      appearances.add(appearance);
+      candidates[id] = sha256(bytes);
+      if (id === selection[0]) icons = iconSet(bytes, image, preview);
+    } catch (error) {
+      throw new Error('Logo 候选 ' + id + ' 无效：' + error.message, { cause: error });
+    }
+  }
+  return { icons, receipt: { master: '.harness/identity/logo-master.png', sha256: candidates[selection[0]],
+    selectedCandidate: selection[0], candidates } };
 }

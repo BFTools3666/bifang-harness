@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
+import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
 
 const layer = '.harness/bifang';
@@ -231,7 +232,7 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', as
     const root = fixture(t, item.name);
     const request = write(path.dirname(root), 'request.json', {
       projectId: item.name, nameZh: '既有项目', nameEn: 'Existing project', owner: 'Test owner',
-      targetPlatforms: ['macos'],
+      targetPlatforms: ['macos'], ...createLogoFixture(path.dirname(root)),
     });
     const args = item.hosts.flatMap(host => ['--select', host]);
     const created = run('create', root, '--request', request, ...args, '--apply');

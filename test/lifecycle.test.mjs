@@ -7,7 +7,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { shipRelease } from '../scripts/release-lifecycle.mjs';
+import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { engineArgs, engineFile as harness, packRoot, resource, testCatalog } from './workspace.mjs';
+import { createLogoFixture } from './logo-fixture.mjs';
 
 const brandSupportRoot = fileURLToPath(new URL('../.agents/skills/bifang-ui-brand-support/assets/brand-support/', import.meta.url));
 const managed = '.harness/bifang';
@@ -52,11 +54,12 @@ function fixture(t, id, ...chosen) {
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, id);
   const request = path.join(scratch, 'request.json');
+  const logo = createLogoFixture(scratch);
   fs.writeFileSync(request, JSON.stringify({
     projectId: id, nameZh: '中性流程夹具', nameEn: 'Lifecycle Fixture', owner: 'Test Owner',
-    targetPlatforms: ['macos'],
+    targetPlatforms: ['macos'], ...logo,
   }));
-  return { root, scratch, request, createArgs: ['--request', request, ...selections(...chosen)] };
+  return { root, scratch, request, logo, createArgs: ['--request', request, ...selections(...chosen)] };
 }
 
 function standalonePacks(scratch, ...ids) {
@@ -84,12 +87,15 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
   for (const [pack, member, targetPlatforms, file, hostSkill] of cases) {
     const adapter = pack + '.adapter';
     const projectId = 'fixture_' + member;
-    const { root, scratch, request, createArgs } = fixture(t, projectId, adapter);
+    const { root, scratch, request, logo, createArgs } = fixture(t, projectId, adapter);
     fs.writeFileSync(request, JSON.stringify({
-      projectId, nameZh: '毕方验收', nameEn: 'Web & $ Extension', owner: 'Test Owner', targetPlatforms,
+      projectId, nameZh: '毕方验收', nameEn: 'Web & $ Extension', owner: 'Test Owner', targetPlatforms, ...logo,
     }));
     const packs = standalonePacks(scratch, pack, ...(hostSkill ? ['react'] : []));
     const result = engine(root, 'create', ...packs, ...createArgs, '--apply');
+    const selectedIcons = generateIconSet(fs.readFileSync(logo.logoMaster));
+    const createdMaster = path.join(root, result.identityResources.logo.master);
+    assert.deepEqual(fs.readFileSync(createdMaster), selectedIcons.get('logo-master.png'));
     const id = projectId + '_' + member;
     assert.deepEqual(result.initialized.map(item => item.member), [id]);
     assert.equal(engine(root, 'verify', ...packs).evidence[0].capability, adapter);
@@ -115,13 +121,12 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       assert.match(contents, /^go 1\.27\.0$/mu);
       assert.equal(fs.existsSync(path.join(root, id, 'internal/platform/push')), false);
       assert.ok(!fs.readdirSync(path.join(root, id), { recursive: true }).some(file => /\.(png|ico|icns)$/u.test(file)));
-      const source = path.join(sharedIdentity, 'assets/defaults/logo.png');
       const output = path.join(scratch, 'client-icons');
       const script = path.join(sharedIdentity, 'scripts/generate-icons.mjs');
-      const args = [script, '--source', source, '--out', output];
+      const args = [script, '--source', createdMaster, '--out', output];
       const generated = JSON.parse(command(root, process.execPath, args));
       assert.equal(generated.artifacts.length, 7);
-      assert.deepEqual(fs.readFileSync(path.join(output, 'logo-master.png')), fs.readFileSync(source));
+      for (const [file, bytes] of selectedIcons) assert.deepEqual(fs.readFileSync(path.join(output, file)), bytes);
       assert.match(invoke(root, process.execPath, args).stderr, /输出目录已存在/u);
     } else {
       const skill = path.join(root, managed, 'skills', hostSkill, 'SKILL.md');
@@ -134,8 +139,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
     if (member === 'web') {
       assert.match(fs.readFileSync(path.join(root, id, 'index.html'), 'utf8'), /<title>Web &amp; \$ Extension<\/title>/u);
       for (const file of ['logo.png', 'favicon.png']) {
-        assert.deepEqual(fs.readFileSync(path.join(root, id, 'public', file)),
-          fs.readFileSync(path.join(sharedIdentity, 'assets/defaults', file)));
+        assert.deepEqual(fs.readFileSync(path.join(root, id, 'public', file)), selectedIcons.get(file));
       }
     }
     if (member === 'extension') {
@@ -145,8 +149,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       assert.deepEqual(form.targets.map(target => target.value), ['firefox-mv2', 'all']);
       const release = readForm('release', ['--selection', path.join(root, managed, 'capabilities.json')]);
       assert.deepEqual(release.packageTargets, [{ capability: form.capability, targets: form.targets }]);
-      assert.deepEqual(fs.readFileSync(path.join(root, id, 'assets/icon.png')),
-        fs.readFileSync(path.join(sharedIdentity, 'assets/defaults/icon.png')));
+      assert.deepEqual(fs.readFileSync(path.join(root, id, 'assets/icon.png')), selectedIcons.get('icon.png'));
       const locale = JSON.parse(fs.readFileSync(path.join(root, id, 'locales/en/messages.json'), 'utf8'));
       assert.equal(locale.projectName.message, 'Web & $$ Extension');
     }
@@ -155,11 +158,11 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
 
 test('frontend service composition installs optional guidance on demand without replacing its selection', t => {
   const adapters = ['go-server.adapter', 'plasmo-extension.adapter', 'react-web.adapter'];
-  const { root, scratch, request, createArgs } = fixture(t, 'web_workspace', ...adapters);
+  const { root, scratch, request, logo, createArgs } = fixture(t, 'web_workspace', ...adapters);
   const input = {
     projectId: 'web_workspace', nameZh: '组合工程', nameEn: 'Combined Workspace', owner: 'Test Owner',
     targetPlatforms: ['web', 'extension', 'server'],
-    adapterOptions: { 'go-server': { serverPush: 'sse' } },
+    adapterOptions: { 'go-server': { serverPush: 'sse' } }, ...logo,
   };
   fs.writeFileSync(request, JSON.stringify(input));
   const result = engine(root, 'create', ...createArgs, '--apply');
@@ -204,11 +207,11 @@ test('frontend service composition installs optional guidance on demand without 
 });
 
 test('existing frontend service requires a URL and never scaffolds a server', t => {
-  const { root, request, createArgs } = fixture(t, 'external_web', 'react-web.adapter');
+  const { root, request, logo, createArgs } = fixture(t, 'external_web', 'react-web.adapter');
   const options = { serverMode: 'existing' };
   const data = {
     projectId: 'external_web', nameZh: '独立前端', nameEn: 'Standalone Web', owner: 'Test Owner',
-    targetPlatforms: ['web'], adapterOptions: { 'react-web': options },
+    targetPlatforms: ['web'], adapterOptions: { 'react-web': options }, ...logo,
   };
   fs.writeFileSync(request, JSON.stringify(data));
   failed(root, 'create', /需要 devBaseUrl/u, ...createArgs, '--apply');
@@ -226,10 +229,10 @@ test('existing frontend service requires a URL and never scaffolds a server', t 
 });
 
 test('a combined release uses each adapter version and operations runs the selected packaging route', async t => {
-  const { root, scratch, request, createArgs } = fixture(t, 'combined_release', 'react-web.adapter', 'plasmo-extension.adapter');
+  const { root, scratch, request, logo, createArgs } = fixture(t, 'combined_release', 'react-web.adapter', 'plasmo-extension.adapter');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'combined_release', nameZh: '组合发布', nameEn: 'Combined Release', owner: 'Test Owner',
-    targetPlatforms: ['web', 'extension'],
+    targetPlatforms: ['web', 'extension'], ...logo,
   }));
   engine(root, 'create', ...createArgs, '--apply');
   const readForm = stage => JSON.parse(command(root, process.execPath, [harness, 'form', stage, '--root', root]));
@@ -333,7 +336,7 @@ test('a combined release uses each adapter version and operations runs the selec
 
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {
   const plugins = ['tauri.single-instance', 'tauri.deep-link'];
-  const { root, scratch, request, createArgs } = fixture(t, 'sample_tauri', ...plugins, 'tauri.list-view', 'ui.visual-design');
+  const { root, scratch, request, logo, createArgs } = fixture(t, 'sample_tauri', ...plugins, 'tauri.list-view', 'ui.visual-design');
   const project = JSON.parse(fs.readFileSync(request, 'utf8'));
   fs.writeFileSync(request, JSON.stringify({ ...project, targetPlatforms: ['macos', 'linux'] }));
   const packs = standalonePacks(scratch, 'tauri', 'rust', 'react');
@@ -353,6 +356,12 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   const cargoManifest = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
   const frontendManifest = JSON.parse(fs.readFileSync(path.join(root, 'sample_tauri_gui/package.json'), 'utf8'));
   const tauriConfig = JSON.parse(fs.readFileSync(path.join(root, 'sample_tauri_gui/src-tauri/tauri.conf.json'), 'utf8'));
+  const nativeDirectory = path.join(root, 'sample_tauri_gui/src-tauri');
+  const selectedIcons = generateIconSet(fs.readFileSync(logo.logoMaster));
+  assert.deepEqual(tauriConfig.bundle.icon, ['icons/32x32.png', 'icons/icon.icns', 'icons/icon.ico']);
+  for (const relative of tauriConfig.bundle.icon) {
+    assert.deepEqual(fs.readFileSync(path.join(nativeDirectory, relative)), selectedIcons.get(path.basename(relative)));
+  }
   assert.match(cargoManifest, /^rust-version = "1\.100\.0"$/mu);
   assert.match(cargoManifest, /^tauri = "~2\.13\.0"$/mu);
   assert.match(cargoManifest, /^tauri-plugin-dialog = \{ version = "2\.8\.4", default-features = false, features = \["xdg-portal"\] \}$/mu);
@@ -471,10 +480,10 @@ test('legacy adoption installs locally linked roles and preserves the project en
 
 test('NSH support pages use the shared brand assets through project creation', t => {
   const projectId = 'nsh_support_sample';
-  const { root, request, createArgs } = fixture(t, projectId, 'nsh.desktop', 'nsh.about', 'nsh.sponsor');
+  const { root, request, logo, createArgs } = fixture(t, projectId, 'nsh.desktop', 'nsh.about', 'nsh.sponsor');
   fs.writeFileSync(request, JSON.stringify({
     projectId, nameZh: '支持页示例', nameEn: 'Support Pages', owner: 'Test Owner', targetPlatforms: ['macos'],
-    adapterOptions: { nsh: { brandSupportRoot } },
+    adapterOptions: { nsh: { brandSupportRoot } }, ...logo,
   }));
   assert.equal(engine(root, 'create', ...createArgs, '--apply').status, 'created');
   assert.equal(engine(root, 'verify').evidence[0].capability, 'nsh.adapter');

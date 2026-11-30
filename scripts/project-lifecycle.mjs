@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { assertIds, readJson } from './catalog.mjs';
 import { planSelection } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, layerPath, readLayer } from './managed-layer.mjs';
 import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, writeTree } from './lifecycle-io.mjs';
-import { generateIconSet, scaffoldIcon } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
+import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
+import { acceptsWorkspaceGo } from './shared-creation-fields.mjs';
 import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
@@ -107,17 +109,10 @@ function scaffoldFiles(identity, record, root, workspace, creationCommand = work
   return files;
 }
 
-function prepareIdentityResources(request, plan, logoMaster, brandSupportRoot) {
+function prepareIdentityResources(request, plan, logo, brandSupportRoot) {
   const relativeTo = path.dirname(path.resolve(request));
-  const resources = {};
-  const receipt = {};
-  if (logoMaster !== undefined) {
-    const file = path.resolve(relativeTo, logoMaster);
-    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('logoMaster 应指向已确认的普通 PNG 文件');
-    const source = fs.readFileSync(file);
-    resources.icons = generateIconSet(source);
-    receipt.logo = { master: '.harness/identity/logo-master.png', sha256: sha256(source) };
-  }
+  const resources = { icons: logo.icons };
+  const receipt = { logo: logo.receipt };
   if (brandSupportRoot !== undefined) {
     const preset = brandSupportRoot === 'bifang';
     const skill = plan.steps.find(step => step.id === 'ui.brand-support');
@@ -131,7 +126,7 @@ function prepareIdentityResources(request, plan, logoMaster, brandSupportRoot) {
     resources.brandSupportRoot = directory;
     receipt.brandSupport = { source: preset ? 'bifang' : 'approved-bundle', profileSha256: sha256(fs.readFileSync(profile)) };
   }
-  return { ...resources, ...(Object.keys(receipt).length ? { receipt } : {}) };
+  return { ...resources, receipt };
 }
 
 export function emptyTarget(root) {
@@ -149,7 +144,16 @@ export function assertDownstreamLocation(root, catalog, harnessRoot, { allowAnce
   }
 }
 
-export function prepareProject({ catalog, chosen, values, harnessRoot }, workspaceRoot, model) {
+function initializerContext(step, { identity, platformScopes, plan }, layout) {
+  return {
+    identity: { ...identity, targetPlatforms: platformScopes.get(step.pack) ?? identity.targetPlatforms,
+      projectId: layout?.projectId ?? identity.projectId },
+    options: identity.adapterOptions[step.pack] ?? {},
+    plan: layout?.server && acceptsWorkspaceGo(step) ? { ...plan, steps: [...plan.steps, layout.server] } : plan,
+  };
+}
+
+export async function prepareProject({ catalog, chosen, values, harnessRoot }, workspaceRoot, model, layout) {
   let root = workspaceRoot === undefined ? creationRoot(values.root) : undefined;
   if (root) {
     assertOutsideProject(root);
@@ -159,18 +163,23 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   const plan = planSelection(catalog, workspaceRoot === undefined ? chosen : [...new Set([...chosen, 'workflow.records'])]);
   projectEntries(plan, 'initialize');
   projectEntries(plan, 'check');
-  const { identity, platformScopes, frameworks, purpose, requirements, logoMaster, brandSupportRoot } =
+  const { identity, platformScopes, frameworks, purpose, requirements, logoCandidates, logoMaster, brandSupportRoot } =
     readCreateRequest(values.request, plan, workspaceRoot !== undefined, model);
-  const resources = prepareIdentityResources(values.request, plan, logoMaster, brandSupportRoot);
+  const logo = layout?.logo ?? prepareLogoSelection(values.request, logoCandidates, logoMaster);
+  const resources = prepareIdentityResources(values.request, plan, logo, brandSupportRoot);
   if (workspaceRoot !== undefined) {
     root = path.join(workspaceRoot, identity.projectId);
     assertDownstreamLocation(root, catalog, harnessRoot);
   }
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
   const initializers = plan.steps.filter(step => step.hooks.initialize);
+  for (const step of initializers.filter(acceptsWorkspaceGo)) {
+    const { validateBackendOptions } = await import(pathToFileURL(step.hooks.initialize).href);
+    if (validateBackendOptions) await validateBackendOptions(initializerContext(step, { identity, platformScopes, plan }, layout));
+  }
   const bundle = buildLayer(plan, catalog, harnessRoot);
   const preview = { title: projectCreationTitle, root, identity, frameworks, ...(requirements === undefined ? {} : { requirements }),
-    ...(resources.receipt ? { identityResources: resources.receipt } : {}),
+    identityResources: resources.receipt,
     selection: plan.selected, initializers: initializers.map(step => step.id),
     retainedRoles: [...catalog.roles.keys()], retainedSkills: bundle.lock.active, inventorySha256: bundle.lock.sha256,
     ...(bundle.lock.packSources ? { packSources: bundle.lock.packSources } : {}) };
@@ -201,19 +210,18 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
   fs.mkdirSync(directory);
   const initialized = [];
   for (const step of initializers) {
-    const logo = resources.icons?.get('logo.png');
-    // The host adapter and its scaffold helpers share the platform set of their pack.
-    const targetPlatforms = platformScopes.get(step.pack) ?? identity.targetPlatforms;
-    const adapterIdentity = { ...identity, targetPlatforms, projectId: adapterLayout?.projectId ?? identity.projectId };
-    const initializationPlan = adapterLayout?.server && ['react-web.adapter', 'plasmo-extension.adapter'].includes(step.id)
-      ? { ...plan, steps: [...plan.steps, adapterLayout.server] } : plan;
-    const result = await (await hook(step, 'initialize'))({ root: directory, identity: adapterIdentity, plan: initializationPlan,
-        options: identity.adapterOptions[step.pack] ?? {},
-        identityResources: { ...(logo ? { logo: Buffer.from(logo) } : {}),
+    const logo = resources.icons.get('logo.png');
+    const backendClients = step.id === 'go-server.adapter' ? adapterLayout?.backendClients ??
+      plan.steps.filter(client => acceptsWorkspaceGo(client) && identity.adapterOptions[client.pack]?.serverMode === 'create')
+        .map(client => ({ id: client.id, targetPlatforms: platformScopes.get(client.pack) ?? identity.targetPlatforms })) : undefined;
+    const result = await (await hook(step, 'initialize'))({ root: directory, ...initializerContext(step, prepared, adapterLayout),
+        ...(backendClients ? { backendClients } : {}),
+        identityResources: { logo: Buffer.from(logo),
           ...(resources.brandSupportRoot ? { brandSupportRoot: resources.brandSupportRoot } : {}) },
         scaffoldIcon(name) {
-          const approved = resources.icons?.get(name);
-          return approved ? Buffer.from(approved) : scaffoldIcon(name);
+          const approved = resources.icons.get(name);
+          if (!approved) throw new Error(step.id + ' 请求了未登记的 Logo 图标：' + name);
+          return Buffer.from(approved);
         } });
     if (step.id === adapterLayout?.flatAdapter && result.member !== '.') {
       if (result.member !== identity.projectId) throw new Error(step.id + ' 返回了无法登记的成员目录');
@@ -232,13 +240,13 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
   const { adapterOptions, ...project } = identity;
   const record = { schemaVersion: 1, createdAt: new Date().toISOString(), project, inventorySha256: bundle.lock.sha256,
     ...(purpose ? { purpose } : {}), ...(requirements === undefined ? {} : { requirements }),
-    ...(resources.receipt ? { identityResources: resources.receipt } : {}),
+    identityResources: resources.receipt,
     initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
   const files = scaffoldFiles(identity, record, harnessRoot, workspace, adapterLayout?.command);
   if (adapterLayout?.flatAdapter && fs.lstatSync(path.join(directory, 'README.md'), { throwIfNoEntry: false })?.isFile()) {
     files.delete('README.md');
   }
-  if (resources.icons) files.set(resources.receipt.logo.master, { bytes: resources.icons.get('logo-master.png') });
+  files.set(resources.receipt.logo.master, { bytes: resources.icons.get('logo-master.png') });
   writeTree(directory, files);
   return record;
 }
@@ -286,7 +294,7 @@ function summarizeCandidates(scan, core, changes) {
 
 export async function createProject(input) {
   const { values, harnessRoot } = input;
-  const prepared = prepareProject(input);
+  const prepared = await prepareProject(input);
   const { root, identity, preview } = prepared;
   if (!values.apply) return { status: 'preview', ...preview };
 

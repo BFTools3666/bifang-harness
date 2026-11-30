@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { backendFieldIds } from './shared-creation-fields.mjs';
 
 export const phases = ['prepare', 'implement', 'verify', 'deliver'];
 const packName = /^(?:bifang-skills-for-)([a-z0-9]+(?:-[a-z0-9]+)*)$/u;
@@ -140,10 +141,37 @@ function validateCreationField(field, label) {
   if (!valid) throw new Error(label + ' 默认值须来自选项');
 }
 
+function validateSharedCreationFields(shared, platformOptions, ownedIds, label) {
+  label += ' sharedFields';
+  assertFields(shared, ['backend', 'primaryColor', 'sidebarMode'], label);
+  const { backend, primaryColor, sidebarMode } = shared;
+  if (backend !== undefined) {
+    assertFields(backend, ['stageAddresses', 'preferWorkspaceGo', 'requireDevelopmentAddressFor'], label + '.backend');
+    for (const name of ['stageAddresses', 'preferWorkspaceGo']) {
+      if (backend[name] !== undefined && typeof backend[name] !== 'boolean') throw new Error(label + '.backend.' + name + ' 应为布尔值');
+    }
+    const { requireDevelopmentAddressFor: requiredOn = [] } = backend;
+    if (!Array.isArray(requiredOn) || new Set(requiredOn).size !== requiredOn.length ||
+        requiredOn.some(platform => !platformOptions.has(platform))) {
+      throw new Error(label + '.backend.requireDevelopmentAddressFor 应为不重复的已登记平台');
+    }
+  }
+  if (primaryColor !== undefined && primaryColor !== true) throw new Error(label + '.primaryColor 应为 true');
+  if (sidebarMode !== undefined) {
+    assertFields(sidebarMode, ['when'], label + '.sidebarMode');
+    validateCreationCondition(sidebarMode.when, label + '.sidebarMode');
+  }
+  const sharedIds = [...(backend ? backendFieldIds : []), ...(primaryColor ? ['primaryColor'] : []),
+    ...(sidebarMode ? ['sidebarMode'] : [])];
+  for (const id of sharedIds) {
+    if (ownedIds.has(id)) throw new Error(label + ' 重复声明共用字段 ' + id);
+  }
+}
+
 function readCreationForm(skill, relative, id, omitted) {
   const label = id + ' 的创建表单';
   const { file, form } = readSkillForm(skill, relative, label, omitted);
-  assertFields(form, ['schemaVersion', 'title', 'targetPlatforms', 'fields', 'questions', 'notes'], label);
+  assertFields(form, ['schemaVersion', 'title', 'targetPlatforms', 'sharedFields', 'fields', 'questions', 'notes'], label);
   if (form.schemaVersion !== 1 || !Array.isArray(form.fields) ||
       (form.questions !== undefined && !Array.isArray(form.questions)) ||
       (form.notes !== undefined && !Array.isArray(form.notes))) {
@@ -152,7 +180,8 @@ function readCreationForm(skill, relative, id, omitted) {
   assertTitle(form.title, label + ' title');
   assertFields(form.targetPlatforms, ['label', 'options'], label + ' targetPlatforms');
   assertTitle(form.targetPlatforms.label, label + ' targetPlatforms label');
-  for (const value of readCreationOptions(form.targetPlatforms.options, label + ' targetPlatforms')) {
+  const platformOptions = readCreationOptions(form.targetPlatforms.options, label + ' targetPlatforms');
+  for (const value of platformOptions) {
     if (!/^[a-z][a-z0-9-]*$/u.test(value)) throw new Error(label + ' 无效的目标平台 ' + value);
   }
   const ids = new Set();
@@ -171,6 +200,7 @@ function readCreationForm(skill, relative, id, omitted) {
   }
   for (const question of form.questions ?? []) validatePrompt(question, []);
   for (const note of form.notes ?? []) assertTitle(note, label + '说明');
+  if (form.sharedFields !== undefined) validateSharedCreationFields(form.sharedFields, platformOptions, ids, label);
   return { ...form, file };
 }
 
@@ -450,9 +480,10 @@ export function validateCatalog(catalog) {
     }
     if (capability.hooks.ship && !capability.packageForm) throw new Error(capability.id + ' 缺少打包指引表单');
     if (capability.creationForm) {
-      const { fields, questions = [], targetPlatforms } = capability.creationForm;
+      const { fields, questions = [], targetPlatforms, sharedFields } = capability.creationForm;
       const options = [...targetPlatforms.options, ...fields.flatMap(field => field.options ?? [])];
       const referenced = [...fields, ...questions, ...options].flatMap(item => item.when?.capabilities ?? []);
+      referenced.push(...(sharedFields?.sidebarMode?.when?.capabilities ?? []));
       referenced.push(...fields.filter(field => field.type === 'capabilities')
         .flatMap(field => field.options.map(option => option.value)));
       referenced.push(...(capability.creationRules?.requireBrandSupportFor ?? []));

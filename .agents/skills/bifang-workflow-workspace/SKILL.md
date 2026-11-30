@@ -5,7 +5,7 @@ description: 引导创建项目、追加子项目或准备空 Workspace，确定
 
 # Workspace 与子项目
 
-用户说「创建项目」时，用 `form create --workspace-members` 新建包含所选成员的 Workspace。明确指定在已有下游 Workspace 内创建，或继续同一请求中已建好 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。先确认展示名、用户指定的保存位置和负责人。根据英文名称拟定基础标识，沿用用户已提供的有效标识。用 `--phase capabilities` 展示可创建的开发能力及各自用途，让用户在同一轮选择一项或多项。加载每个所选端的 Skill 和详细表单后，再补齐适用的用途、需求和各端设置。用一份创建 JSON 表达本次选择与基础标识，Harness 为各适配器派生独立成员 ID。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
+用户说「创建项目」时，用 `form create --workspace-members` 新建包含所选成员的 Workspace。明确指定在已有下游 Workspace 内创建，或继续同一请求中已建好 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。先确认展示名、用户指定的保存位置和负责人。根据英文名称拟定基础标识，沿用用户已提供的有效标识。用 `--phase capabilities` 展示可创建的开发能力及各自用途，让用户在同一轮选择一项或多项。加载每个所选端的 Skill 和详细表单后，展示可选的起步能力，补齐适用的端设置。用途与需求只记录用户主动提供的内容。用一份创建 JSON 表达本次选择与基础标识，Harness 为各适配器派生独立成员 ID。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
 
 用 `create --workspace-members` 或 `add --workspace-members` 核对请求和路径。以「创建项目」为标题展示完整信息、Workspace 根路径和各成员的实际目录。用户确认后，把命令返回的 Workspace 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。核对实际成员目录、所选框架入口及 `workspace.json` 登记后报告完成。
 

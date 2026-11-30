@@ -3,6 +3,7 @@ import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
 import { jsonBytes, ordinaryPath, writeTree } from './lifecycle-io.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
+import { acceptsWorkspaceGo } from './shared-creation-fields.mjs';
 import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { describeWorkspaceProject } from './workspace-project.mjs';
 import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
@@ -11,6 +12,7 @@ import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 import { initializeWorkspaceRepository } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
+import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
 async function installNewWorkspace(root, values, manifest, populate) {
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
@@ -81,7 +83,7 @@ function mergeWorkspacePlatforms(adapterPlatforms, targetPlatforms, members) {
   return merged;
 }
 
-function prepareWorkspaceMembers(input, workspace, command) {
+async function prepareWorkspaceMembers(input, workspace, command) {
   const { catalog, chosen, values } = input;
   if (!values.request) throw new Error('需要 --request <已确认的项目 JSON>');
   const raw = readJson(values.request);
@@ -89,25 +91,31 @@ function prepareWorkspaceMembers(input, workspace, command) {
   const { adapterPlatforms, ...model } = raw;
   const plan = planWorkspaceMembers(catalog, chosen);
   model.targetPlatforms = mergeWorkspacePlatforms(adapterPlatforms, model.targetPlatforms, plan.members);
-  const { identity, platformScopes } = readCreateRequest(values.request, plan, true, model);
+  const { identity, platformScopes, logoCandidates, logoMaster } = readCreateRequest(values.request, plan, true, model);
+  const logo = prepareLogoSelection(values.request, logoCandidates, logoMaster);
   const server = plan.members.find(member => member.adapter.id === 'go-server.adapter')?.adapter;
-  const entries = plan.members.map(({ adapter, selected, steps, suffix }) => {
+  const platformsFor = adapter => adapterPlatforms?.[adapter.pack] ?? platformScopes.get(adapter.pack) ?? identity.targetPlatforms;
+  const backendClients = plan.members.map(member => member.adapter)
+    .filter(adapter => acceptsWorkspaceGo(adapter) && identity.adapterOptions[adapter.pack]?.serverMode === 'create')
+    .map(adapter => ({ id: adapter.id, targetPlatforms: platformsFor(adapter) }));
+  const entries = await Promise.all(plan.members.map(async ({ adapter, selected, steps, suffix }) => {
     const projectId = identity.projectId + '_' + suffix;
     if (projectId.length > 48) throw new Error(suffix + ' 成员的 ID 超过 48 字符，请缩短项目 ID：' + identity.projectId);
     const option = model.adapterOptions?.[adapter.pack];
-    if (option?.serverMode === 'create' && !server && ['react-web.adapter', 'plasmo-extension.adapter'].includes(adapter.id)) {
+    if (option?.serverMode === 'create' && !server && acceptsWorkspaceGo(adapter)) {
       throw new Error(adapter.id + ' 选用同次创建 Go 服务时需要同时选择 go-server.adapter');
     }
     const scoped = { ...model, projectId, frameworks: [adapter.id],
-      targetPlatforms: adapterPlatforms?.[adapter.pack] ?? platformScopes.get(adapter.pack) ?? identity.targetPlatforms,
+      targetPlatforms: platformsFor(adapter),
       adapterOptions: option ? { [adapter.pack]: option } : {} };
     delete scoped.framework;
     if (!steps.some(step => step.id === 'ui.brand-support')) delete scoped.brandSupportRoot;
-    const prepared = prepareProject({ ...input, chosen: selected }, workspace, scoped);
-    const layout = { projectId: suffix === 'tauri' ? projectId : identity.projectId, server, command: command + ' --workspace-members',
+    const layout = { projectId: suffix === 'tauri' ? projectId : identity.projectId, server, backendClients, logo,
+      command: command + ' --workspace-members',
       flatAdapter: ['server', 'web', 'extension'].includes(suffix) ? adapter.id : undefined };
+    const prepared = await prepareProject({ ...input, chosen: selected }, workspace, scoped, layout);
     return { prepared, layout };
-  });
+  }));
   return { entries, names: { name: identity.nameZh, nameEn: identity.nameEn } };
 }
 
@@ -122,7 +130,7 @@ export async function createWorkspaceProjects(input) {
   assertOutsideProject(root);
   assertDownstreamLocation(root, catalog, harnessRoot);
   emptyTarget(root);
-  const { entries, names } = prepareWorkspaceMembers(input, root, 'create');
+  const { entries, names } = await prepareWorkspaceMembers(input, root, 'create');
   const result = { ...names, ...workspaceCreationSummary(root, entries) };
   if (!values.apply) return { status: 'preview', ...result };
   const projects = await installNewWorkspace(root, values, workspaceBlueprint(names), async stagedRoot => {
@@ -146,14 +154,14 @@ export async function addWorkspaceProject(input) {
   assertDownstreamLocation(workspace, catalog, harnessRoot, { allowAncestor: true });
   const original = readWorkspace(workspace);
   if (values['workspace-members']) {
-    const { entries } = prepareWorkspaceMembers(input, workspace, 'add');
+    const { entries } = await prepareWorkspaceMembers(input, workspace, 'add');
     assertVacantEntries(entries, original.manifest);
     const result = workspaceCreationSummary(workspace, entries);
     if (!values.apply) return { status: 'preview', ...result };
     const staged = await appendMembers(workspace, values, entries, harnessRoot);
     return { status: 'added', ...result, projects: staged.map(({ member }) => member) };
   }
-  const prepared = prepareProject(input, workspace);
+  const prepared = await prepareProject(input, workspace);
   const { root, identity: { projectId }, purpose } = prepared;
   vacant(root, original.manifest, projectId);
   const preview = { workspace, ...prepared.preview, purpose, framework: frameworkDirectory };

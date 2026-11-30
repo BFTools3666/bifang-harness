@@ -55,7 +55,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 ## 共用 UI
 - 共用 UI 包括主题与控件规范、数据网格，以及关于页与赞助页可复用的双语文案和本地品牌素材。适配器按需加载 `ui.foundation` 和 `ui.brand-support`。
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
-- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。创建时可在请求顶层填写 `logoMaster`，路径以请求文件所在目录为基准，也可提供绝对路径。Harness 留存母版及摘要并派发生成的图标；各端负责配置引用、资源落点和显示验证。需要支持页资料时通过顶层 `brandSupportRoot` 选择已确认的资料目录或 `bifang` 预设。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
+- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。支持页资料可通过顶层 `brandSupportRoot` 选择已确认的资料目录或 `bifang` 预设。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 - React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 提供 Mantine 列表实现与验证资料。打包入口由选定的端提供。
 - 独立 Rust CLI 和 stdio MCP 的源码归档在 [deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md)，目前暂停加载。
 
@@ -112,9 +112,13 @@ node scripts/harness.mjs upgrade --root /path/to/project
 
 创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展和 Go 后端服务，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
 
-选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，补齐本次创建所用的共同用途、可选的需求与验收条件和各端配置。选了 NSH 时继续选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建。
+选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，展示各端可用的起步能力并补齐适用配置。用途和需求只记录用户主动提供的内容，省略用途时用各端的开发能力名称登记。NSH 可选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建，并各自选择暂不接入后端、接入已有服务或接入同批新建的 Go 服务。已有服务填写可访问的 HTTP(S) 开发地址。React Web 默认生成空白页面，可选身份认证接入指导和列表与表格能力，支付暂无创建预设。
 
-创建空 Workspace 时，用 `form workspace` 确认名称和保存位置。根据英文名建议小写连字符目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，用 `create --empty-workspace --root /path/to/bifang-test-project --request /path/to/workspace.json` 核对路径，以「创建空 Workspace」为标题展示双语名称和实际路径。确认后沿用其余参数并加 `--apply`。命令行省略展示名时，默认取目录名。
+创建或追加实际成员时，用 `--phase logo` 读取选图步骤。结合已确认的双语项目名、设计规划及用户主动提供的需求、用途和品牌视觉偏好，调用图像生成能力分别生成三张不同的正方形 PNG。Codex 中优先使用内置图像生成工具。按 `candidate-1`、`candidate-2`、`candidate-3` 的顺序一次展示三张完整预览，请用户选定一张或重新生成。图像生成能力不可用时，创建停在 Logo 阶段。只创建 Go 服务也经过选图，同批成员共用一张选中的母版。
+
+创建请求顶层必须提交 `logoCandidates`，以三个候选编号为键填写 PNG 路径。`logoMaster` 填用户选中的同一路径。绝对路径和相对于请求文件所在目录的路径均可使用。将三张候选保存在目标目录之外，Harness 只安装选中的母版及派生资源，并在创建记录中保留摘要。Go 服务留存选中母版，产品功能可在后续使用它。已有成员继续使用当前 Logo。 [Logo 选图流程](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
+
+创建空 Workspace 时，用 `form workspace` 确认名称和保存位置，跳过 Logo 阶段。根据英文名建议小写连字符目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，用 `create --empty-workspace --root /path/to/bifang-test-project --request /path/to/workspace.json` 核对路径，以「创建空 Workspace」为标题展示双语名称和实际路径。确认后沿用其余参数并加 `--apply`。命令行省略展示名时，默认取目录名。
 
 ### 创建一个服务
 
@@ -124,16 +128,21 @@ node scripts/harness.mjs form add --workspace-members --phase capabilities
 node scripts/harness.mjs packs sync --pack go-server
 ```
 
-把上一步的 `cache` 路径赋给 `pack_cache`，加载所选 Skill 和详细表单。收齐详细设置和适用的品牌资料后，用 `--phase logo` 和 `ui.identity` 准备 Logo 或复用用户已确认的母版。
+把上一步的 `cache` 路径赋给 `pack_cache`，加载所选 Skill 和详细表单。收齐详细设置和适用的品牌资料后，进入 Logo 阶段。
 
 ```sh
 node scripts/harness.mjs load --select go-server.adapter --cache-dir "$pack_cache"
 node scripts/harness.mjs form add --workspace-members --phase details --select go-server.adapter --cache-dir "$pack_cache"
 node scripts/harness.mjs form add --workspace-members --phase logo --select go-server.adapter --cache-dir "$pack_cache"
+```
+
+生成并展示三张候选，用户选定后读取汇总表单。
+
+```sh
 node scripts/harness.mjs form add --workspace-members --phase review --select go-server.adapter --cache-dir "$pack_cache"
 ```
 
-按汇总表单生成创建请求。例如，将以下内容保存到项目目标目录之外的 `/path/to/billing_api.json`。平台和适配参数沿用已确认的详细表单答案，`logoMaster` 指向已确认的 PNG 母版。
+按汇总表单生成创建请求。例如，用户选了第二张时，将以下内容保存到项目目标目录之外的 `/path/to/billing_api.json`。平台和适配参数沿用已确认的详细表单答案。
 
 ```json
 {
@@ -141,8 +150,6 @@ node scripts/harness.mjs form add --workspace-members --phase review --select go
   "nameZh": "账单服务",
   "nameEn": "Billing API",
   "owner": "Sample Team",
-  "purpose": "负责账单和对账业务",
-  "requirements": "提供账单查询和对账汇总 API。",
   "frameworks": ["go-server.adapter"],
   "adapterPlatforms": { "go-server": ["server"] },
   "adapterOptions": {
@@ -155,7 +162,12 @@ node scripts/harness.mjs form add --workspace-members --phase review --select go
       "serverStorage": "none"
     }
   },
-  "logoMaster": "/path/to/billing-api-logo.png"
+  "logoCandidates": {
+    "candidate-1": "/path/to/billing-logos/candidate-1.png",
+    "candidate-2": "/path/to/billing-logos/candidate-2.png",
+    "candidate-3": "/path/to/billing-logos/candidate-3.png"
+  },
+  "logoMaster": "/path/to/billing-logos/candidate-2.png"
 }
 ```
 
@@ -168,7 +180,7 @@ node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --r
 
 ### 同时创建 NSH、Web 和后端
 
-从基础表单确认名称、位置和负责人。接着在开发能力表单中一次选中 NSH 全端应用、React Web 和 Go 后端服务。用同一组能力选择读取详情、准备一个 Logo 并汇总为一份创建请求。
+从基础表单确认名称、位置和负责人。接着在开发能力表单中一次选中 NSH 全端应用、React Web 和 Go 后端服务。用同一组能力选择读取详情，展示三张 Logo 候选，由用户选定三端共用的一张母版，再汇总为一份创建请求。
 
 ```sh
 node scripts/harness.mjs form create --workspace-members
@@ -186,7 +198,7 @@ node scripts/harness.mjs form create --workspace-members --phase details --cache
   --select nsh.adapter --select react-web.adapter --select go-server.adapter
 ```
 
-`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `bifang_demo`，`frameworks` 填写 `["nsh.adapter", "react-web.adapter", "go-server.adapter"]`。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。填写共同的 `purpose`，在 `adapterOptions` 中按包 ID 分别记录各端设置。Web 若选用本次创建的后端，使用所确认的 Go 服务开发地址。
+`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `bifang_demo`，`frameworks` 填写 `["nsh.adapter", "react-web.adapter", "go-server.adapter"]`。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。在 `adapterOptions` 中按包 ID 分别记录各端设置，例如 `{"nsh":{"serverMode":"none"},"react-web":{"serverMode":"create"}}`。这组设置让 NSH 先离线起步，Web 连接同批创建的 Go 服务。
 
 将创建请求存到目标目录之外，用以下命令核对请求和实际目录。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其他参数并加 `--apply`。
 
@@ -312,7 +324,7 @@ Markdown 与默认 JSON 使用同一个 Plan 摘要。摘要绑定迁移路径�
 
 可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`go-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。前端使用 Node.js 24 或更新版本，各自持有 `package.json` 和锁文件。服务使用 Go 1.26 或更新版本。
 
-例如，向已有 Workspace 追加 Web 和 Go 时，用 `packs sync --pack react-web --pack go-server` 同步对应能力包，把返回的 `cache` 路径赋给 `pack_cache`。
+例如，向已有 Workspace 追加 Web 和 Go 时，用 `packs sync --pack react-web --pack go-server` 同步对应能力包，把返回的 `cache` 路径赋给 `pack_cache`。读取详情后按 Logo 阶段生成并展示三张候选，取得选择后再提交创建请求。
 
 ```sh
 node scripts/harness.mjs form add --workspace-members --phase details --cache-dir "$pack_cache" \
@@ -340,7 +352,12 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
     "react-web": { "serverMode": "create" },
     "go-server": { "serverDatabase": "sqlite" }
   },
-  "logoMaster": "/path/to/sample-app-logo.png"
+  "logoCandidates": {
+    "candidate-1": "/path/to/sample-app-logos/candidate-1.png",
+    "candidate-2": "/path/to/sample-app-logos/candidate-2.png",
+    "candidate-3": "/path/to/sample-app-logos/candidate-3.png"
+  },
+  "logoMaster": "/path/to/sample-app-logos/candidate-1.png"
 }
 ```
 
@@ -379,7 +396,7 @@ Monorepo 发布使用 Workspace 根提交和所选成员的版本与门禁。发
 
 ### 打包指引表单
 
-项目选中适配器时自动带入该端打包 Skill 和表单数据。用 `form package --root <项目根>` 或 `form release --root <项目根>` 读取目标。提供项目目标识别的能力包会按该项目已启用的目标筛选。选定目标后再核对可用的构建宿主。源能力地图和下游 `.harness/bifang/SKILLS.md` 都可打开表单数据文件。`load` 也会返回对应能力的 `packageForm`。
+项目选中适配器时自动带入该端打包 Skill 和表单数据。用 `form package --root <项目根>` 读取 Harness 的共用确认项与各端目标，用 `form release --root <项目根>` 读取可随发布执行的目标。提供项目目标识别的能力包会按该项目已启用的目标筛选。选择目标后，复用已确认的阶段和产品版本，再按共用项核对宿主、架构、输出位置和用途。各端提供格式、签名、阶段配置及制品验收要求。源能力地图和下游 `.harness/bifang/SKILLS.md` 都可打开端侧表单数据文件。`load` 也会返回对应能力的 `packageForm`。
 
 ```sh
 node scripts/harness.mjs load --role operations --selection /path/to/project/.harness/bifang/capabilities.json \
@@ -403,7 +420,15 @@ node scripts/harness.mjs load --role operations --selection /path/to/project/.ha
 | `requiresSelection` | 需要显式选择的前置能力，排在本能力之前 |
 | `conflicts` | 组合在同一次计划中会被拒绝的能力 ID。目标包已安装时校验其 ID |
 
-适配器声明 `projectEntry: true`、`hooks.initialize`、`hooks.check` 和相对 Skill 的 `creationForm`，提供该框架的目标、选项和待确认需求。`check` 核对实际接线，并可返回 `workspace` 和 `unit`，由 Harness 登记启动与单元测试入口。可用 `hooks.detect` 从既有配置识别适配能力，接入时由 Harness 收集扫描证据并调用 `check` 复核。旧能力包沿用原有入口。
+适配器声明 `projectEntry: true`、`hooks.initialize`、`hooks.check` 和相对 Skill 的 `creationForm`，提供该框架的平台选项、专属字段和适用条件。Harness 在 `form create` 或 `form add` 的详情中按成员合成共用字段，按包 ID 把答案放入 `adapterOptions`。包可用 `sharedFields` 声明下列能力。
+
+| 声明 | Harness 合成的字段 |
+| --- | --- |
+| `backend` | `serverMode` 和 `devBaseUrl`。可用 `stageAddresses: true` 增加可延后的阶段地址，或用 `preferWorkspaceGo: true` 沿用同批 Go 为建议值。需填写设备可达地址的平台传给 `requireDevelopmentAddressFor`。 |
+| `primaryColor: true` | `primaryColor`，默认使用 `#5B5BD6`。 |
+| `sidebarMode` | `sidebarMode`，可用 `when.capabilities` 限定适用目标。 |
+
+包内 `fields` 保留端侧字段。已声明的共用字段由 Harness 生成。旧包的原字段由新版 Harness 继续识别。接入同批创建的 Go 服务时，初始化入口可读取同批 Go 适配器。初始化模块可导出只读的 `validateBackendOptions({ options, plan, identity })`，在创建预览时复用适配器的后端校验。`check` 核对实际接线，并可返回 `workspace` 和 `unit`，由 Harness 登记启动与单元测试入口。可用 `hooks.detect` 从既有配置识别适配能力，接入时由 Harness 收集扫描证据并调用 `check` 复核。
 
 创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记必须填写品牌资料的能力。Harness 在核对创建请求时校验这些规则。
 

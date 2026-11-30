@@ -93,6 +93,7 @@ Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提�
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `react-web.adapter` | [React Web 项目适配器](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-react-web-app/SKILL.md) · [创建表单](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-react-web-app/references/creation-form.json) | 实施 | `ui.identity`、`react.foundation` | `react-web.build` | — | — |
+| `react-web.identity-session` | [React Web 身份认证接入](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/react-web-auth-session/SKILL.md) | 实施 | `react-web.adapter`、`react.auth-session` | — | — | — |
 | `react-web.list-view` | [React Web 列表与表格](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-list-view/SKILL.md) | 实施 | `react-web.adapter`、`react.api-contract`、`ui.foundation` | — | — | — |
 | `react-web.build` | [构建 Vite Web 静态制品](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/references/package-form.json) | 交付 | `react-web.adapter` | — | — | — |
 

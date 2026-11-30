@@ -10,6 +10,7 @@ import { scanProject } from '../scripts/project-scan.mjs';
 import { workspaceFiles, workspaceLock } from '../scripts/workspace-layout.mjs';
 import { inspectFramework } from '../scripts/workspace-framework.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration } from '../scripts/workspace-migration.mjs';
+import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile } from './workspace.mjs';
 
 function fixture(t) {
@@ -291,6 +292,7 @@ test('release binds a framework library fingerprint and ship detects source drif
   const request = write(temporary, 'web.json', {
     projectId: 'web_product', nameZh: '共享库测试', nameEn: 'Framework fixture',
     owner: 'Fixture', purpose: '覆盖共享库交付', targetPlatforms: ['web'],
+    ...createLogoFixture(temporary),
   });
   const { root } = run(workspace, 'add', '--request', request, '--select', 'react-web.adapter', '--apply');
   const packagePath = 'web_product_web/package.json';

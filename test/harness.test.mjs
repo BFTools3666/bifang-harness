@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,9 @@ import { fileURLToPath } from 'node:url';
 import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/catalog.mjs';
 import { engineArgs, engineFile as engine, resource, testCatalog } from './workspace.mjs';
 import { requireShipTarget } from '../scripts/workflow-forms.mjs';
+import { acceptsWorkspaceGo, describeAdapterCreationForm } from '../scripts/shared-creation-fields.mjs';
+import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
+import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = path.dirname(path.dirname(engine));
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
@@ -309,14 +313,19 @@ test('Harness derives release and package choices from the selected adapter', t 
     ['workflow.stages']);
   assert.deepEqual(release.fields.find(field => field.id === 'after').actions.map(({ value, fields }) => [value, fields]),
     [['none', []], ['package', ['capability', 'target']], ['push', ['remote']]]);
-  const [form] = harness('form', 'package', ...args).forms;
+  const packageForm = harness('form', 'package', ...args);
+  const [form] = packageForm.forms;
+  assert.ok(packageForm.confirmations.some(item => item.includes('产品版本')));
+  assert.ok(packageForm.confirmations.some(item => item.includes('输出位置')));
   assert.equal(form.capability, 'tauri.package');
   assert.ok(form.targets.some(option => option.value === 'linux' && option.workflow === 'project'));
   assert.deepEqual(release.packageTargets, [
     { capability: form.capability, targets: form.targets.filter(option => option.workflow === 'ship') },
   ]);
   const web = ['--select', 'nsh.web'];
-  const [webForm] = harness('form', 'package', ...web).forms;
+  const webPackage = harness('form', 'package', ...web);
+  const [webForm] = webPackage.forms;
+  assert.deepEqual(webPackage.confirmations, packageForm.confirmations);
   assert.deepEqual(webForm.targets.map(target => target.value), ['web']);
   const webRelease = harness('form', 'release', ...web);
   assert.deepEqual(webRelease.packageTargets, []);
@@ -378,7 +387,7 @@ test('grouped creation records each adapter platform without sharing compatible 
 
   const model = { projectId: 'desktop_platforms', nameZh: '桌面双端', nameEn: 'Desktop Platforms',
     owner: 'Fixture', purpose: '确认各端平台独立', brandSupportRoot: 'bifang',
-    adapterPlatforms: { nsh: ['macos'], tauri: ['linux'] } };
+    adapterPlatforms: { nsh: ['macos'], tauri: ['linux'] }, ...createLogoFixture(scratch) };
   const args = ['create', '--workspace-members', '--root', root, '--request', request, ...selection];
   for (const [adapterPlatforms, targetPlatforms, error] of [
     [{ nsh: ['macos'] }, undefined, /adapterPlatforms\.tauri/u],
@@ -410,57 +419,139 @@ test('framework details precede the Logo step and the final creation request', t
     const capability = id + '.adapter';
     const selected = harness('form', 'add', '--select', capability);
     assert.equal(selected.phase, 'details');
-    assert.deepEqual(selected.fields.map(field => field.id),
-      ['purpose', 'requirements', ...(id === 'tauri' ? ['brandSupportRoot'] : [])]);
-    assert.equal(selected.fields.find(field => field.id === 'purpose').required, true);
-    assert.equal(selected.fields.find(field => field.id === 'requirements').required, false);
+    assert.deepEqual(selected.fields.map(field => field.id), id === 'tauri' ? ['brandSupportRoot'] : []);
     assert.deepEqual(selected.forms.map(form => form.capability), [capability]);
     const [{ pack, file, source, capability: _, ...form }] = selected.forms;
     assert.equal(pack, id);
-    assert.deepEqual(form, JSON.parse(fs.readFileSync(file, 'utf8')));
+    const { sharedFields, fields: owned, targetPlatforms, ...definition } = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const { fields, targetPlatforms: targets, ...metadata } = form;
+    assert.deepEqual(metadata, definition);
+    assert.deepEqual(targets.options, targetPlatforms.options);
+    assert.deepEqual(fields.slice(0, owned.length), owned);
+    assert.equal(new Set(fields.map(field => field.id)).size, fields.length);
+    if (sharedFields?.backend) {
+      const serviceMode = fields.find(field => field.id === 'serverMode');
+      assert.deepEqual(serviceMode.options.map(option => option.value), ['none', 'existing']);
+      assert.equal(serviceMode.default, 'none');
+      assert.ok(serviceMode.required);
+      assert.deepEqual(fields.find(field => field.id === 'devBaseUrl').when.answers.serverMode, ['existing', 'create']);
+    }
     assert.ok(source.url.endsWith('/references/creation-form.json'));
+    if (id === 'react-web') {
+      const features = form.fields[0];
+      assert.equal(features.id, 'webFeatures');
+      assert.match(features.label, /空白页面/u);
+      assert.deepEqual(features.default, []);
+      assert.deepEqual(features.options.map(option => option.value), ['react-web.identity-session', 'react-web.list-view']);
+    }
     if (id === 'nsh') {
-      const targets = form.fields.find(field => field.id === 'targets');
-      assert.equal(targets.type, 'capabilities');
-      assert.equal(targets.required, true);
-      assert.deepEqual(targets.options.map(option => option.value), ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'nsh.tui']);
+      const nshTargets = form.fields.find(field => field.id === 'targets');
+      assert.equal(nshTargets.type, 'capabilities');
+      assert.equal(nshTargets.required, true);
+      assert.deepEqual(nshTargets.options.map(option => option.value), ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'nsh.tui']);
       assert.ok(!Object.hasOwn(selected, 'requirePlatformsFor'));
       const desktop = form.fields.find(field => field.options?.some(option => option.value === 'nsh.tray'));
       assert.deepEqual(desktop.when.capabilities, ['nsh.desktop']);
-      assert.ok(form.questions.some(question => /开机启动/u.test(question.label)));
+      assert.ok(form.notes.some(note => /开机启动/u.test(note)));
+      assert.deepEqual(fields.find(field => field.id === 'sidebarMode').when.capabilities, ['nsh.desktop']);
     }
   }
   const selection = ['--select', 'nsh.desktop'];
   const details = harness('form', 'create', ...selection);
-  assert.deepEqual(details.fields.map(field => field.id), ['requirements']);
+  assert.deepEqual(details.fields, []);
   assert.deepEqual(details.requirePlatformsFor, ['nsh.desktop']);
   for (const stage of ['create', 'add']) {
     const logo = harness('form', stage, '--phase', 'logo', ...selection);
     assert.equal(logo.phase, 'logo');
     assert.equal(logo.skill, 'ui.identity');
-    assert.deepEqual(logo.fields.map(field => field.id), ['logoMaster']);
+    assert.deepEqual(logo.fields.map(field => [field.id, field.required]), [['logoCandidates', true], ['logoMaster', true]]);
+    assert.deepEqual(logo.logo, { candidateIds: ['candidate-1', 'candidate-2', 'candidate-3'], selectionRequired: true });
     const review = harness('form', stage, '--phase', 'review', ...selection);
     assert.equal(review.phase, 'review');
     assert.equal(review.title, '创建项目');
     assert.equal(review.review.title, review.title);
     assert.deepEqual(review.fields, []);
     const fields = review.request.fields.map(field => field.id);
-    for (const id of ['projectId', 'nameZh', 'nameEn', 'owner', 'targetPlatforms', 'adapterOptions', 'logoMaster']) {
+    for (const id of ['projectId', 'nameZh', 'nameEn', 'owner', 'targetPlatforms', 'adapterOptions', 'logoCandidates', 'logoMaster']) {
       assert.ok(fields.includes(id), id);
     }
-    assert.equal(review.request.fields.find(field => field.id === 'logoMaster').required, true);
+    for (const id of ['logoCandidates', 'logoMaster']) assert.equal(review.request.fields.find(field => field.id === id).required, true);
     assert.equal(fields.includes('purpose'), stage === 'add');
+    assert.equal(review.request.fields.find(field => field.id === 'purpose')?.required, stage === 'add' ? false : undefined);
+    assert.equal(review.request.fields.find(field => field.id === 'requirements').required, false);
     for (const id of ['root', 'direction', 'selection']) assert.ok(!fields.includes(id), id);
   }
   const scratch = temporary(t);
   const request = path.join(scratch, 'request.json');
   fs.writeFileSync(request, JSON.stringify({ projectId: 'form_fixture', nameZh: '表单验收',
-    nameEn: 'Form Fixture', owner: 'Tester', framework: 'nsh.adapter', targetPlatforms: ['macos', 'web'] }));
+    nameEn: 'Form Fixture', owner: 'Tester', framework: 'nsh.adapter', targetPlatforms: ['macos', 'web'],
+    ...createLogoFixture(scratch) }));
   const args = ['create', '--root', path.join(scratch, 'form_fixture'), '--request', request, '--select', 'nsh.web'];
   const unavailable = invoke(engine, args);
   assert.notEqual(unavailable.status, 0);
   assert.match(unavailable.stderr, /创建表单未提供目标平台：macos/u);
   assert.equal(harness(...args, '--select', 'nsh.desktop').status, 'preview');
+});
+
+test('project creation requires three distinct valid PNG candidates and a selection before writing', t => {
+  const scratch = temporary(t);
+  const root = path.join(scratch, 'logo_selection');
+  const request = path.join(scratch, 'request.json');
+  const { logoCandidates, logoMaster } = createLogoFixture(scratch);
+  const model = { projectId: 'logo_selection', nameZh: '标识验收', nameEn: 'Logo Selection', owner: 'Tester',
+    targetPlatforms: ['web'], logoCandidates, logoMaster };
+  const invalidPng = path.join(scratch, 'invalid.png');
+  const duplicatePng = path.join(scratch, 'duplicate.png');
+  fs.writeFileSync(invalidPng, 'invalid PNG');
+  fs.copyFileSync(logoMaster, duplicatePng);
+  const { 'candidate-3': unused, ...incomplete } = logoCandidates;
+  const args = ['create', '--root', root, '--request', request, '--select', 'react-web.adapter'];
+  for (const [change, pattern] of [
+    [{ logoCandidates: undefined }, /logoCandidates/u],
+    [{ logoCandidates: incomplete }, /logoCandidates|candidate-3/u],
+    [{ logoCandidates: { ...logoCandidates, 'candidate-3': logoMaster } }, /logoCandidates|candidate-3/u],
+    [{ logoCandidates: { ...logoCandidates, 'candidate-3': duplicatePng } }, /logoCandidates|candidate-3/u],
+    [{ logoCandidates: { ...logoCandidates, 'candidate-3': invalidPng } }, /PNG/u],
+    [{ logoMaster: undefined }, /logoMaster/u],
+    [{ logoMaster: duplicatePng }, /logoMaster|候选/u],
+  ]) {
+    fs.writeFileSync(request, JSON.stringify({ ...model, ...change }));
+    for (const mode of [[], ['--apply']]) {
+      const result = invoke(engine, [...args, ...mode]);
+      assert.equal(result.status, 1, result.stderr);
+      assert.match(result.stderr, pattern);
+      assert.ok(!fs.existsSync(root));
+    }
+  }
+});
+
+test('shared backend prompts are scoped per member for both current and cached adapter forms', () => {
+  const args = ['form', 'create', '--workspace-members', '--phase', 'details'];
+  const adapters = ['go-server.adapter', 'nsh.mobile', 'tauri.adapter', 'react-web.adapter', 'plasmo-extension.adapter'];
+  const current = harness(...args, ...adapters.flatMap(id => ['--select', id]));
+  const form = new Map(current.forms.map(item => [item.pack, item.fields]));
+  const field = (pack, id) => form.get(pack).find(item => item.id === id);
+  assert.equal(field('go-server', 'serverMode'), undefined);
+
+  const clients = ['nsh', 'tauri', 'react-web', 'plasmo-extension'];
+  for (const pack of clients) {
+    assert.deepEqual(field(pack, 'serverMode').options, field('nsh', 'serverMode').options);
+    assert.equal(field(pack, 'serverMode').default, ['nsh', 'tauri'].includes(pack) ? 'none' : 'create');
+    assert.deepEqual(field(pack, 'devBaseUrl').requiredWhen[0], { answers: { serverMode: ['existing'] } });
+    for (const stage of ['testBaseUrl', 'betaBaseUrl', 'releaseBaseUrl']) {
+      assert.equal(field(pack, stage)?.ask, pack === 'nsh' ? undefined : 'defer');
+    }
+  }
+  assert.deepEqual(field('nsh', 'devBaseUrl').requiredWhen[1],
+    { answers: { serverMode: ['create'] }, targetPlatforms: ['android', 'ios'] });
+  assert.deepEqual(field('react-web', 'primaryColor'), field('plasmo-extension', 'primaryColor'));
+
+  const step = testCatalog().capabilities.get('plasmo-extension.adapter');
+  const { sharedFields, ...oldForm } = step.creationForm;
+  const legacy = { ...step, creationForm: { ...oldForm, fields: [field('plasmo-extension', 'serverMode'),
+    field('plasmo-extension', 'devBaseUrl'), field('plasmo-extension', 'releaseBaseUrl'), field('plasmo-extension', 'primaryColor')] } };
+  assert.ok(acceptsWorkspaceGo(step) && acceptsWorkspaceGo(legacy));
+  assert.deepEqual(describeAdapterCreationForm(legacy, new Set(adapters)).fields, form.get('plasmo-extension'));
 });
 
 test('NSH creation preview requires a platform for every selected target and approved brand data when needed', t => {
@@ -475,7 +566,7 @@ test('NSH creation preview requires a platform for every selected target and app
   const destination = path.join(scratch, 'nsh_preview');
   const request = path.join(scratch, 'request.json');
   const model = { projectId: 'nsh_preview', nameZh: '多端预览', nameEn: 'Preview', owner: 'Fixture',
-    targetPlatforms: ['macos'] };
+    targetPlatforms: ['macos'], ...createLogoFixture(scratch) };
   const args = ['create', '--root', destination, '--request', request, ...selected];
   const missing = pattern => {
     fs.writeFileSync(request, JSON.stringify(model));
@@ -528,10 +619,10 @@ test('selected desktop, web and server capabilities can create one combined proj
   const projectId = 'form_composition';
   const request = path.join(scratch, 'request.json');
   const root = path.join(fs.realpathSync(scratch), projectId);
-  const logo = fileURLToPath(new URL('../.agents/skills/bifang-ui-identity/assets/defaults/icon.png', import.meta.url));
+  const logo = createLogoFixture(scratch);
   const input = {
     projectId, nameZh: '组合验收', nameEn: 'Composition Fixture', owner: 'Tester',
-    frameworks: adapters, targetPlatforms: ['macos', 'web', 'server'], logoMaster: logo,
+    frameworks: adapters, targetPlatforms: ['macos', 'web', 'server'], ...logo,
   };
   const args = ['create', '--root', root, '--request', request, ...selection];
   fs.writeFileSync(request, JSON.stringify({ ...input, frameworks: adapters.slice(1) }));
@@ -549,6 +640,10 @@ test('selected desktop, web and server capabilities can create one combined proj
   assert.equal(preview.root, root);
   assert.deepEqual(preview.initializers.slice().sort(), [...adapters, 'tauri.rust-core'].sort());
   assert.deepEqual(preview.identity.targetPlatforms, input.targetPlatforms);
+  const candidates = Object.fromEntries(Object.entries(logo.logoCandidates).map(([id, file]) =>
+    [id, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
+  assert.deepEqual(preview.identityResources.logo, { master: '.harness/identity/logo-master.png',
+    sha256: candidates['candidate-2'], selectedCandidate: 'candidate-2', candidates });
   assert.ok(!fs.existsSync(root));
   const result = harness(...args, '--apply');
   assert.equal(result.status, 'created');
@@ -557,9 +652,12 @@ test('selected desktop, web and server capabilities can create one combined proj
   assert.deepEqual(result.verified.find(entry => entry.capability === 'tauri.adapter').platforms, ['macos']);
   assert.match(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^target-platforms = \["macos"\]$/mu);
   assert.deepEqual(result.identityResources, preview.identityResources);
+  const selectedIcons = generateIconSet(fs.readFileSync(logo.logoMaster));
+  assert.deepEqual(fs.readFileSync(path.join(root, result.identityResources.logo.master)), selectedIcons.get('logo-master.png'));
   const desktopLogo = fs.readFileSync(path.join(root, projectId + '_gui/public/app-identity/logo.png'));
   const webLogo = fs.readFileSync(path.join(root, projectId + '_web/public/logo.png'));
-  assert.deepEqual(desktopLogo, webLogo);
+  assert.deepEqual(desktopLogo, selectedIcons.get('logo.png'));
+  assert.deepEqual(webLogo, selectedIcons.get('logo.png'));
   assert.equal(result.initialized.find(entry => entry.capability === 'react-web.adapter').serverMode, 'create');
 });
 

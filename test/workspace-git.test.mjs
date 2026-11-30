@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile } from './workspace.mjs';
 
 function fixture(t) {
@@ -12,6 +13,7 @@ function fixture(t) {
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, 'workspace');
   const request = path.join(scratch, 'request.json');
+  const logo = createLogoFixture(scratch);
   function execute(command, args, cwd = scratch) {
     return spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   }
@@ -32,7 +34,7 @@ function fixture(t) {
   };
   function add(id) {
     fs.writeFileSync(request, JSON.stringify({ projectId: id, nameZh: '账单服务', nameEn: id,
-      owner: 'Git Fixture', purpose: '管理账单', targetPlatforms: ['server'] }));
+      owner: 'Git Fixture', purpose: '管理账单', targetPlatforms: ['server'], ...logo }));
     const { member } = run('add', '--request', request, '--select', 'go-server.adapter', '--apply');
     const stagesFile = id + '/.harness/stages.json';
     const stages = JSON.parse(fs.readFileSync(path.join(root, stagesFile), 'utf8'));

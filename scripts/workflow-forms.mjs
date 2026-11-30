@@ -6,6 +6,8 @@ import { verifyReleaseVersion } from './project-version.mjs';
 import { validateReleaseEntry } from './release-notes.mjs';
 import { readReleaseGates } from './project-gates.mjs';
 import { releaseStages } from './stage-runner.mjs';
+import { describeAdapterCreationForm } from './shared-creation-fields.mjs';
+import { logoCandidateIds } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
 const projectNameQuestion = '您要创建的项目名称叫什么？';
 const chineseName = { id: 'nameZh', label: projectNameQuestion, type: 'string', required: true };
@@ -16,11 +18,15 @@ const workspaceProjectIdHelp = '使用小写英文字母、数字和下划线，
 const adapterPlatformsField = { id: 'adapterPlatforms', label: '各成员的目标平台', type: 'object', required: true,
   help: '以适配器包 ID 为键，各填对应成员选定的平台数组。' };
 const ownerField = { id: 'owner', label: '这个项目由谁负责？', type: 'string', required: true };
-const requirementField = { id: 'requirements', label: '需求与验收条件', type: 'string', multiline: true, required: false };
-const logoField = { id: 'logoMaster', label: '已确认的 Logo 母版 PNG 路径', type: 'string', required: true };
+const requirementField = { id: 'requirements', label: '需求与验收条件', type: 'string', multiline: true, required: false,
+  help: '仅记录用户已主动提供的内容，可以省略。' };
+const logoCandidatesField = { id: 'logoCandidates', label: '本次生成的三个 Logo 候选 PNG', type: 'object', required: true,
+  keys: logoCandidateIds, help: '由 Harness 以候选 ID 为键，记录逐张展示的 PNG 路径。' };
+const logoField = { id: 'logoMaster', label: '用户选中的 Logo 候选 PNG 路径', type: 'string', required: true };
 const brandSupportField = { id: 'brandSupportRoot', label: '已确认的品牌支持资料目录', type: 'string', required: false };
 const frameworkField = { id: 'framework', label: '您希望选用哪些方案？', type: 'list', required: true };
-const purposeField = { id: 'purpose', label: '子项目用途', type: 'string', required: true };
+const purposeField = { id: 'purpose', label: '子项目用途', type: 'string', required: false,
+  help: '仅记录用户已主动提供的用途，省略时使用所选开发能力的名称。' };
 const workspaceName = { id: 'name', label: projectNameQuestion, type: 'string', required: false,
   help: '保留用户提供的展示名。若为中文，先译为英文，再据此建议保存目录名。' };
 const workspaceFields = [workspaceName,
@@ -76,7 +82,7 @@ function projectRequestFields(member) {
     { id: 'frameworks', label: '本次创建的框架 ID', type: 'list', required: false },
     { id: 'targetPlatforms', label: '目标平台', type: 'list', required: true },
     { id: 'adapterOptions', label: '各能力包的适配参数', type: 'object', required: false },
-    logoField, brandSupportField];
+    logoCandidatesField, logoField, brandSupportField];
 }
 
 export function resolveFormPhase(stage, { phase, direction }, chosen) {
@@ -132,6 +138,11 @@ const fieldIds = fields => fields.map(field => field.id);
 const adapterPacks = plan => [...new Set(plan.steps.filter(step => step.hooks.initialize).map(step => step.pack))];
 const creationAdapters = steps => [...steps].filter(step => step.projectEntry && step.hooks.initialize && step.hooks.check);
 const shipTargets = form => form.targets.filter(target => target.workflow === 'ship');
+const packageConfirmations = [
+  '核对所选成员、本次阶段和产品版本，复用已确认的发布信息。',
+  '确认交付目标、适用的系统与架构、构建宿主及可用性。',
+  '确认预期输出位置和安装、部署或分发用途。',
+];
 
 export const formStages = ['create', 'add', 'workspace', 'release', 'package'];
 export const projectCreationTitle = '创建项目';
@@ -194,7 +205,10 @@ export async function describeForm(stage, plan, { phase, direction, root, member
   const forms = (await Promise.all(plan.steps.filter(step => step.packageForm)
     .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
     .filter(form => form.targets.length);
-  if (stage === 'package') return { ...header, forms };
+  if (stage === 'package') {
+    header.interaction.instructions += ' 先确定本次成员和端包提供的交付目标，再核对共用确认项与该目标的端侧检查。';
+    return { ...header, confirmations: packageConfirmations, forms };
+  }
   const packageTargets = forms.map(form => ({ capability: form.capability, targets: shipTargets(form) }))
     .filter(form => form.targets.length);
   const fields = releaseFields.map(field => field.id === 'after' && !packageTargets.length
@@ -221,7 +235,7 @@ function describeCreationForm(header, plan, phase, direction, members) {
       (members ? '新 Workspace 的目录建议使用英文连字符写法。每个所选端在 Workspace 根分别创建并登记，目录使用项目标识加适配器后缀。'
         : adding ? '子项目会使用该标识作为目录名。' : '建议使用项目标识作为最终保存目录名。') +
       '确认保存位置后继续询问负责人。在最终汇总中核对双语名称和项目标识。' +
-      '基础信息收齐后读取 --phase capabilities，先让用户选择开发能力，再收集用途和需求。');
+      '基础信息收齐后读取 --phase capabilities，再按所选开发能力读取各端详细表单。');
   } else if (phase === 'capabilities') {
     result.fields = [members ? { ...capabilityField, options: capabilityField.options.map(({ conflicts, ...option }) => option) }
       : capabilityField];
@@ -251,22 +265,24 @@ function describeCreationForm(header, plan, phase, direction, members) {
     const brand = { ...brandSupportField, required: brandRequired };
     result.adapterPacks = adapterPacks(plan);
     if (phase === 'details') {
-      result.forms = adapters.map(({ id, pack, title, source, creationForm }) => ({
-        capability: id, pack, ...(creationForm ?? { title, source, fields: [] }),
-      }));
-      result.fields = [...(member ? [members ? { ...purposeField, label: '项目用途' } : purposeField] : []), requirementField];
+      result.forms = adapters.map(adapter => describeAdapterCreationForm(adapter, active));
       if (brandRequired || active.has('ui.brand-support')) result.fields.push(brand);
       const targets = adapters.flatMap(adapter => (adapter.creationRules?.requirePlatformsFor ?? [])
         .filter(id => active.has(id)));
       if (targets.length) result.requirePlatformsFor = targets;
-      instructions('先用 load 读取所选 Skill。依次填写所选各端的表单，先确认决定适用性的选项，再问对应的平台、参数和需求。' +
+      instructions('先用 load 读取所选 Skill。依次展示各端当前能创建的功能，只收集适用的能力、平台和配置。' +
+        '在所选成员只有一个可用平台时直接填入。保留各端各自的平台和适配参数。' +
+        '已确认的能力型表单字段写入 --select，再读取更新后的详情。' +
         '选择 NSH 时复用已确认的目标，从 NSH 表单确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
-        '复用已提供的用途和需求。需澄清时结合所选端提问，需求与验收条件可跳过。' +
+        '各客户端分别确认后端来源。按当前成员的 when 和 requiredWhen 判定后续问题；标记 ask: defer 的阶段地址可留到对应阶段。' +
+        '项目用途和需求仅记录用户主动提供的内容，不单独询问。' +
         (members ? '分别记录每个适配器成员确认的目标平台。' : '将各端所选平台合并去重。') + '填写完整后读取 --phase logo。');
     } else if (phase === 'logo') {
-      result.fields = [logoField];
+      result.fields = [logoCandidatesField, logoField];
       result.skill = 'ui.identity';
-      instructions('详细表单收齐后，用 ui.identity 创建 Logo 或沿用获准使用的母版，确认后记录 logoMaster，再读取 --phase review。');
+      result.logo = { candidateIds: logoCandidateIds, selectionRequired: true };
+      instructions('详细表单收齐后，用 ui.identity 按项目名称、所选能力和用户已有的需求描述生成三张不同的正方形 Logo。' +
+        '将三个候选按固定 ID 一起展示，请用户选定或要求重做。记录候选路径和所选路径后，再读取 --phase review。');
     } else {
       const command = header.stage;
       const fields = projectRequestFields(member).map(field => {
@@ -278,7 +294,7 @@ function describeCreationForm(header, plan, phase, direction, members) {
       result.request = { fields, option: '--request' };
       result.review = { title: projectCreationTitle, command, question: '您确认按以上信息创建项目吗？',
         options: ['确认创建', '修改信息'], ...(members ? { args: ['--workspace-members'] } : {}) };
-      instructions('汇总基础信息、适用的平台、能力、适配参数、需求和已确认的 Logo。整理为 JSON 请求，使用所选能力和保存位置运行 ' +
+      instructions('汇总基础信息、适用的平台、能力、适配参数和已确认的 Logo，附上用户已主动提供的用途或需求。整理为 JSON 请求，使用所选能力和保存位置运行 ' +
         command + (members ? ' --workspace-members' : '') + ' 校验请求，展示实际保存位置和 Logo 摘要。' +
         (members ? '逐一展示各端成员的绝对路径。' : '') + '确认最新汇总后执行创建，核对实际项目目录和适配器初始化结果。');
     }
@@ -344,7 +360,7 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
   for (const [name, input] of Object.entries(adapterOptions)) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(name + ' 适配参数应为 JSON 对象');
   }
-  const { framework, frameworks, requirements, logoMaster, brandSupportRoot } = model;
+  const { framework, frameworks, requirements, logoCandidates, logoMaster, brandSupportRoot } = model;
   for (const adapter of adaptersRequiringBrandSupport(adapters, active)) {
     const bundledBrand = adapterOptions[adapter.pack]?.brandSupportRoot;
     if (bundledBrand === undefined) {
@@ -376,10 +392,15 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
     projectId, nameZh: textField(nameZh, 'nameZh'), nameEn: textField(nameEn, 'nameEn'),
     owner: textField(owner, 'owner'), targetPlatforms, adapterOptions,
   };
+  const defaultPurpose = adapters.map(adapter => capabilityField.options.find(option => option.framework === adapter.id)?.label ?? adapter.title)
+    .join('、');
+  if (!logoCandidates) throw new Error('创建项目需要本次生成的三个 Logo 候选（logoCandidates）');
+  assertFields(logoCandidates, logoCandidateIds, 'logoCandidates');
+  const candidates = Object.fromEntries(logoCandidateIds.map(id => [id, textField(logoCandidates[id], 'logoCandidates.' + id, 4096)]));
   return {
     identity, platformScopes, frameworks: [...adapterIds],
-    ...(member ? { purpose: textField(model.purpose, 'purpose', 400) } : {}), requirements,
-    logoMaster: logoMaster === undefined ? undefined : textField(logoMaster, 'logoMaster', 4096),
+    ...(member ? { purpose: model.purpose === undefined ? defaultPurpose : textField(model.purpose, 'purpose', 400) } : {}), requirements,
+    logoCandidates: candidates, logoMaster: textField(logoMaster, 'logoMaster', 4096),
     brandSupportRoot: brandSupportRoot === undefined ? undefined : textField(brandSupportRoot, 'brandSupportRoot', 4096),
   };
 }
