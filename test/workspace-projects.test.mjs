@@ -267,9 +267,10 @@ test('Workspace starts empty and accepts many separate projects of different and
   const packageBytes = fs.readFileSync(packagePath);
   assert.deepEqual(Object.keys(JSON.parse(packageBytes).scripts), ['projects', 'dev', 'debug', 'test']);
   const baseForm = harness('form', 'add');
-  assert.match(baseForm.fields.map(field => field.id).join(','), /owner,purpose,requirements$/u);
+  assert.deepEqual(baseForm.fields.map(field => field.id), ['nameZh', 'root', 'projectId', 'nameEn', 'owner']);
   const serverForm = harness('form', 'add', '--select', 'go-server.adapter');
   assert.equal(serverForm.phase, 'details');
+  assert.deepEqual(serverForm.fields.map(field => field.id), ['purpose', 'requirements']);
   assert.equal(serverForm.forms[0].capability, 'go-server.adapter');
   const projects = [
     ['billing_api', '业务服务', '管理账单业务', 'go-server.adapter', ['server'], 'Go'],
@@ -304,6 +305,13 @@ test('Workspace starts empty and accepts many separate projects of different and
     assert.deepEqual(fs.readFileSync(packagePath), packageBytes);
   }
   assert.deepEqual(manifest().projects.map(item => item.id), projects.map(row => row[0]));
+  for (const id of ['nsh_desktop', 'tauri_desktop']) {
+    const scope = ['--root', root, '--project', id];
+    const [form] = harness('form', 'package', ...scope).forms;
+    assert.deepEqual(form.targets.map(target => target.value), ['macos']);
+    const release = harness('form', 'release', ...scope);
+    assert.deepEqual(release.packageTargets, [{ capability: form.capability, targets: form.targets }]);
+  }
   const web = path.join(root, 'web_portal');
   const skill = path.join(web, '.harness/bifang/skills/web-implement-list-view/SKILL.md');
   assert.ok(!fs.existsSync(skill));

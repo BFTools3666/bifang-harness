@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { readJson } from './catalog.mjs';
 import { digest, hook, jsonBytes, ordinaryPath, projectRoot, sha256 } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
@@ -192,7 +193,7 @@ function executePackage(root, route, stage) {
       timeout: 30 * 60_000, maxBuffer: 24 * 1024 * 1024, encoding: 'utf8',
     });
     if (result.status !== 0) throw new Error('能力包打包失败：' + (result.error?.message ?? (result.stderr || result.stdout).slice(-6000)));
-    return (result.stdout + result.stderr).trim().slice(-8000);
+    return result;
   } finally {
     if (directory) fs.rmSync(directory, { recursive: true, force: true });
   }
@@ -228,6 +229,11 @@ export async function shipRelease({ catalog, values }) {
   const expected = digest(preview);
   if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
   if (values.apply !== expected) throw new Error('交付预览摘要不匹配');
+  const { collectArtifacts } = routes.action === 'package'
+    ? await import(pathToFileURL(catalog.capabilities.get(routes.capability).hooks.ship).href) : {};
+  if (collectArtifacts !== undefined && typeof collectArtifacts !== 'function') {
+    throw new Error(routes.capability + ' 的 collectArtifacts 应为函数');
+  }
   return driver.withLock(() => {
     const verifySource = () => {
       const now = inspectSource();
@@ -244,13 +250,19 @@ export async function shipRelease({ catalog, values }) {
         refs: driver.publish(routes.remote, release.branch, release.channelRef ?? release.channel, release.tag,
           position.head, { includeBranch: !state.member }) };
     }
-    const output = executePackage(root, routes, release.channel);
+    const { stdout, stderr } = executePackage(root, routes, release.channel);
     verifySource();
     const artifact = routes.artifact ?? routes.output;
-    const artifacts = routes.artifacts ?? (typeof artifact === 'string' ? [artifact] : []);
+    const artifacts = collectArtifacts
+      ? collectArtifacts({ route: routes, stdout, stderr })
+      : routes.artifacts ?? (typeof artifact === 'string' ? [artifact] : []);
+    if (!Array.isArray(artifacts) || artifacts.some(file => typeof file !== 'string' || !file)) {
+      throw new Error(routes.capability + ' 返回了无效的制品路径');
+    }
     const verification = releaseGateResults(root, config, release, unit, artifacts);
     verifySource();
-    return { status: 'package-command-completed', ...preview, output, verification, nextRole: 'operations' };
+    const output = (stdout + stderr).trim().slice(-8000);
+    return { status: 'package-command-completed', ...preview, output, artifacts, verification, nextRole: 'operations' };
   });
 }
 

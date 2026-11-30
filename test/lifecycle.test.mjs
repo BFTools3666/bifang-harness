@@ -140,6 +140,11 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
     }
     if (member === 'extension') {
       assert.deepEqual(result.initialized[0].targets, ['firefox-mv2']);
+      const readForm = (stage, scope) => JSON.parse(command(scratch, process.execPath, [harness, 'form', stage, ...packs, ...scope]));
+      const [form] = readForm('package', ['--root', root]).forms;
+      assert.deepEqual(form.targets.map(target => target.value), ['firefox-mv2', 'all']);
+      const release = readForm('release', ['--selection', path.join(root, managed, 'capabilities.json')]);
+      assert.deepEqual(release.packageTargets, [{ capability: form.capability, targets: form.targets }]);
       assert.deepEqual(fs.readFileSync(path.join(root, id, 'assets/icon.png')),
         fs.readFileSync(path.join(sharedIdentity, 'assets/defaults/icon.png')));
       const locale = JSON.parse(fs.readFileSync(path.join(root, id, 'locales/en/messages.json'), 'utf8'));
@@ -301,8 +306,8 @@ test('a combined release uses each adapter version and operations runs the selec
   const artifact = path.join(scratch, 'index.html');
   const hook = path.join(scratch, 'ship.mjs');
   fs.writeFileSync(hook, 'export function ship({ root }) {\n' +
-    '  return { cwd: root, command: process.execPath, args: ' + JSON.stringify([script, artifact]) +
-    ', output: ' + JSON.stringify(artifact) + ' };\n}\n');
+    '  return { cwd: root, command: process.execPath, args: ' + JSON.stringify([script, artifact]) + ' };\n}\n' +
+    'export function collectArtifacts({ stdout }) { return [stdout.split("\\n")[0]]; }\n');
   catalog.capabilities.get('react-web.build').hooks.ship = hook;
   const planned = await shipRelease({ catalog, values: { root } });
   const values = { root, apply: planned.sha256 };
@@ -310,17 +315,20 @@ test('a combined release uses each adapter version and operations runs the selec
   await assert.rejects(shipRelease({ catalog, values }), /能力包打包失败/u);
   assert.equal(fs.existsSync(artifact), false);
 
-  fs.writeFileSync(script, 'require("node:assert/strict").equal(process.env.BIFANG_STAGE, "release");\n' +
-    'require("node:fs").writeFileSync(process.argv[2], "Bad package");\n');
+  const packagingScript = contents => 'require("node:assert/strict").equal(process.env.BIFANG_STAGE, "release");\n' +
+    'require("node:fs").writeFileSync(process.argv[2], ' + JSON.stringify(contents) + ');\n' +
+    'console.log(process.argv[2]);\nconsole.log("x".repeat(9000));\n';
+  fs.writeFileSync(script, packagingScript('Bad package'));
   await assert.rejects(shipRelease({ catalog, values }), /release 阶段命令失败/u);
-  fs.writeFileSync(script, 'require("node:assert/strict").equal(process.env.BIFANG_STAGE, "release");\n' +
-    'require("node:fs").writeFileSync(process.argv[2], "<h1>Fixture</h1>");\n');
+  fs.writeFileSync(script, packagingScript('<h1>Fixture</h1>'));
   const shipped = await shipRelease({ catalog, values });
   assert.equal(shipped.status, 'package-command-completed');
   assert.equal(shipped.nextRole, 'operations');
   assert.deepEqual(shipped.verification.e2e, { status: 'passed', commands: 1 });
   assert.equal(shipped.verification.unit.results.length, 2);
-  assert.equal(fs.readFileSync(shipped.route.output, 'utf8'), '<h1>Fixture</h1>');
+  assert.deepEqual(shipped.artifacts, [artifact]);
+  assert.equal(shipped.output.length, 8000);
+  assert.equal(fs.readFileSync(shipped.artifacts[0], 'utf8'), '<h1>Fixture</h1>');
 });
 
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {

@@ -45,7 +45,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 | 能力 | Harness 维护 | 项目与适配器提供 |
 | --- | --- | --- |
-| `workflow.forms` | 基础信息、项目方向、详细表单、Logo 和创建汇总，以及发布和打包表单 | 选定框架提供平台、功能、适配参数和交付目标 |
+| `workflow.forms` | 基础信息、开发能力多选、详细表单、Logo 和创建汇总，以及发布和打包表单 | 选定框架提供平台、功能、适配参数和交付目标 |
 | `workflow.workspace` | 创建 Monorepo、登记子项目、解析本轮成员范围，生成接入和升级 Plan | 各项目的用途、技术栈、开发入口及已确认的接入范围 |
 | `workflow.records` | 为所选成员生成 Plan、ADR 与 ChangeLog | 实施步骤、决策证据、用户确认和验收结果 |
 | `workflow.stages` | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
@@ -112,14 +112,15 @@ node scripts/harness.mjs upgrade --root /path/to/project
 
 创建空 Workspace 时，用 `form workspace` 确认名称和保存位置。根据英文名建议小写、以连字符分隔的最终目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，再用 `create --root /path/to/bifang-test-project --request /path/to/workspace.json` 预览并核对名称和实际路径。命令行省略展示名时，默认取目录名。
 
-创建独立项目用 `form create`，在已有 Workspace 内追加子项目用 `form add`。根据英文名拟定标识，沿用用户已提供的有效标识，并收齐负责人和适用的需求、成员用途。用户只提供一种语言的展示名时，由助手补译，在最终汇总中核对双语名称和标识。基础字段收齐后，再问「您接下来想做什么？」。用户可以只选一个方向，也可以将桌面、网页和后端等方向组合到同一个项目。框架候选会给出各方向对应的能力包和选择值。
+创建独立项目用 `form create`，在已有 Workspace 内追加子项目用 `form add`。根据英文名拟定标识，沿用用户已提供的有效标识。用户只提供一种语言的展示名时，由助手补译，在最终汇总中核对双语名称和标识。确认身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展和 Go 后端服务，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包、能力 ID 和适用的冲突约束。
+
+选择完成后读取所选端的详细表单，再补齐成员用途、可选的需求与验收条件以及各端配置。选了 NSH 时继续选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 在同一项目中互斥，两者都需要时可各建一个 Workspace 成员。
 
 ### 创建一个服务
 
 ```sh
 node scripts/harness.mjs form add
-node scripts/harness.mjs form add --phase direction
-node scripts/harness.mjs form add --phase framework --direction server
+node scripts/harness.mjs form add --phase capabilities
 node scripts/harness.mjs packs sync --pack go-server
 ```
 
@@ -167,11 +168,10 @@ node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/bill
 
 ### 同时创建桌面、Web 和后端
 
-在方向表单中一次选中桌面、Web 和后端。每个方向至少选一个适用的方案。下面以 Tauri、React Web 和 Go Server 为例，用同一组能力选择读取详情、准备一个 Logo 并汇总为一份创建请求。
+在开发能力表单中一次选中 Tauri 桌面应用、React Web 和 Go 后端服务。用同一组能力选择读取详情、准备一个 Logo 并汇总为一份创建请求。
 
 ```sh
-node scripts/harness.mjs form create --phase framework \
-  --direction desktop --direction web --direction server
+node scripts/harness.mjs form create --phase capabilities
 node scripts/harness.mjs packs sync --pack tauri --pack react-web --pack go-server
 ```
 
@@ -232,7 +232,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | 命令 | 处理结果 |
 | --- | --- |
 | `form workspace` | 读取 Workspace 的名称和保存目录字段 |
-| `form create [--phase <阶段>] [--select <能力 ID>]` | 读取独立项目的基础、方向、框架、详情、Logo 或汇总表单 |
+| `form create [--phase <阶段>] [--select <能力 ID>]` | 读取独立项目的基础、开发能力、详情、Logo 或汇总表单 |
 | `form add [--phase <阶段>] [--select <能力 ID>]` | 读取追加成员的对应表单 |
 | `scope --root <Workspace> --project <ID>` | 确认本轮一个或多个项目 |
 | `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON>` | 为本轮项目预览工程记录，加 `--apply` 创建 |
@@ -349,7 +349,7 @@ Monorepo 发布使用 Workspace 根提交和所选成员的版本与门禁。发
 
 ### 打包指引表单
 
-项目选中适配器时自动带入该端打包 Skill 和表单数据。用 Harness 的 `form package` 统一读取，按当前项目和宿主复核适用性。源能力地图和下游 `.harness/bifang/SKILLS.md` 都可打开数据文件。`load` 也会返回对应能力的 `packageForm`。
+项目选中适配器时自动带入该端打包 Skill 和表单数据。用 `form package --root <项目根>` 或 `form release --root <项目根>` 读取目标。提供项目目标识别的能力包会按该项目已启用的目标筛选。选定目标后再核对可用的构建宿主。源能力地图和下游 `.harness/bifang/SKILLS.md` 都可打开表单数据文件。`load` 也会返回对应能力的 `packageForm`。
 
 ```sh
 node scripts/harness.mjs load --role operations --selection /path/to/project/.harness/bifang/capabilities.json \
@@ -377,11 +377,11 @@ node scripts/harness.mjs load --role operations --selection /path/to/project/.ha
 
 创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记必须填写品牌资料的能力。规则在创建预览时校验。
 
-版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
+版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。可在 `ship` 返回的路由中声明制品路径，或从同一模块导出 `collectArtifacts({ route, stdout, stderr })`，在命令成功后同步返回实际制品路径数组。`ship` 将这些路径写入执行结果的 `artifacts`，供运维收集与 E2E 核对。初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 
 适配器可以在 `check` 返回 `workspace`，提供 `technologies` 和 `development`。开发入口声明 `id`、相对子项目根的 `cwd`、可执行文件名 `command` 和参数数组 `args`。Harness 的 Workspace 启动器使用这些入口。已登记的 NSH、Tauri、Go、React Web 和 Plasmo 适配器也可从其生成的开发脚本解析入口。
 
-打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow`（`ship` 或 `project`）和 `guidance`。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于表单筛选和 `ship` 验证。执行者按 `confirmations` 核对项目配置。创建和发布请求采用 Harness 表单给出的字段。
+打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow`（`ship` 或 `project`）和 `guidance`。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于表单筛选和 `ship` 验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的表单目标值数组，供已受管项目的发布和打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用 Harness 表单给出的字段。
 
 开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序。登记有变化时生成地图后复核。
 

@@ -9,7 +9,7 @@ description: 创建毕方 Harness Monorepo、确定 Workspace 项目范围、组
 
 同一 Workspace 的子项目和 `framework/` 库按 `{项目名}-{类型}-{其他附加}` 命名。`{项目名}` 取该下游项目的英文名称对应的目录名，`{类型}` 取实际宿主或库类型，`{其他附加}` 用于标明用途或区分同类型成员。例如，在 `quick-start` 项目中可用 `quick-start-nsh-desktop`、`quick-start-go-server-api` 和 `framework/quick-start-rust-rules`。在要求 `snake_case` 的 `projectId` 字段中填写对应形式，例如 `quick_start_go_server_api`。
 
-用 `form add` 先确认成员展示名和用户指定的已有下游 Workspace，再按表单补齐身份、用途和需求。根据英文名称拟定标识，并沿用用户已提供的有效标识。基础信息收齐后让用户选一个或多个项目方向，为已选框架加载对应 Skill 和详细表单。单次创建的各端共用项目标识、Logo 和一份供 `--request` 使用的创建 JSON。需要分别登记多个成员时，为每个成员按相应表单创建。独立项目用 `form create` 进入同一流程，用户指定的外部最终目录名须与 `projectId` 一致。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
+用 `form add` 先确认成员展示名、用户指定的已有下游 Workspace 和负责人。根据英文名称拟定标识，并沿用用户已提供的有效标识。用 `--phase capabilities` 展示可创建的开发能力及各自用途，让用户在同一轮选择一项或多项。加载所选能力的 Skill 和详细表单后，再补齐成员用途、适用的需求和各端设置。单次创建的各端共用项目标识、Logo 和一份供 `--request` 使用的创建 JSON。需要分别登记多个成员时，为每个成员按相应表单创建。独立项目用 `form create` 进入同一流程，用户指定的外部最终目录名须与 `projectId` 一致。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
 
 用 `add --root <已有下游 Workspace>` 预览最终成员目录 `<Workspace>/<projectId>`。用户核对完整信息和实际路径后，以预览的 `workspace` 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。独立项目按 `create` 预览返回的 `root` 执行。
 

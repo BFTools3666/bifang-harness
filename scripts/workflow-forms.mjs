@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { assertFields, assertIds, readJson } from './catalog.mjs';
 import { verifyReleaseVersion } from './project-version.mjs';
 import { validateReleaseEntry } from './release-notes.mjs';
@@ -26,28 +27,45 @@ const rootField = { id: 'root', label: '您希望把项目放在哪个文件夹�
 const memberRootField = { ...rootField, label: '您希望把子项目加到哪个工作区？',
   help: '请提供 Harness 源码工程之外的已有下游 Workspace 目录。路径各级目录均不得含中文，预览会显示子项目的最终保存目录。' };
 
-function frameworkOption(framework, label, value = framework) {
-  return { value, framework, label, pack: framework.split('.')[0], selection: [value] };
+function creationCapability(framework, label, description, conflicts = []) {
+  return { value: framework, framework, label, description, pack: framework.split('.')[0], selection: [framework],
+    ...(conflicts.length ? { conflicts } : {}) };
 }
 
-const nsh = (target) => ({
-  ...frameworkOption('nsh.adapter', 'Native Shell（NSH）', 'nsh.' + target),
-  conflicts: ['tauri.adapter'],
-});
-const tauri = { ...frameworkOption('tauri.adapter', 'Tauri'), conflicts: ['nsh.adapter'] };
+const tauri = creationCapability('tauri.adapter', 'Tauri 桌面应用',
+  '创建可安装在 macOS、Windows 或 Linux 上的桌面软件。', ['nsh.adapter']);
+const nsh = creationCapability('nsh.adapter', 'NSH 全端应用',
+  '在同一个项目中按需启用桌面、移动、Web 或终端界面。', ['tauri.adapter']);
+const reactWeb = creationCapability('react-web.adapter', 'React Web',
+  '创建通过浏览器访问的网站、管理后台或其他 Web 应用。');
+const plasmoExtension = creationCapability('plasmo-extension.adapter', 'Plasmo 浏览器扩展',
+  '创建运行在 Chrome 或 Firefox 中的浏览器扩展。');
+const goServer = creationCapability('go-server.adapter', 'Go 后端服务',
+  '创建向网页、客户端或其他系统提供 API 的服务。');
+const capabilityField = {
+  id: 'capabilities', label: '您想创建哪些类型的项目？', type: 'list', required: true,
+  help: '可以多选，例如回复「1、3、5」。',
+  options: [tauri, nsh, reactWeb, plasmoExtension, goServer],
+};
+
+function directionalOption({ framework, pack, value, conflicts }, label, selected = value) {
+  return { value: selected, framework, label, pack, selection: [selected], ...(conflicts ? { conflicts } : {}) };
+}
+
+const nshTarget = target => directionalOption(nsh, 'Native Shell（NSH）', 'nsh.' + target);
 const projectDirections = [
-  { value: 'desktop', label: '桌面应用', frameworks: [tauri, nsh('desktop')] },
-  { value: 'mobile', label: '手机或平板应用', frameworks: [nsh('mobile')] },
+  { value: 'desktop', label: '桌面应用', frameworks: [directionalOption(tauri, 'Tauri'), nshTarget('desktop')] },
+  { value: 'mobile', label: '手机或平板应用', frameworks: [nshTarget('mobile')] },
   { value: 'web', label: '网站或网页应用',
-    frameworks: [frameworkOption('react-web.adapter', 'React Web'), nsh('web')] },
-  { value: 'extension', label: '浏览器扩展', frameworks: [frameworkOption('plasmo-extension.adapter', 'Plasmo')] },
-  { value: 'server', label: '后端服务', frameworks: [frameworkOption('go-server.adapter', 'Go Server')] },
-  { value: 'terminal', label: '带交互界面的终端应用', frameworks: [nsh('tui')] },
+    frameworks: [directionalOption(reactWeb, 'React Web'), nshTarget('web')] },
+  { value: 'extension', label: '浏览器扩展', frameworks: [directionalOption(plasmoExtension, 'Plasmo')] },
+  { value: 'server', label: '后端服务', frameworks: [directionalOption(goServer, 'Go Server')] },
+  { value: 'terminal', label: '带交互界面的终端应用', frameworks: [nshTarget('tui')] },
 ];
 const directionField = { id: 'direction', label: '您接下来想做什么？', type: 'list', required: true,
   help: '可以选一项或多项一起创建。',
   options: projectDirections.map(({ value, label }) => ({ value, label })) };
-const creationPhases = ['base', 'direction', 'framework', 'details', 'logo', 'review'];
+const creationPhases = ['base', 'capabilities', 'details', 'logo', 'review', 'direction', 'framework'];
 
 function projectRequestFields(member) {
   return [chineseName, projectIdField, englishName, ownerField, ...(member ? [purposeField] : []), requirementField,
@@ -123,7 +141,23 @@ function enabledForm(form, plan) {
   return { ...form, targets: form.targets.filter(target => (target.requires ?? []).every(id => active.has(id))) };
 }
 
-export function describeForm(stage, plan, phase, direction) {
+async function projectPackageForm(step, plan, root) {
+  const form = enabledForm(step.packageForm, plan);
+  if (!root || !step.hooks.ship || !form.targets.length) return form;
+  const { packageTargets } = await import(pathToFileURL(step.hooks.ship).href);
+  if (packageTargets === undefined) return form;
+  if (typeof packageTargets !== 'function') throw new Error(step.id + ' 的 packageTargets 应为函数');
+
+  const targets = await packageTargets({ root });
+  const declared = new Set(step.packageForm.targets.map(target => target.value));
+  if (!Array.isArray(targets) || targets.some(target => !declared.has(target))) {
+    throw new Error(step.id + ' 返回了打包表单未登记的项目目标');
+  }
+  const enabled = new Set(targets);
+  return { ...form, targets: form.targets.filter(target => enabled.has(target.value)) };
+}
+
+export async function describeForm(stage, plan, { phase, direction, root } = {}) {
   const header = {
     schemaVersion: 1,
     stage,
@@ -147,8 +181,8 @@ export function describeForm(stage, plan, phase, direction) {
     return { ...header, fields: [workspaceName, rootField], request: { fields: workspaceFields, option: '--request' } };
   }
   if (phase) return describeCreationForm(header, plan, phase, direction);
-  const forms = plan.steps.filter(step => step.packageForm)
-    .map(step => ({ capability: step.id, ...enabledForm(step.packageForm, plan) }))
+  const forms = (await Promise.all(plan.steps.filter(step => step.packageForm)
+    .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
     .filter(form => form.targets.length);
   if (stage === 'package') return { ...header, forms };
   const packageTargets = forms.map(form => ({ capability: form.capability, targets: shipTargets(form) }))
@@ -169,12 +203,18 @@ function describeCreationForm(header, plan, phase, direction) {
       { ...projectIdField, required: false, help: '由助手根据英文名拟定。使用小写英文字母、数字和下划线，' +
         '以字母开头，最多 48 字符。沿用用户已提供的有效标识。' },
       { ...englishName, required: false, help: '已提供一个展示名时，由助手补译缺失的名称供最终核对。' },
-      ownerField, ...(member ? [purposeField] : []), requirementField,
+      ownerField,
     ];
     instructions('中英文展示名至少取得一项，由助手补译另一项。保留用户提供的名称，' +
       '在询问保存位置前根据英文名拟定项目标识，沿用用户已提供的有效标识。' +
       (member ? '子项目会使用该标识作为目录名。' : '建议使用项目标识作为最终保存目录名。') +
-      '在最终汇总中核对双语名称和项目标识。基础信息收齐后读取 --phase direction。');
+      '在最终汇总中核对双语名称和项目标识。下一步读取 --phase capabilities，先让用户选择开发能力，再收集用途和需求。');
+  } else if (phase === 'capabilities') {
+    result.fields = [capabilityField];
+    instructions('把所有可选项用编号和用途说明作为同一个多选问题展示，复用用户已明确选择的能力。' +
+      '问询工具不支持多选时，直接在对话中列出全部选项，请用户回复一个或多个编号。' +
+      '按 conflicts 检查组合。需要同时创建 Tauri 和 NSH 时，可以在同一 Workspace 下分别创建两个子项目。' +
+      '将所选项的 pack 去重后重复传入 packs sync --pack，再使用返回的 cache 路径和去重后的全部 selection 加载 Skill 和详细表单。');
   } else if (phase === 'direction') {
     result.fields = [directionField];
     instructions('用户可以确认一个或多个方向。用 --phase framework 查看方案，每个方向重复传入一次 --direction。');
@@ -198,12 +238,15 @@ function describeCreationForm(header, plan, phase, direction) {
       result.forms = adapters.map(({ id, pack, title, source, creationForm }) => ({
         capability: id, pack, ...(creationForm ?? { title, source, fields: [] }),
       }));
-      if (brandRequired || active.has('ui.brand-support')) result.fields = [brand];
+      result.fields = [...(member ? [purposeField] : []), requirementField];
+      if (brandRequired || active.has('ui.brand-support')) result.fields.push(brand);
       const targets = adapters.flatMap(adapter => (adapter.creationRules?.requirePlatformsFor ?? [])
         .filter(id => active.has(id)));
       if (targets.length) result.requirePlatformsFor = targets;
       instructions('先用 load 读取所选 Skill。依次填写所选各端的表单，先确认决定适用性的选项，再问对应的平台、参数和需求。' +
-        '复用方向已确认的能力，将各端所选平台合并去重。填写完整后读取 --phase logo。');
+        '选择 NSH 时复用已确认的目标，从 NSH 表单确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
+        '复用已提供的用途和需求。需澄清时结合所选端提问，需求与验收条件可跳过。' +
+        '将各端所选平台合并去重。填写完整后读取 --phase logo。');
     } else if (phase === 'logo') {
       result.fields = [logoField];
       result.skill = 'ui.identity';

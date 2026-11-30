@@ -60,7 +60,8 @@ const help = `用法
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
   node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
   node scripts/harness.mjs form <workspace|add|create|release|package> [--root <项目根> | --select <id> ... | --selection <文件>]
-  node scripts/harness.mjs form <add|create> --phase <base|direction|framework|details|logo|review> [--direction <方向 ID> ...] [--select <id> ...]
+  node scripts/harness.mjs form <add|create> --phase <base|capabilities|details|logo|review> [--select <id> ...]
+  node scripts/harness.mjs form <add|create> --phase <direction|framework> [--direction <方向 ID> ...]
   node scripts/harness.mjs version --root <项目根> [--stage beta|release] [--expect <x.y.z>]
   node scripts/harness.mjs validate [--check-map]
   node scripts/harness.mjs create --root <Workspace> [--request <Workspace JSON>] [--apply]
@@ -118,13 +119,18 @@ async function packsCommand([action, ...args]) {
   return json({ cache, ...await syncPacks(cache, registry, pins) });
 }
 
+function managedSelectionRoot(file) {
+  if (file === undefined) return undefined;
+  const selection = path.resolve(file);
+  const project = path.dirname(path.dirname(path.dirname(selection)));
+  return selection === path.join(project, layerPath, 'capabilities.json') ? project : undefined;
+}
+
 function installedLayer(command, values) {
   if (['create', 'add', 'upgrade'].includes(command)) return undefined;
   if (values.root !== undefined) return readLayer(projectRoot(values.root));
-  if (values.selection === undefined) return undefined;
-  const selection = path.resolve(values.selection);
-  const project = path.dirname(path.dirname(path.dirname(selection)));
-  return selection === path.join(project, layerPath, 'capabilities.json') ? readLayer(project) : undefined;
+  const project = managedSelectionRoot(values.selection);
+  return project && readLayer(project);
 }
 
 function standaloneCatalog(command, values, chosen) {
@@ -222,6 +228,10 @@ async function runSingle(command, values, stage) {
   if (command === 'create' && values.selection === undefined && values.select === undefined) {
     return json(createWorkspace({ values, harnessRoot: root }));
   }
+  if (command === 'form' && (stage === 'workspace' || ['base', 'capabilities', 'direction', 'framework'].includes(values.phase))) {
+    const phase = resolveFormPhase(stage, values);
+    return json(await describeForm(stage, { selected: [], steps: [] }, { phase, direction: values.direction }));
+  }
   if (values.focus && !values.selection && !values.root) throw new Error('--focus 需要 --selection 或 --root');
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
   if (values.root !== undefined && ['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'ship'].includes(command) &&
@@ -238,8 +248,8 @@ async function runSingle(command, values, stage) {
   }
   const chosen = values.selection !== undefined ? readSelection(values.selection) : values.select ?? installed?.selection.selected;
   const phase = command === 'form' ? resolveFormPhase(stage, values, chosen) : undefined;
-  if (command === 'form' && (stage === 'workspace' || ['base', 'direction', 'framework'].includes(phase))) {
-    return json(describeForm(stage, { selected: [], steps: [] }, phase, values.direction));
+  if (phase === 'base') {
+    return json(await describeForm(stage, { selected: [], steps: [] }, { phase }));
   }
   const catalog = commandCatalog(command, values, installed, chosen);
   if (command === 'map') {
@@ -276,7 +286,10 @@ async function runSingle(command, values, stage) {
   if (command === 'release') return json(await prepareRelease(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = planSelection(catalog, chosen ?? [], values.focus);
-  if (command === 'form') return json(describeForm(stage, plan, phase, values.direction));
+  if (command === 'form') {
+    const formRoot = installed && (values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root));
+    return json(await describeForm(stage, plan, { phase, direction: values.direction, root: formRoot }));
+  }
   if (command === 'version') {
     const expected = values.expect === undefined ? undefined : verifyReleaseVersion(values.expect);
     const projectDirectory = projectRoot(values.root);
