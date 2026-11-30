@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
-import { ordinaryPath, projectRoot } from './lifecycle-io.mjs';
+import { byCodeUnit, ordinaryPath, projectRoot } from './lifecycle-io.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 
 const recordTypes = {
@@ -141,7 +141,7 @@ function latestMatchingRecord(root, directoryRelative, baseId, markdown) {
     candidates.push({ name: item.name, timestamp: suffix });
   }
   if (!candidates.length) return null;
-  candidates.sort((a, b) => b.timestamp.localeCompare(a.timestamp));
+  candidates.sort((a, b) => byCodeUnit(b.timestamp, a.timestamp));
   const latest = candidates[0];
   const relative = directoryRelative + '/' + latest.name;
   const file = ordinaryPath(root, relative);

@@ -1,29 +1,20 @@
-import { skillResourceFor } from './lifecycle-io.mjs';
+import { importCapabilityScript } from './lifecycle-io.mjs';
 
-const repositoryPath = 'scripts/repository.mjs';
-
-function gitResource(plan) {
-  const release = plan.steps.find(step => step.id === 'git.release');
-  if (!release) throw new Error('项目的能力计划缺少 git.release');
-  return skillResourceFor(release, plan);
-}
+const repository = steps => importCapabilityScript(steps, 'git.release', 'scripts/repository.mjs',
+  '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
 
 export async function gitDriver(plan, options) {
-  const file = gitResource(plan)('git.release', repositoryPath);
-  const { git } = await import(file.href);
+  const { git } = await repository(plan.steps);
   return git(options);
 }
 
 export async function initializeGitWorkspace(plan, root) {
-  const file = gitResource(plan)('git.release', repositoryPath);
-  const { initializeWorkspaceRepository } = await import(file.href);
+  const { initializeWorkspaceRepository } = await repository(plan.steps);
   initializeWorkspaceRepository(root);
 }
 
 export async function initializeGitWorkspaceFromCatalog(catalog, root) {
-  const release = catalog?.capabilities?.get('git.release');
-  if (!release) throw new Error('缺少 Git 能力 git.release，请先运行 packs sync --pack git');
-  return initializeGitWorkspace({ steps: [release] }, root);
+  return initializeGitWorkspace({ steps: [catalog?.capabilities?.get('git.release')] }, root);
 }
 
 export async function workspaceGitDriver(plans, options) {

@@ -1,9 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { jsonBytes, ordinaryPath, projectRoot } from './lifecycle-io.mjs';
-import { acceptsWorkspaceGo } from './shared-creation-fields.mjs';
+import { hook, jsonBytes, ordinaryPath, projectRoot } from './lifecycle-io.mjs';
+import { readLayer } from './managed-layer.mjs';
+import { planSelection } from './selection.mjs';
+import { acceptsWorkspaceBackend, backendFieldIds, defaultBackendDevUrl, effectiveServerMode, isBackendAdapter }
+  from './shared-creation-fields.mjs';
 import { workspaceAt } from './workspace-layout.mjs';
-import { readWorkspace, resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
+import { resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
 
 export const serviceStages = ['dev', 'test', 'beta', 'release'];
 export const stageOptionKeys = Object.freeze({
@@ -12,12 +15,11 @@ export const stageOptionKeys = Object.freeze({
   beta: 'betaBaseUrl',
   release: 'releaseBaseUrl',
 });
-export const defaultWorkspaceGoDevUrl = 'http://127.0.0.1:8080';
-
+const serverModes = ['none', 'existing', 'create'];
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
-const tauriBaseCsp = "default-src 'self'; connect-src ipc: http://ipc.localhost";
-const tauriStyleCsp = "; style-src 'self' 'unsafe-inline'";
+const requiresHttps = stage => stage === 'beta' || stage === 'release';
 
+/** 唯一的服务地址校验：无凭据、查询参数或片段的 HTTP(S) 地址，beta/release 的远端须为 HTTPS。 */
 export function parseServiceUrl(value, key, requireHttps = false) {
   if (value === undefined || value === '') return undefined;
   if (typeof value !== 'string' || !/^https?:\/\//iu.test(value) || /[\s\u0000-\u001f\u007f"'#?*\\]/u.test(value)) {
@@ -45,22 +47,43 @@ export function validateServiceUrls(input, label = 'serviceUrls') {
     if (!serviceStages.includes(key)) {
       throw new Error(label + ' 包含未知阶段：' + key);
     }
-    const parsed = parseServiceUrl(value, label + '.' + key, key === 'beta' || key === 'release');
+    const parsed = parseServiceUrl(value, label + '.' + key, requiresHttps(key));
     if (parsed) result[key] = parsed;
   }
   return result;
 }
 
-function isFile(file) {
-  return Boolean(fs.lstatSync(file, { throwIfNoEntry: false })?.isFile());
+/** 拆出端侧自有参数与 Harness 统一生成的后端参数。 */
+export function splitBackendOptions(options = {}) {
+  const own = {};
+  const backend = {};
+  for (const [key, value] of Object.entries(options)) (backendFieldIds.includes(key) ? backend : own)[key] = value;
+  return { own, backend };
 }
 
-function isDirectory(dir) {
-  return Boolean(fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory());
+/** 端只接收规范化后的 { serverMode, baseUrls }；接入方式、地址与 HTTPS 规则在此统一校验。 */
+export function normalizeBackendOptions(adapter, input, hasServer) {
+  const serverMode = effectiveServerMode(adapter, input, hasServer);
+  if (!serverModes.includes(serverMode)) throw new Error(adapter.id + ' 的 serverMode 请选择 ' + serverModes.join('、'));
+  if (serverMode === 'create' && !hasServer) {
+    throw new Error(adapter.id + ' 的 serverMode=create 需要同批选择后端适配器，或追加到已有后端的 Workspace');
+  }
+  const baseUrls = {};
+  for (const stage of serviceStages) {
+    const key = stageOptionKeys[stage];
+    const raw = input[key] ?? (stage === 'dev' && serverMode === 'create' ? defaultBackendDevUrl : undefined);
+    const url = parseServiceUrl(raw, key, requiresHttps(stage));
+    if (url) baseUrls[stage] = url;
+  }
+  if (serverMode === 'none' && Object.keys(baseUrls).length) {
+    throw new Error(adapter.id + ' 的 serverMode=none 不能配置服务地址');
+  }
+  if (serverMode !== 'none' && !baseUrls.dev) throw new Error(adapter.id + ' 的服务接线需要 devBaseUrl');
+  return { serverMode, baseUrls };
 }
 
 function readJsonIfExists(file) {
-  if (!isFile(file)) return null;
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return null;
   try {
     return JSON.parse(fs.readFileSync(file, 'utf8'));
   } catch {
@@ -68,162 +91,54 @@ function readJsonIfExists(file) {
   }
 }
 
-function isGoServerMember(memberRoot) {
-  const capabilities = readJsonIfExists(path.join(memberRoot, '.harness/bifang/capabilities.json'));
-  if (capabilities?.selected?.includes('go-server.adapter')) return true;
+function recordedServerMode(memberRoot) {
   const creation = readJsonIfExists(path.join(memberRoot, '.harness/creation.json'));
-  if (creation?.initialized?.some(item => item.capability === 'go-server.adapter') ||
-      creation?.verified?.some(item => item.capability === 'go-server.adapter')) return true;
-  const candidates = [memberRoot, path.join(memberRoot, path.basename(memberRoot) + '_server')];
-  return candidates.some(dir =>
-    isFile(path.join(dir, 'go.mod')) &&
-    isFile(path.join(dir, 'cmd/server/main.go')) &&
-    isFile(path.join(dir, 'configs/config.yaml')));
+  return creation?.initialized?.find(item => typeof item?.serverMode === 'string')?.serverMode;
 }
 
-function creationServerMode(memberRoot) {
-  const creation = readJsonIfExists(path.join(memberRoot, '.harness/creation.json'));
-  const entry = creation?.initialized?.find(item => typeof item?.serverMode === 'string');
-  return entry?.serverMode;
-}
+const posixPath = value => value.split(path.sep).join('/');
 
-function readEnvStageUrls(dir, prefix) {
-  const urls = {};
-  const sources = {};
-  const pattern = new RegExp('^' + prefix + '_API_BASE_URL=(.*)$', 'mu');
-  for (const stage of serviceStages) {
-    const file = path.join(dir, '.env.' + stage);
-    if (!isFile(file)) continue;
-    const match = pattern.exec(fs.readFileSync(file, 'utf8'));
-    const raw = match?.[1]?.trim();
-    if (!raw) continue;
-    try {
-      const parsed = parseServiceUrl(raw, stageOptionKeys[stage], stage === 'beta' || stage === 'release');
-      if (parsed) {
-        urls[stage] = parsed;
-        sources[stage] = file;
-      }
-    } catch {
-      // 忽略无法解析的非标准本地占位值
-    }
-  }
-  return { urls, sources };
-}
-
-function readJsonStageUrls(file) {
-  const data = readJsonIfExists(file);
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return { urls: {}, sources: {} };
-  const urls = {};
-  const sources = {};
-  for (const stage of serviceStages) {
-    const raw = data[stage];
-    if (!raw) continue;
-    try {
-      const parsed = parseServiceUrl(raw, stageOptionKeys[stage], stage === 'beta' || stage === 'release');
-      if (parsed) {
-        urls[stage] = parsed;
-        sources[stage] = file;
-      }
-    } catch {
-      // 忽略无效条目
-    }
-  }
-  return { urls, sources };
-}
-
-function findDirectChild(parent, predicate) {
-  if (!isDirectory(parent)) return null;
-  for (const name of fs.readdirSync(parent)) {
-    if (name.startsWith('.')) continue;
-    const candidate = path.join(parent, name);
-    if (isDirectory(candidate) && predicate(candidate, name)) return candidate;
-  }
-  return null;
-}
-
-function inspectMemberBackend(workspaceRoot, project) {
+async function inspectMemberBackend(workspaceRoot, project, catalogFor) {
   const memberRoot = path.join(workspaceRoot, project.directory);
-  if (!isDirectory(memberRoot)) return null;
-  if (isGoServerMember(memberRoot)) {
-    return { id: project.id, directory: project.directory, kind: 'go-server', connected: false, baseUrls: {}, sources: {} };
-  }
-  const serverMode = creationServerMode(memberRoot);
-
-  // 1. React Web / Plasmo Extension
-  for (const [kind, suffix, prefix, marker] of [
-    ['react-web', '_web', 'VITE', 'vite.config.ts'],
-    ['plasmo-extension', '_extension', 'PLASMO_PUBLIC', 'src/popup.tsx'],
-  ]) {
-    const nested = path.join(memberRoot, project.directory + suffix);
-    const appDir = isFile(path.join(nested, marker)) ? nested : isFile(path.join(memberRoot, marker)) ? memberRoot : null;
-    if (!appDir) continue;
-    const { urls, sources } = readEnvStageUrls(appDir, prefix);
-    const connected = serverMode ? serverMode !== 'none' : Object.keys(urls).length > 0;
-    return {
-      id: project.id, directory: project.directory, kind, appDir, prefix, connected,
-      baseUrls: urls,
-      sources: Object.fromEntries(Object.entries(sources).map(([stage, file]) => [stage, path.relative(workspaceRoot, file).split(path.sep).join('/')])),
-    };
-  }
-
-  // 2. Tauri
-  const tauriGui = findDirectChild(memberRoot, dir => isFile(path.join(dir, 'src-tauri/tauri.conf.json')));
-  if (tauriGui) {
-    const configFile = path.join(tauriGui, 'backend.config.json');
-    const { urls, sources } = readJsonStageUrls(configFile);
-    const connected = isFile(configFile) || (serverMode !== undefined && serverMode !== 'none');
-    return {
-      id: project.id, directory: project.directory, kind: 'tauri', appDir: tauriGui, configFile,
-      tauriConfigFile: path.join(tauriGui, 'src-tauri/tauri.conf.json'),
-      connected,
-      baseUrls: urls,
-      sources: Object.fromEntries(Object.entries(sources).map(([stage, file]) => [stage, path.relative(workspaceRoot, file).split(path.sep).join('/')])),
-    };
-  }
-
-  // 3. NSH
-  const nshApp = findDirectChild(memberRoot, dir => isFile(path.join(dir, 'nsh.json')));
-  if (nshApp) {
-    const configFile = path.join(nshApp, 'backend.config.json');
-    const backendTs = path.join(nshApp, 'backend.ts');
-    let { urls, sources } = readJsonStageUrls(configFile);
-    if (!Object.keys(urls).length && isFile(backendTs)) {
-      const text = fs.readFileSync(backendTs, 'utf8');
-      const legacy = /export\s+const\s+backendBaseUrl\s*:\s*string\s*=\s*"([^"]+)"/u.exec(text);
-      if (legacy) {
-        try {
-          const parsed = parseServiceUrl(legacy[1], 'devBaseUrl', false);
-          if (parsed) {
-            urls = { dev: parsed };
-            sources = { dev: backendTs };
-          }
-        } catch {
-          // ignore
-        }
-      }
+  const layer = readLayer(memberRoot);
+  if (!layer) return null;
+  const plan = planSelection(catalogFor(memberRoot, layer), layer.selection.selected);
+  const base = { id: project.id, directory: project.directory };
+  if (plan.steps.some(isBackendAdapter)) return { ...base, role: 'server', connected: false, baseUrls: {}, sources: {} };
+  const client = plan.steps.find(step => step.hooks.inspectBackend);
+  if (!client) return null;
+  const report = await (await hook(client, 'inspectBackend'))({ root: memberRoot, plan });
+  if (!report) return null;
+  const baseUrls = {};
+  const sources = {};
+  for (const stage of serviceStages) {
+    try {
+      const url = parseServiceUrl(report.baseUrls?.[stage], stageOptionKeys[stage], requiresHttps(stage));
+      if (!url) continue;
+      baseUrls[stage] = url;
+      sources[stage] = posixPath(path.join(project.directory, report.sources[stage]));
+    } catch {
+      // 成员中未通过统一校验的占位地址不参与 Workspace 共享地址推导
     }
-    const connected = isFile(configFile) || isFile(backendTs) || (serverMode !== undefined && serverMode !== 'none');
-    return {
-      id: project.id, directory: project.directory, kind: 'nsh', appDir: nshApp, configFile, backendTs,
-      nshConfigFile: path.join(nshApp, 'nsh.json'),
-      connected,
-      baseUrls: urls,
-      sources: Object.fromEntries(Object.entries(sources).map(([stage, file]) => [stage, path.relative(workspaceRoot, file).split(path.sep).join('/')])),
-    };
   }
-
-  return null;
+  const recorded = recordedServerMode(memberRoot);
+  const connected = recorded === undefined ? Boolean(report.connected) : recorded !== 'none';
+  return { ...base, role: 'client', connected, baseUrls, sources, memberRoot, client, plan };
 }
 
-export function inspectWorkspaceBackend(workspaceRoot) {
+/** 汇总 Workspace 后端成员与各端已配置地址；端的文件布局由各自的 inspectBackend hook 读取。 */
+export async function inspectWorkspaceBackend(workspaceRoot, catalogFor) {
   const workspace = workspaceAt(workspaceRoot);
-  if (!workspace) return null;
+  return workspace && inspectBackendOf(workspace, catalogFor);
+}
+
+async function inspectBackendOf(workspace, catalogFor) {
   const { manifest } = workspace;
-  const members = manifest.projects.map(project => inspectMemberBackend(workspace.root, project)).filter(Boolean);
+  const members = (await Promise.all(manifest.projects
+    .map(project => inspectMemberBackend(workspace.root, project, catalogFor)))).filter(Boolean);
   const projectIds = new Set(manifest.projects.map(project => project.id));
   const recordedMember = manifest.backend?.member && projectIds.has(manifest.backend.member) ? manifest.backend.member : undefined;
-  const detectedServer = members.find(item => item.kind === 'go-server')?.id;
-  const member = recordedMember ?? detectedServer ?? null;
+  const member = recordedMember ?? members.find(item => item.role === 'server')?.id ?? null;
   const recordedBaseUrls = {};
   const baseUrls = {};
   const sources = {};
@@ -237,21 +152,18 @@ export function inspectWorkspaceBackend(workspaceRoot) {
     }
   }
 
-  const connectedClients = members.filter(item => item.kind !== 'go-server' && item.connected);
+  const connectedClients = members.filter(item => item.role === 'client' && item.connected);
   for (const stage of serviceStages) {
     if (baseUrls[stage]) continue;
-    const found = connectedClients
-      .filter(client => client.baseUrls[stage])
-      .map(client => ({ url: client.baseUrls[stage], source: client.sources[stage] }));
-    const unique = new Set(found.map(item => item.url));
-    if (unique.size === 1) {
-      baseUrls[stage] = found[0].url;
-      sources[stage] = found[0].source;
+    const found = connectedClients.filter(client => client.baseUrls[stage]);
+    if (new Set(found.map(client => client.baseUrls[stage])).size === 1) {
+      baseUrls[stage] = found[0].baseUrls[stage];
+      sources[stage] = found[0].sources[stage];
     }
   }
 
   if (!baseUrls.dev && member) {
-    baseUrls.dev = defaultWorkspaceGoDevUrl;
+    baseUrls.dev = defaultBackendDevUrl;
     sources.dev = 'workspace-default';
   }
 
@@ -263,8 +175,8 @@ export function inspectWorkspaceBackend(workspaceRoot) {
     recordedBaseUrls,
     baseUrls,
     sources,
-    members: members.map(({ id, directory, kind, connected, baseUrls: urls, sources: memberSources }) =>
-      ({ id, directory, kind, connected, baseUrls: urls, sources: memberSources })),
+    members: members.map(({ id, directory, role, client, connected, baseUrls: urls, sources: memberSources }) =>
+      ({ id, directory, role, ...(client ? { capability: client.id } : {}), connected, baseUrls: urls, sources: memberSources })),
     _detailedMembers: members,
   };
 }
@@ -273,13 +185,11 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
   const explicitShared = validateServiceUrls(serviceUrls);
   const hasWorkspaceServer = Boolean(batchServer || existingBackend?.hasServer);
   const clientInfo = members
-    .filter(({ adapter }) => acceptsWorkspaceGo(adapter))
+    .filter(({ adapter }) => acceptsWorkspaceBackend(adapter))
     .map(({ adapter }) => {
       const option = adapterOptions[adapter.pack] ?? {};
-      const explicitMode = option.serverMode;
-      const preferGo = Boolean(adapter.creationForm?.sharedFields?.backend?.preferWorkspaceGo);
-      const effectiveMode = explicitMode ?? (hasWorkspaceServer && preferGo ? 'create' : 'none');
-      return { adapter, pack: adapter.pack, option, explicitMode, effectiveMode };
+      return { pack: adapter.pack, option, explicitMode: option.serverMode,
+        effectiveMode: effectiveServerMode(adapter, option, hasWorkspaceServer) };
     });
 
   const sharedUrls = { ...(existingBackend?.baseUrls ?? {}), ...explicitShared };
@@ -291,14 +201,13 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
     const candidates = new Set();
     let sawValue = false;
     for (const { option } of connected) {
-      const raw = option[key] ?? (stage === 'dev' ? option.developmentBaseUrl : undefined);
-      if (raw === undefined || raw === '') continue;
+      if (option[key] === undefined || option[key] === '') continue;
       sawValue = true;
       try {
-        const parsed = parseServiceUrl(raw, key, stage === 'beta' || stage === 'release');
+        const parsed = parseServiceUrl(option[key], key, requiresHttps(stage));
         if (parsed) candidates.add(parsed);
       } catch {
-        // 保留原始值，由具体适配器在 preview 阶段抛出预期校验错误
+        // 保留原始值，由 normalizeBackendOptions 在预览阶段抛出对应成员的校验错误
       }
     }
     if (sawValue && candidates.size === 1) {
@@ -307,7 +216,7 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
   }
 
   if (!sharedUrls.dev && hasWorkspaceServer && (batchServer || connected.some(client => client.effectiveMode === 'create'))) {
-    sharedUrls.dev = defaultWorkspaceGoDevUrl;
+    sharedUrls.dev = defaultBackendDevUrl;
   }
 
   const resolvedAdapterOptions = { ...adapterOptions };
@@ -317,8 +226,7 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
     let mutated = false;
     for (const stage of serviceStages) {
       const key = stageOptionKeys[stage];
-      const alreadySet = next[key] !== undefined || (stage === 'dev' && next.developmentBaseUrl !== undefined);
-      if (!alreadySet && sharedUrls[stage]) {
+      if (next[key] === undefined && sharedUrls[stage]) {
         next[key] = sharedUrls[stage];
         mutated = true;
       }
@@ -348,55 +256,6 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
   return { adapterOptions: resolvedAdapterOptions, sharedUrls, backend };
 }
 
-function tauriCsp(...addresses) {
-  const origins = new Set(addresses.filter(Boolean).map(address => new URL(address).origin));
-  return [tauriBaseCsp, ...origins].join(' ') + tauriStyleCsp;
-}
-
-function nshHttpGrants(baseUrls) {
-  const grants = [];
-  const seen = new Set();
-  for (const stage of serviceStages) {
-    const href = baseUrls[stage];
-    if (!href) continue;
-    const url = new URL(href);
-    const host = url.hostname.replace(/\.+$/u, '');
-    const scheme = url.protocol.slice(0, -1);
-    const grant = {
-      host,
-      schemes: [scheme],
-      port: Number(url.port || (scheme === 'https' ? 443 : 80)),
-      pathPrefix: url.pathname.replace(/\/+$/u, '') || '/',
-    };
-    const key = JSON.stringify(grant);
-    if (!seen.has(key)) {
-      seen.add(key);
-      grants.push(grant);
-    }
-  }
-  return grants;
-}
-
-function renderUpdatedEnv(content, prefix, url) {
-  const key = prefix + '_API_BASE_URL=';
-  const pattern = new RegExp('^' + prefix + '_API_BASE_URL=.*$', 'mu');
-  if (pattern.test(content)) return content.replace(pattern, () => key + url);
-  const suffix = content.endsWith('\n') || !content ? '' : '\n';
-  return content + suffix + key + url + '\n';
-}
-
-function renderUpdatedNshBackendTs(content, baseUrls, stage, url) {
-  const mapPattern = /(export\s+const\s+backendBaseUrls\b[^=]*=\s*Object\.freeze\()([\s\S]*?)(\);)/u;
-  if (mapPattern.test(content)) {
-    return content.replace(mapPattern, (_, head, _body, tail) => head + JSON.stringify(baseUrls, null, 2) + tail);
-  }
-  const legacyPattern = /(export\s+const\s+backendBaseUrl\s*:\s*string\s*=\s*)"[^"]*"(;)/u;
-  if (stage === 'dev' && legacyPattern.test(content)) {
-    return content.replace(legacyPattern, (_, head, tail) => head + JSON.stringify(url) + tail);
-  }
-  return content;
-}
-
 function atomicWrite(file, bytes) {
   const dir = path.dirname(file);
   fs.mkdirSync(dir, { recursive: true });
@@ -410,11 +269,28 @@ function atomicWrite(file, bytes) {
   }
 }
 
-export function syncWorkspaceBackend({ root, stage, url, projects, apply = false }) {
+async function renderMemberEdits(workspaceRoot, member, baseUrls) {
+  const files = await (await hook(member.client, 'renderBackend'))({ root: member.memberRoot, plan: member.plan, baseUrls });
+  if (!Array.isArray(files) || files.some(item => typeof item?.path !== 'string' || typeof item.content !== 'string')) {
+    throw new Error(member.client.id + ' 的 renderBackend 应返回 { path, content } 数组');
+  }
+  const edits = [];
+  for (const { path: relative, content } of files) {
+    const file = ordinaryPath(member.memberRoot, relative);
+    const bytes = Buffer.from(content);
+    const before = fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(file) : null;
+    if (before?.equals(bytes)) continue;
+    edits.push({ file, relative: posixPath(path.relative(workspaceRoot, file)), bytes });
+  }
+  return edits;
+}
+
+export async function syncWorkspaceBackend({ root, stage, url, projects, apply = false, catalogFor }) {
   if (!root) throw new Error('需要 --root <Workspace>');
   const workspaceRoot = projectRoot(root);
-  if (!workspaceAt(workspaceRoot)) throw new Error('--root 必须为 Harness Workspace 根');
-  const info = inspectWorkspaceBackend(workspaceRoot);
+  const workspace = workspaceAt(workspaceRoot);
+  if (!workspace) throw new Error('--root 必须为 Harness Workspace 根');
+  const info = await inspectBackendOf(workspace, catalogFor);
   if (stage === undefined && url === undefined) {
     if (apply) throw new Error('配置服务地址需要 --stage <dev|test|beta|release> 与 --url <地址>');
     return {
@@ -432,11 +308,10 @@ export function syncWorkspaceBackend({ root, stage, url, projects, apply = false
   if (!serviceStages.includes(stage)) {
     throw new Error('--stage 请选择 ' + serviceStages.join('、'));
   }
-  const normalizedUrl = parseServiceUrl(url, stageOptionKeys[stage], stage === 'beta' || stage === 'release');
+  const normalizedUrl = parseServiceUrl(url, stageOptionKeys[stage], requiresHttps(stage));
   const workspaceWide = !projects?.length;
-  const selectedIds = projects?.length
-    ? new Set(resolveWorkspaceProjects(workspaceRoot, projects).map(item => item.id))
-    : null;
+  const selectedIds = workspaceWide ? null
+    : new Set(resolveWorkspaceProjects(workspaceRoot, projects, workspace.manifest).map(item => item.id));
 
   const edits = [];
   const skippedMembers = [];
@@ -445,107 +320,23 @@ export function syncWorkspaceBackend({ root, stage, url, projects, apply = false
     : undefined;
 
   if (workspaceWide) {
-    const current = readWorkspace(workspaceRoot);
-    const mergedBaseUrls = { ...info.baseUrls, [stage]: normalizedUrl };
-    nextBackend = { ...(info.member ? { member: info.member } : {}), baseUrls: mergedBaseUrls };
-    const nextManifest = validateWorkspace({ ...current.manifest, backend: nextBackend });
-    edits.push({
-      file: current.file,
-      relative: workspaceManifest,
-      bytes: jsonBytes(nextManifest),
-    });
+    nextBackend = { ...(info.member ? { member: info.member } : {}), baseUrls: { ...info.baseUrls, [stage]: normalizedUrl } };
+    edits.push({ file: workspace.file, relative: workspaceManifest,
+      bytes: jsonBytes(validateWorkspace({ ...workspace.manifest, backend: nextBackend })) });
   }
 
   const targetMembers = workspaceWide
-    ? info._detailedMembers.filter(item => item.kind !== 'go-server')
+    ? info._detailedMembers.filter(item => item.role === 'client')
     : info._detailedMembers.filter(item => selectedIds.has(item.id));
 
   for (const member of targetMembers) {
-    if (member.kind === 'go-server') {
-      if (!workspaceWide) throw new Error(member.id + ' 是服务端成员，无需同步客户端服务地址');
-      continue;
-    }
+    if (member.role === 'server') throw new Error(member.id + ' 是服务端成员，无需同步客户端服务地址');
     if (!member.connected) {
       if (!workspaceWide) throw new Error(member.id + ' 尚未启用后端接线，无法同步服务地址');
       skippedMembers.push({ id: member.id, reason: '未启用后端接线（serverMode=none）' });
       continue;
     }
-    if (member.kind === 'react-web' || member.kind === 'plasmo-extension') {
-      const envFile = path.join(member.appDir, '.env.' + stage);
-      const before = isFile(envFile) ? fs.readFileSync(envFile, 'utf8') : '';
-      const after = renderUpdatedEnv(before, member.prefix, normalizedUrl);
-      if (after !== before) {
-        edits.push({
-          file: envFile,
-          relative: path.relative(workspaceRoot, envFile).split(path.sep).join('/'),
-          bytes: Buffer.from(after),
-        });
-      }
-    } else if (member.kind === 'tauri') {
-      const nextUrls = { ...member.baseUrls, [stage]: normalizedUrl };
-      const configBytes = jsonBytes(nextUrls);
-      edits.push({
-        file: member.configFile,
-        relative: path.relative(workspaceRoot, member.configFile).split(path.sep).join('/'),
-        bytes: configBytes,
-      });
-      if (isFile(member.tauriConfigFile)) {
-        const tauriConf = JSON.parse(fs.readFileSync(member.tauriConfigFile, 'utf8'));
-        const nextConf = {
-          ...tauriConf,
-          app: {
-            ...tauriConf.app,
-            security: {
-              ...(tauriConf.app?.security ?? {}),
-              csp: tauriCsp(nextUrls.beta, nextUrls.release),
-              ...(nextUrls.dev ? { devCsp: tauriCsp(nextUrls.dev, nextUrls.test, nextUrls.beta, nextUrls.release) } : {}),
-            },
-          },
-        };
-        edits.push({
-          file: member.tauriConfigFile,
-          relative: path.relative(workspaceRoot, member.tauriConfigFile).split(path.sep).join('/'),
-          bytes: jsonBytes(nextConf),
-        });
-      }
-    } else if (member.kind === 'nsh') {
-      const nextUrls = { ...member.baseUrls, [stage]: normalizedUrl };
-      edits.push({
-        file: member.configFile,
-        relative: path.relative(workspaceRoot, member.configFile).split(path.sep).join('/'),
-        bytes: jsonBytes(nextUrls),
-      });
-      if (isFile(member.backendTs)) {
-        const beforeTs = fs.readFileSync(member.backendTs, 'utf8');
-        const afterTs = renderUpdatedNshBackendTs(beforeTs, nextUrls, stage, normalizedUrl);
-        if (afterTs !== beforeTs) {
-          edits.push({
-            file: member.backendTs,
-            relative: path.relative(workspaceRoot, member.backendTs).split(path.sep).join('/'),
-            bytes: Buffer.from(afterTs),
-          });
-        }
-      }
-      if (isFile(member.nshConfigFile)) {
-        const nshConf = JSON.parse(fs.readFileSync(member.nshConfigFile, 'utf8'));
-        const grants = nshHttpGrants(nextUrls);
-        const nextNshConf = {
-          ...nshConf,
-          capabilities: {
-            ...(nshConf.capabilities ?? {}),
-            network: {
-              ...(nshConf.capabilities?.network ?? {}),
-              http: grants,
-            },
-          },
-        };
-        edits.push({
-          file: member.nshConfigFile,
-          relative: path.relative(workspaceRoot, member.nshConfigFile).split(path.sep).join('/'),
-          bytes: jsonBytes(nextNshConf),
-        });
-      }
-    }
+    edits.push(...await renderMemberEdits(workspaceRoot, member, { ...member.baseUrls, [stage]: normalizedUrl }));
   }
 
   if (apply) {

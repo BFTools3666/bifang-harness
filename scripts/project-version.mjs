@@ -1,9 +1,8 @@
-import { hook, skillResourceFor } from './lifecycle-io.mjs';
+import { hook, importCapabilityScript } from './lifecycle-io.mjs';
 
-async function versionPolicy(plan) {
-  const step = plan?.steps.find(item => item.id === 'version.project');
-  if (!step) throw new Error('项目缺少 version.project，请核对能力计划');
-  return import(skillResourceFor(step, plan)(step.id, 'scripts/project-version.mjs').href);
+function versionPolicy(plan) {
+  return importCapabilityScript(plan?.steps ?? [], 'version.project', 'scripts/project-version.mjs',
+    '项目缺少 version.project，请核对能力计划');
 }
 
 export async function verifyReleaseVersion(value, plan) {

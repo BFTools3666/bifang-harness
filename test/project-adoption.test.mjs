@@ -122,7 +122,6 @@ test('Go adoption fingerprints Node and legacy packaging entries without executi
   const fingerprint = (plan, file) => plan.scan.evidence.find(item => item.path === file)?.sha256;
   const assertPackaging = plan => {
     assert.equal(plan.status, 'preview');
-    assert.equal(plan.scan.projects[0].goPackaging, true);
     const lifecycle = plan.lifecycle.find(item => item.capability === 'go-server.adapter');
     assert.deepEqual(lifecycle.version, ['go-server.adapter']);
     assert.deepEqual(lifecycle.package, ['go-server.package']);
@@ -185,7 +184,7 @@ test('the scan identifies desktop projects and incompatible package managers wit
   write(root, 'service/pyproject.toml', '[project]\nname = "existing_service"\n');
   const preview = run('upgrade', root, '--adopt');
   assert.equal(preview.status, 'needs-review');
-  assert.match(preview.issues.join('\n'), /Tauri 和 NSH/u);
+  assert.match(preview.issues.join('\n'), /互斥宿主 tauri\.adapter 与 nsh\.adapter/u);
   assert.equal(preview.sha256, undefined);
   assert.deepEqual(preview.scan.projects.map(project => project.directory), ['desktop', 'npm-website', 'nsh-app', 'service']);
   const desktop = preview.scan.projects[0];
@@ -219,7 +218,7 @@ test('Plasmo preserves the configured browser target', t => {
   fs.unlinkSync(path.join(root, 'extension-targets.json'));
   const ambiguous = run('upgrade', root, '--adopt');
   assert.equal(ambiguous.mode, 'workflow');
-  assert.match(ambiguous.decisions[0].reason, /浏览器目标.*extension-targets\.json/u);
+  assert.match(ambiguous.decisions[0].reason, /缺少 extension-targets\.json.*浏览器目标/u);
 });
 
 test('automatic adoption reuses verified NSH and Tauri workspace selections', async t => {
@@ -240,7 +239,7 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', as
     fs.rmSync(path.join(root, layer), { recursive: true });
     assert.equal(detectors.has(item.adapter), Boolean(catalog.capabilities.get(item.adapter).hooks.detect));
     const detected = scanProject(root, detectors);
-    assert.deepEqual(detected, scanProject(root));
+    assert.deepEqual(scanProject(root).projects.flatMap(project => project.candidates), []);
     const preview = run('upgrade', root, '--adopt');
     assert.deepEqual(preview.scan, detected);
     assert.equal(preview.mode, 'adapter', JSON.stringify(preview.decisions));

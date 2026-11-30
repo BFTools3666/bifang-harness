@@ -11,32 +11,12 @@ export const stageRunnerName = 'stage-runner.mjs';
 
 export function defaultStageConfiguration(reports) {
   const unit = [];
-  for (const { capability, member, frameworkCore, unit: offered } of reports) {
-    if (offered) {
-      const route = frameworkCore && offered.command === 'cargo'
-        ? { ...offered, cwd: '.', args: ['test', '--manifest-path', frameworkCore, '--lib'] } : offered;
-      const { cwd, command, args, reporter } = route;
-      unit.push({ capability, cwd, command, args, reporter });
-      continue;
-    }
-    // Earlier adapter revisions leave the default test route to Harness.
-    if (typeof member !== 'string' || !member) continue;
-    const cwd = member.split(path.sep).join('/');
-    if (capability === 'go-server.adapter') {
-      unit.push({ capability, cwd, command: 'go', args: ['test', '-json', './...'], reporter: 'go-json' });
-    } else if (capability === 'react-web.adapter' || capability === 'plasmo-extension.adapter') {
-      unit.push({ capability, cwd, command: 'pnpm', args: ['run', 'test', '--reporter=json'], reporter: 'vitest-json' });
-    } else if (capability === 'tauri.adapter' || capability === 'nsh.adapter') {
-      if (frameworkCore) {
-        unit.push({ capability, cwd: '.', command: 'cargo', args: ['test', '--manifest-path', frameworkCore, '--lib'],
-          reporter: 'cargo' });
-        continue;
-      }
-      const suffix = capability === 'tauri.adapter' ? '_gui' : '_nsh';
-      if (!cwd.endsWith(suffix)) continue;
-      const core = cwd.slice(0, -suffix.length) + '_core';
-      unit.push({ capability, cwd: '.', command: 'cargo', args: ['test', '-p', core, '--lib'], reporter: 'cargo' });
-    }
+  for (const { capability, frameworkCore, unit: offered } of reports) {
+    if (!offered) throw new Error(capability + ' 的 check 未提供单元测试入口 unit');
+    const route = frameworkCore && offered.command === 'cargo'
+      ? { ...offered, cwd: '.', args: ['test', '--manifest-path', frameworkCore, '--lib'] } : offered;
+    const { cwd, command, args, reporter } = route;
+    unit.push({ capability, cwd, command, args, reporter });
   }
   return { schemaVersion: 1, dev: {}, test: { unit }, beta: { e2e: [] }, release: { e2e: [] } };
 }

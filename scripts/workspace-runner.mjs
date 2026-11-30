@@ -104,8 +104,7 @@ function workingDirectory(root, project, entry) {
   return cwd;
 }
 
-export function resolveWorkspaceProjects(root, ids) {
-  const { manifest: { projects } } = readWorkspace(root);
+export function resolveWorkspaceProjects(root, ids, { projects } = readWorkspace(root).manifest) {
   if (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length) {
     throw new Error('请指定一个或多个不同的 --project <项目 ID>');
   }

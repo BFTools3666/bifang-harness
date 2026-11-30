@@ -57,12 +57,11 @@ export function applyRustCore(root, workspace, core, undo, staging) {
   }
 }
 
+/** check 报告以 rustCore 声明宿主依赖的核心 crate 目录；该 crate 已迁入 framework 时改用共享库路径。 */
 export function frameworkCoreReports(reports, usage) {
-  const crates = usage.usages.filter(item => item.file.endsWith('_core/Cargo.toml'));
   return reports.map(report => {
-    if (!['nsh.adapter', 'tauri.adapter'].includes(report.capability)) return report;
-    const shellName = report.member?.replace(/_(?:gui|nsh)$/u, '_core');
-    const external = crates.find(item => item.file === shellName + '/Cargo.toml');
+    if (typeof report.rustCore !== 'string') return report;
+    const external = usage.usages.find(item => item.file === report.rustCore + '/Cargo.toml');
     return external ? { ...report, frameworkCore: '../' + external.library + '/Cargo.toml' } : report;
   });
 }

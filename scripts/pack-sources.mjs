@@ -4,7 +4,7 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { assertFields, readCatalog, readJson, validateCatalog } from './catalog.mjs';
-import { digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
+import { byCodeUnit, digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
 import { canonicalCapabilityId, orderCapabilities, projectDefaultsFor } from './selection.mjs';
 
 const runGit = promisify(execFile);
@@ -59,7 +59,7 @@ function checkedSources(registry, sources, complete = false) {
     }
     approved.delete(source.id);
     return { ...entry, commit: source.commit };
-  }).sort((a, b) => a.id.localeCompare(b.id));
+  }).sort((a, b) => byCodeUnit(a.id, b.id));
 }
 
 function currentSources(cache) {
@@ -79,11 +79,18 @@ function verifyCheckout(directory, source) {
   const cwd = ordinaryPath(directory, packDir(source.id));
   const gitArgs = ['-C', cwd, '-c', 'core.autocrlf=false'];
   const head = execFileSync('git', [...gitArgs, 'rev-parse', '--verify', 'HEAD'], { ...gitOptions, stdio: 'pipe' });
-  const edits = execFileSync('git', [...gitArgs, 'status', '--porcelain=v1', '--untracked-files=all'],
-    { ...gitOptions, stdio: 'pipe' });
-  if (head.trim() !== source.commit || edits.trim()) {
+  // HEAD 不匹配时已可判定改动，无需再跑 status。
+  if (head.trim() !== source.commit || execFileSync('git', [...gitArgs, 'status', '--porcelain=v1', '--untracked-files=all'],
+    { ...gitOptions, stdio: 'pipe' }).trim()) {
     throw new Error('能力包缓存发生改动：' + cwd + '。可用 --cache-dir 在新目录同步');
   }
+}
+
+/** 先读取检出的 .git/HEAD 过滤候选快照，只对提交匹配的目录运行 git 校验。 */
+function headMatches(directory, source) {
+  const head = path.join(directory, packDir(source.id), '.git', 'HEAD');
+  if (!fs.lstatSync(head, { throwIfNoEntry: false })?.isFile()) return false;
+  return fs.readFileSync(head, 'utf8').trim() === source.commit;
 }
 
 function resolveSnapshot(cache, sources) {
@@ -97,7 +104,7 @@ function resolveSnapshot(cache, sources) {
   for (const entry of fs.readdirSync(snapshotsRoot, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const candidate = path.join(snapshotsRoot, entry.name);
-    if (!sources.every(source => fs.existsSync(path.join(candidate, packDir(source.id))))) continue;
+    if (!sources.every(source => headMatches(candidate, source))) continue;
     try {
       for (const source of sources) verifyCheckout(candidate, source);
       return candidate;
@@ -138,15 +145,29 @@ export async function packStatus(cache, registry, pins) {
   return checkPackStatus(tracked ? registry.filter(source => tracked.has(source.id)) : registry, installed);
 }
 
+const remoteHeads = new Map();
+
+/** 同一进程内每个远端分支只查询一次，多成员 packs status 共用结果。 */
+function remoteHead(url, branch) {
+  const key = url + '\n' + branch;
+  if (!remoteHeads.has(key)) {
+    remoteHeads.set(key, (async () => {
+      const ref = 'refs/heads/' + branch;
+      const { stdout } = await runGit('git', ['ls-remote', '--exit-code', '--refs', url, ref], gitOptions);
+      const [commit, matched] = stdout.trim().split('\t');
+      if (!oid.test(commit) || matched !== ref) throw new Error('Git 返回了无效的分支引用');
+      return commit;
+    })());
+  }
+  return remoteHeads.get(key);
+}
+
 async function checkPackStatus(sources, installed = new Map()) {
   return Promise.all(sources.map(async source => {
     const entry = installed.get(source.id);
     const local = entry?.url === source.url && entry.branch === source.branch && oid.test(entry.commit) ? entry.commit : null;
     try {
-      const ref = 'refs/heads/' + source.branch;
-      const { stdout } = await runGit('git', ['ls-remote', '--exit-code', '--refs', source.url, ref], gitOptions);
-      const [commit, matched] = stdout.trim().split('\t');
-      if (!oid.test(commit) || matched !== ref) throw new Error('Git 返回了无效的分支引用');
+      const commit = await remoteHead(source.url, source.branch);
       return { ...source, installed: local, latest: commit,
         status: local === commit ? 'current' : local ? 'update-available' : 'missing' };
     } catch (error) {
@@ -162,7 +183,7 @@ function findCachedCheckout(snapshotsRoot, source) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const candidate = path.join(snapshotsRoot, entry.name);
     const cwd = path.join(candidate, packDir(source.id));
-    if (!fs.existsSync(cwd)) continue;
+    if (!headMatches(candidate, source)) continue;
     try {
       verifyCheckout(candidate, source);
       return cwd;

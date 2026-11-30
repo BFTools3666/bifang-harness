@@ -124,11 +124,10 @@ function checkLibraryScope(root, driver, head, unselected, libraries) {
     if (references.has(directory)) return references.get(directory);
     const scope = path.relative(root, directory).split(path.sep).join('/');
     const committedDeclarations = new Map();
-    for (const file of driver.changedBaselinePaths([scope])) {
-      const relative = file.slice(scope.length + 1);
-      if (!isDependencyDeclaration(relative)) continue;
-      const exists = driver.oid(head + ':' + file);
-      committedDeclarations.set(relative, exists ? driver.readCommitted(head, file) : null);
+    const declarations = driver.changedBaselinePaths([scope]).filter(file => isDependencyDeclaration(file.slice(scope.length + 1)));
+    const committed = driver.committedPaths(head, declarations);
+    for (const file of declarations) {
+      committedDeclarations.set(file.slice(scope.length + 1), committed.has(file) ? driver.readCommitted(head, file) : null);
     }
     // An unselected member can still depend on a library in HEAD after a local manifest edit.
     const current = dependencyReferences(directory);
@@ -156,11 +155,14 @@ function workspaceBaselineMembers(root, targets) {
 
 function workspaceBaselineState(root, { manifest, members }, driver) {
   const position = driver.inspectBaseline();
-  const committed = position.head && driver.oid(position.head + ':' + workspaceManifest)
+  const tracked = position.head ? driver.committedPaths(position.head, [workspaceManifest,
+    ...manifest.projects.map(project => project.directory),
+    ...members.map(member => member.directory + '/' + verificationPath)]) : new Set();
+  const committed = tracked.has(workspaceManifest)
     ? validateWorkspace(JSON.parse(driver.readCommitted(position.head, workspaceManifest))) : null;
   const committedProjects = committed?.projects ?? [];
   const missing = manifest.projects.filter(project => !committedProjects.some(item => item.id === project.id &&
-    item.directory === project.directory) || !driver.oid(position.head + ':' + project.directory));
+    item.directory === project.directory) || !tracked.has(project.directory));
   const selected = new Set(members.map(member => member.id));
   const unselected = manifest.projects.filter(member => !selected.has(member.id));
   const commitManifest = !committed || missing.some(member => selected.has(member.id));
@@ -178,7 +180,7 @@ function workspaceBaselineState(root, { manifest, members }, driver) {
   for (const member of members) {
     monorepoMember(member.root);
     const relative = member.directory + '/' + verificationPath;
-    if (position.head && driver.oid(position.head + ':' + relative)) {
+    if (tracked.has(relative)) {
       affectedProjects.push(member.id);
       continue;
     }
@@ -212,7 +214,7 @@ async function prepareWorkspace(root, targets, catalogFor) {
   const contexts = await Promise.all(input.members.map(async member => {
     const layer = readLayer(member.root);
     if (!layer) throw new Error('需要通过创建或接入复核的受管层：' + member.id);
-    const catalog = await catalogFor(member.root);
+    const catalog = await catalogFor(member.root, layer);
     return [member.id, { catalog, layer, plan: planSelection(catalog, layer.selection.selected) }];
   }));
   const driver = await workspaceGitDriver(contexts.map(([, { plan }]) => plan), { root, env: stageEnvironment('dev') });

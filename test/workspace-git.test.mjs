@@ -35,9 +35,10 @@ function fixture(t) {
     fs.writeFileSync(file, contents);
   };
   function add(id) {
-    fs.writeFileSync(request, JSON.stringify({ projectId: id, nameZh: '账单服务', nameEn: id,
-      owner: 'Git Fixture', purpose: '管理账单', targetPlatforms: ['server'], ...logo }));
-    const { member } = run('add', '--request', request, '--select', 'go-server.adapter', '--apply');
+    const projectId = id.replace(/_server$/u, '');
+    fs.writeFileSync(request, JSON.stringify({ projectId, nameZh: '账单服务', nameEn: projectId,
+      owner: 'Git Fixture', purpose: '管理账单', adapterPlatforms: { 'go-server': ['server'] }, ...logo }));
+    const [member] = run('add', '--workspace-members', '--request', request, '--select', 'go-server.adapter', '--apply').projects;
     const stagesFile = id + '/.harness/stages.json';
     const stages = JSON.parse(fs.readFileSync(path.join(root, stagesFile), 'utf8'));
     stages.test.unit = [{ capability: 'go-server.adapter', cwd: '.', command: 'node',
@@ -58,12 +59,12 @@ function fixture(t) {
 
 test('one Workspace baseline commits reviewed members and leaves unrelated staging intact', t => {
   const { root, cli, run, git, add, write } = fixture(t);
-  add('billing_api');
-  add('audit_api');
-  assert.match(cli('finalize', '--project', 'billing_api').stderr, /同时选择：audit_api/u);
-  const selected = ['--project', 'billing_api', '--project', 'audit_api'];
+  add('billing_server');
+  add('audit_server');
+  assert.match(cli('finalize', '--project', 'billing_server').stderr, /同时选择：audit_server/u);
+  const selected = ['--project', 'billing_server', '--project', 'audit_server'];
   const snapshot = run('verify', '--snapshot', ...selected);
-  assert.deepEqual(snapshot.projects.map(item => item.id), ['billing_api', 'audit_api']);
+  assert.deepEqual(snapshot.projects.map(item => item.id), ['billing_server', 'audit_server']);
   const preview = run('finalize', ...selected);
   assert.equal(preview.sourceSha256, snapshot.sourceSha256);
   write('unrelated.txt', 'A separate staged change\n');
@@ -72,23 +73,23 @@ test('one Workspace baseline commits reviewed members and leaves unrelated stagi
   assert.equal(result.status, 'finalized');
   assert.equal(result.head, git('rev-parse', 'HEAD'));
   assert.equal(git('status', '--porcelain'), 'A  unrelated.txt');
-  for (const id of ['audit_api', 'billing_api']) {
+  for (const id of ['audit_server', 'billing_server']) {
     assert.ok(!fs.existsSync(path.join(root, id, '.git')));
     const state = JSON.parse(git('show', 'HEAD:' + id + '/.harness/verification.json'));
     assert.equal(state.sourceSha256, preview.sourceSha256);
   }
-  assert.deepEqual(JSON.parse(git('show', 'HEAD:workspace.json')).projects.map(item => item.id), ['billing_api', 'audit_api']);
-  add('third_api');
-  const next = run('finalize', '--project', 'third_api');
-  run('finalize', '--project', 'third_api', '--apply', next.sha256);
+  assert.deepEqual(JSON.parse(git('show', 'HEAD:workspace.json')).projects.map(item => item.id), ['billing_server', 'audit_server']);
+  add('third_server');
+  const next = run('finalize', '--project', 'third_server');
+  run('finalize', '--project', 'third_server', '--apply', next.sha256);
   assert.equal(git('status', '--porcelain'), 'A  unrelated.txt');
   assert.ok(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n')
-    .every(file => file.startsWith('third_api/') || file === 'workspace.json'));
+    .every(file => file.startsWith('third_server/') || file === 'workspace.json'));
 });
 
 test('Workspace baseline includes a member registered through adoption', t => {
   const { root, cli, run, runAt, git, add, write } = fixture(t);
-  add('billing_api');
+  add('billing_server');
   const id = 'legacy_portal';
   const member = path.join(root, id);
   write(id + '/package.json', JSON.stringify({ name: 'legacy-portal', version: '1.2.3',
@@ -101,22 +102,22 @@ test('Workspace baseline includes a member registered through adoption', t => {
   const adopted = runAt(member, 'upgrade', '--adopt', '--apply', adoption.sha256);
   assert.equal(adopted.verification.adapters[0].capability, 'react-web.adapter');
   assert.equal(fs.existsSync(path.join(member, '.harness/creation.json')), false);
-  const selected = ['--project', 'billing_api', '--project', id];
+  const selected = ['--project', 'billing_server', '--project', id];
   const snapshot = run('verify', '--snapshot', ...selected);
-  assert.deepEqual(snapshot.projects.map(project => project.id), ['billing_api', id]);
+  assert.deepEqual(snapshot.projects.map(project => project.id), ['billing_server', id]);
   const preview = run('finalize', ...selected);
   assert.equal(preview.sourceSha256, snapshot.sourceSha256);
   write(id + '/src/main.tsx', 'export {};\n');
   const stale = cli('finalize', ...selected, '--apply', preview.sha256);
   assert.notEqual(stale.status, 0);
   assert.match(stale.stderr, /摘要不匹配/u);
-  for (const project of ['billing_api', id]) {
+  for (const project of ['billing_server', id]) {
     assert.equal(fs.existsSync(path.join(root, project, '.harness/verification.json')), false);
   }
   const refreshed = run('finalize', ...selected);
   const applied = run('finalize', ...selected, '--apply', refreshed.sha256);
   assert.equal(applied.head, git('rev-parse', 'HEAD'));
-  for (const project of ['billing_api', id]) {
+  for (const project of ['billing_server', id]) {
     const state = JSON.parse(git('show', 'HEAD:' + project + '/.harness/verification.json'));
     assert.equal(state.sourceSha256, refreshed.sourceSha256);
     assert.equal(state.inventorySha256, snapshot.projects.find(item => item.id === project).inventorySha256);
@@ -133,98 +134,98 @@ test('Workspace baseline requires affected consumers only for a changed shared l
   write(rules, 'package billingrules\n\nconst Rate = 1\n');
   function addConsumer(id) {
     add(id);
-    fs.appendFileSync(path.join(root, id, id + '_server', 'go.mod'),
-      '\nrequire example.invalid/billing-rules v0.0.0\nreplace example.invalid/billing-rules => ../../' + library + '\n');
+    fs.appendFileSync(path.join(root, id, 'go.mod'),
+      '\nrequire example.invalid/billing-rules v0.0.0\nreplace example.invalid/billing-rules => ../' + library + '\n');
   }
   function finalize(...selection) {
     const preview = run('finalize', ...selection);
     return run('finalize', ...selection, '--apply', preview.sha256);
   }
-  addConsumer('billing_api');
-  const billing = finalize('--project', 'billing_api');
-  const billingRecord = git('show', 'HEAD:billing_api/.harness/verification.json');
-  addConsumer('reports_api');
-  const reports = finalize('--project', 'reports_api');
+  addConsumer('billing_server');
+  const billing = finalize('--project', 'billing_server');
+  const billingRecord = git('show', 'HEAD:billing_server/.harness/verification.json');
+  addConsumer('reports_server');
+  const reports = finalize('--project', 'reports_server');
   assert.equal(git('diff', '--name-only', billing.head, reports.head, '--', library), '');
-  const reportsRecord = git('show', 'HEAD:reports_api/.harness/verification.json');
+  const reportsRecord = git('show', 'HEAD:reports_server/.harness/verification.json');
 
-  addConsumer('audit_api');
+  addConsumer('audit_server');
   write(rules, 'package billingrules\n\nconst Rate = 2\n');
-  write('billing_api/local.txt', 'Existing member change outside the new baseline\n');
-  const denied = cli('finalize', '--project', 'audit_api');
+  write('billing_server/local.txt', 'Existing member change outside the new baseline\n');
+  const denied = cli('finalize', '--project', 'audit_server');
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /framework.*同时选择/u);
-  assert.match(denied.stderr, /billing_api/u);
-  assert.match(denied.stderr, /reports_api/u);
+  assert.match(denied.stderr, /billing_server/u);
+  assert.match(denied.stderr, /reports_server/u);
   assert.equal(git('rev-parse', 'HEAD'), reports.head);
   assert.match(git('show', 'HEAD:' + rules), /Rate = 1/u);
-  assert.equal(fs.existsSync(path.join(root, 'audit_api/.harness/verification.json')), false);
+  assert.equal(fs.existsSync(path.join(root, 'audit_server/.harness/verification.json')), false);
 
-  const dependency = 'reports_api/reports_api_server/go.mod';
+  const dependency = 'reports_server/go.mod';
   const original = fs.readFileSync(path.join(root, dependency), 'utf8');
   const withoutLibrary = original.replace(/^.*example\.invalid\/billing-rules.*\n/gmu, '');
   assert.notEqual(withoutLibrary, original);
   assert.match(git('show', 'HEAD:' + dependency), /example\.invalid\/billing-rules/u);
   write(dependency, withoutLibrary);
-  const stillDenied = cli('finalize', '--project', 'audit_api', '--project', 'billing_api');
+  const stillDenied = cli('finalize', '--project', 'audit_server', '--project', 'billing_server');
   assert.notEqual(stillDenied.status, 0);
-  assert.match(stillDenied.stderr, /reports_api/u);
+  assert.match(stillDenied.stderr, /reports_server/u);
   write(dependency, original);
 
-  const audit = finalize('--project', 'audit_api', '--project', 'billing_api', '--project', 'reports_api');
+  const audit = finalize('--project', 'audit_server', '--project', 'billing_server', '--project', 'reports_server');
   assert.equal(audit.head, git('rev-parse', 'HEAD'));
   assert.match(git('show', 'HEAD:' + rules), /Rate = 2/u);
-  assert.equal(git('show', 'HEAD:billing_api/.harness/verification.json'), billingRecord);
-  assert.equal(git('show', 'HEAD:reports_api/.harness/verification.json'), reportsRecord);
-  assert.match(git('show', 'HEAD:audit_api/.harness/verification.json'), /sourceSha256/u);
-  assert.equal(git('status', '--porcelain'), '?? billing_api/local.txt');
+  assert.equal(git('show', 'HEAD:billing_server/.harness/verification.json'), billingRecord);
+  assert.equal(git('show', 'HEAD:reports_server/.harness/verification.json'), reportsRecord);
+  assert.match(git('show', 'HEAD:audit_server/.harness/verification.json'), /sourceSha256/u);
+  assert.equal(git('status', '--porcelain'), '?? billing_server/local.txt');
 });
 
 test('Workspace baseline keeps out-of-scope manifest edits out of the commit', t => {
   const { root, cli, run, git, add, write } = fixture(t);
-  add('billing_api');
-  const first = run('finalize', '--project', 'billing_api');
-  const initial = run('finalize', '--project', 'billing_api', '--apply', first.sha256);
-  add('audit_api');
+  add('billing_server');
+  const first = run('finalize', '--project', 'billing_server');
+  const initial = run('finalize', '--project', 'billing_server', '--apply', first.sha256);
+  add('audit_server');
   const original = fs.readFileSync(path.join(root, 'workspace.json'), 'utf8');
   const edited = JSON.parse(original);
-  edited.projects.find(project => project.id === 'billing_api').purpose = 'Unreviewed change';
+  edited.projects.find(project => project.id === 'billing_server').purpose = 'Unreviewed change';
   write('workspace.json', JSON.stringify(edited));
-  const denied = cli('finalize', '--project', 'audit_api');
+  const denied = cli('finalize', '--project', 'audit_server');
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /workspace\.json.*未选项目/u);
   assert.equal(git('rev-parse', 'HEAD'), initial.head);
   assert.equal(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'), JSON.stringify(edited));
   write('workspace.json', original);
-  const resumed = run('finalize', '--project', 'audit_api');
-  run('finalize', '--project', 'audit_api', '--apply', resumed.sha256);
+  const resumed = run('finalize', '--project', 'audit_server');
+  run('finalize', '--project', 'audit_server', '--apply', resumed.sha256);
   assert.equal(git('status', '--porcelain'), '');
 });
 
 test('Workspace push gates affected members and ships independent product refs from an exact detached tag', t => {
   const { scratch, root, cli, cliAt, run, runAt, git, add, request, write } = fixture(t);
-  add('billing_api');
-  add('audit_api');
-  const billingInventory = 'billing_api/.harness/bifang/inventory.json';
+  add('billing_server');
+  add('audit_server');
+  const billingInventory = 'billing_server/.harness/bifang/inventory.json';
   const billingSelectionSha = JSON.parse(fs.readFileSync(path.join(root, billingInventory), 'utf8')).sha256;
-  const selected = ['--project', 'billing_api', '--project', 'audit_api'];
+  const selected = ['--project', 'billing_server', '--project', 'audit_server'];
   const baseline = run('finalize', ...selected);
   run('finalize', ...selected, '--apply', baseline.sha256);
   git('init', '--bare', '--initial-branch=main', '--template=', path.join(scratch, 'remote.git'));
   git('remote', 'add', 'fixture', path.join(scratch, 'remote.git'));
   const push = ['push', '--remote', 'fixture'];
-  assert.match(cli(...push, '--project', 'billing_api').stderr, /同时选择：audit_api/u);
+  assert.match(cli(...push, '--project', 'billing_server').stderr, /同时选择：audit_server/u);
   const first = run(...push, ...selected);
-  assert.deepEqual(run(...push, ...selected, '--apply', first.sha256).verification.map(item => item.id), ['billing_api', 'audit_api']);
+  assert.deepEqual(run(...push, ...selected, '--apply', first.sha256).verification.map(item => item.id), ['billing_server', 'audit_server']);
   assert.match(cli(...push, ...selected).stderr, /禁止直接向 main 推送/u);
   const workBranch = 'work/billing';
   git('switch', '-c', workBranch);
   git('push', 'fixture', 'HEAD:refs/heads/' + workBranch);
-  write('billing_api/new.txt', 'Member source\n');
-  git('add', '--', 'billing_api/new.txt');
+  write('billing_server/new.txt', 'Member source\n');
+  git('add', '--', 'billing_server/new.txt');
   git('commit', '-m', 'feat: 更新账单');
-  const memberPush = run(...push, '--project', 'billing_api');
-  const pushedMember = run(...push, '--project', 'billing_api', '--apply', memberPush.sha256);
+  const memberPush = run(...push, '--project', 'billing_server');
+  const pushedMember = run(...push, '--project', 'billing_server', '--apply', memberPush.sha256);
   assert.equal(pushedMember.verification[0].unit.results[0].passed, 1);
   assert.equal(pushedMember.pullRequest.status, 'manual-required');
   assert.equal(pushedMember.pullRequest.base, 'main');
@@ -236,23 +237,23 @@ test('Workspace push gates affected members and ships independent product refs f
     notes: { featureOptimizations: [{ 'zh-CN': '增加查询', 'en-US': 'Added queries' }] },
     gates: { e2e: { enabled: false }, semanticReview: { enabled: false } }, after: { action: 'push', remote: 'fixture' } };
   fs.writeFileSync(request, JSON.stringify(data));
-  for (const id of ['billing_api', 'audit_api']) {
+  for (const id of ['billing_server', 'audit_server']) {
     const args = ['release', '--project', id, '--request', request];
     const preview = run(...args);
     const released = run(...args, '--apply', preview.sha256);
     assert.equal(released.release.tag, id + '/v0.1.0-20261130');
-    if (id === 'billing_api') assert.equal(released.release.selectionSha256, billingSelectionSha);
+    if (id === 'billing_server') assert.equal(released.release.selectionSha256, billingSelectionSha);
     assert.equal(released.head, git('rev-parse', released.release.tag));
     assert.deepEqual(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n'),
       [id + '/.harness/release-context.json', id + '/release-notes.json']);
     assert.equal(run(...args, '--apply', preview.sha256).head, released.head);
-    if (id === 'audit_api') {
+    if (id === 'audit_server') {
       const ship = run('ship', '--project', id);
       const shipped = run('ship', '--project', id, '--apply', ship.sha256);
       assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/' + id + '/release', 'refs/tags/' + released.release.tag]);
     }
   }
-  const billingTag = 'billing_api/v0.1.0-20261130';
+  const billingTag = 'billing_server/v0.1.0-20261130';
   const billingRef = 'refs/tags/' + billingTag;
   const billingHead = git('rev-parse', billingRef + '^{commit}');
   const mainHead = git('rev-parse', 'main');
@@ -268,30 +269,30 @@ test('Workspace push gates affected members and ships independent product refs f
   const taggedInventory = path.join(checkout, billingInventory);
   const originalInventory = fs.readFileSync(taggedInventory);
   assert.equal(JSON.parse(originalInventory).sha256, billingSelectionSha);
-  const untracked = path.join(checkout, 'billing_api/after-tag.txt');
+  const untracked = path.join(checkout, 'billing_server/after-tag.txt');
   fs.writeFileSync(untracked, 'Unreviewed source change\n');
-  const dirty = cliAt(checkout, 'ship', '--project', 'billing_api');
+  const dirty = cliAt(checkout, 'ship', '--project', 'billing_server');
   assert.notEqual(dirty.status, 0);
   assert.match(dirty.stderr, /干净的工作区/u);
   fs.unlinkSync(untracked);
-  const detached = runAt(checkout, 'ship', '--project', 'billing_api');
+  const detached = runAt(checkout, 'ship', '--project', 'billing_server');
   assert.equal(detached.releaseHead, billingHead);
-  const shipped = runAt(checkout, 'ship', '--project', 'billing_api', '--apply', detached.sha256);
+  const shipped = runAt(checkout, 'ship', '--project', 'billing_server', '--apply', detached.sha256);
   assert.equal(shipped.status, 'refs-verified');
   assert.deepEqual(fs.readFileSync(taggedInventory), originalInventory);
-  assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/billing_api/release', billingRef]);
-  assert.equal(git('ls-remote', 'fixture', 'refs/heads/billing_api/release').split('\t')[0], billingHead);
+  assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/billing_server/release', billingRef]);
+  assert.equal(git('ls-remote', 'fixture', 'refs/heads/billing_server/release').split('\t')[0], billingHead);
   assert.equal(git('rev-parse', 'main'), mainHead);
   const tagObject = checkoutGit('rev-parse', billingRef);
   assert.equal(git('ls-remote', 'fixture', billingRef).split('\t')[0], tagObject);
   checkoutGit('fetch', '--no-tags', '--depth=1', 'origin', 'main');
   checkoutGit('update-ref', billingRef, mainHead, tagObject);
-  const wrongTag = cliAt(checkout, 'ship', '--project', 'billing_api');
+  const wrongTag = cliAt(checkout, 'ship', '--project', 'billing_server');
   assert.notEqual(wrongTag.status, 0);
   assert.match(wrongTag.stderr, /发布.*(?:标签|引用)/u);
   assert.equal(checkoutGit('rev-parse', 'HEAD'), billingHead);
   assert.equal(git('ls-remote', 'fixture', 'refs/heads/main').split('\t')[0], first.head);
   assert.equal(git('ls-remote', 'fixture', 'refs/heads/' + workBranch).split('\t')[0], memberPush.head);
   assert.equal(git('status', '--porcelain'), '');
-  assert.ok(fs.existsSync(path.join(root, 'audit_api/release-notes.json')));
+  assert.ok(fs.existsSync(path.join(root, 'audit_server/release-notes.json')));
 });

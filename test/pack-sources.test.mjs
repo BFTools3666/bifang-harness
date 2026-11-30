@@ -70,7 +70,9 @@ function fixture(t) {
       "fs.writeFileSync(" + JSON.stringify(marker) + ", 'hook imported');\n" +
       "export function initialize({root}) { fs.writeFileSync(path.join(root, 'product.txt'), 'product'); }\n" +
       "export function version() { return '0.1.0'; }\n" +
-      "export function check() { return {status: " + JSON.stringify(version) + "}; }\n");
+      "export function detect() { return null; }\n" +
+      "export function check() { return {status: " + JSON.stringify(version) + ", " +
+      "unit: {cwd: '.', command: 'node', args: ['--test'], reporter: 'tap'}}; }\n");
   }
 
   const initial = new Map();
@@ -95,8 +97,9 @@ function fixture(t) {
       const reference = id === 'go-server' ? '\n[Shared Rust Core](' + rustUrl + ')\n' : '';
       write(directory, skill, '---\nname: ' + slug + '\ndescription: Use ' + slug + ' for this fixture.\n---\n# Skill\n' + reference);
       return { id: id + '.' + name, title: slug, phase: id === 'rust' ? 'prepare' : 'implement', skill,
-        ...(id === 'go-server' ? { projectEntry: true, keywords: ['SQLite'], requires: ['rust.core'],
-          hooks: { initialize: 'workspace.mjs', check: 'workspace.mjs', version: 'workspace.mjs' } } : {}) };
+        ...(id === 'go-server' ? { projectEntry: true, memberSuffix: 'server', workspaceLayout: 'flat', keywords: ['SQLite'],
+          requires: ['rust.core'],
+          hooks: { initialize: 'workspace.mjs', check: 'workspace.mjs', detect: 'workspace.mjs', version: 'workspace.mjs' } } : {}) };
     });
     write(directory, 'pack.json', JSON.stringify({ schemaVersion: 1, id, title: id, repository: { url, branch }, capabilities }));
     if (id === 'go-server') goHook(directory, 'initial');

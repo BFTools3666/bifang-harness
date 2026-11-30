@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { digest, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { byCodeUnit, digest, relativeInside, sha256 } from './lifecycle-io.mjs';
 
 export const frameworkDirectory = 'framework';
 const ignored = new Set(['.git', '.harness', '.next', '.plasmo', 'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage']);
@@ -10,7 +10,7 @@ const localProtocol = /^(?:file|link|portal|(?:path|git)\+file):/iu;
 const onDisk = /^(?:\.{1,2}(?:[/\\]|$)|[/\\]|~(?:[/\\]|$)|[a-z]:)/iu;
 
 function* sourceFiles(directory, prefix = '') {
-  const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => left.name.localeCompare(right.name));
+  const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => byCodeUnit(left.name, right.name));
   for (const entry of entries) {
     if (ignored.has(entry.name) || entry.name === '.DS_Store') continue;
     const relative = path.posix.join(prefix, entry.name);
@@ -268,7 +268,7 @@ export function inspectFramework(project, workspace, { snapshot = false, readRef
     }
   }
   collect(project, project);
-  return { libraries: [...selected.values()].sort((left, right) => left.path.localeCompare(right.path)), usages, issues };
+  return { libraries: [...selected.values()].sort((left, right) => byCodeUnit(left.path, right.path)), usages, issues };
 }
 
 export function requireFrameworkPaths(result) {

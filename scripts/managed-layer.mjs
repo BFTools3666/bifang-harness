@@ -11,14 +11,26 @@ const exclude = /(?:^|\/)(?:\.DS_Store|vendor)(?:\/|$)/u;
 const contentDir = step => path.dirname(step.skill);
 const skillName = step => path.basename(contentDir(step));
 
-function sources(entries) {
+/** 同一次创建的多个成员共用目录遍历与原始文件读取；改写后的内容仍按成员各自的映射生成。 */
+export function layerSourceCache() {
+  const walks = new Map();
+  const reads = new Map();
+  return {
+    walk: directory => walks.get(directory) ?? walks.set(directory, [...walk(directory)]).get(directory),
+    read: file => reads.get(file) ?? reads.set(file, fs.readFileSync(file)).get(file),
+  };
+}
+
+const uncached = { walk, read: file => fs.readFileSync(file) };
+
+function sources(entries, cache) {
   const output = new Map();
   for (const step of entries) {
     const source = contentDir(step);
     const destination = 'skills/' + skillName(step);
     const { omitFromDownstream = [], downstreamSkill = step.skill } = step;
     if (output.has(destination + '/SKILL.md')) throw new Error('重复的下游 Skill：' + skillName(step));
-    for (const [relative, file] of walk(source)) {
+    for (const [relative, file] of cache.walk(source)) {
       if (exclude.test(relative) || (!relative.startsWith('assets/') && /\.(?:test|fixture)\.[^/]+$/u.test(relative)) ||
           omitFromDownstream.some(name => relative === name || relative.startsWith(name + '/'))) continue;
       output.set(destination + '/' + relative, relative === 'SKILL.md' ? downstreamSkill : file);
@@ -54,8 +66,8 @@ function mappedLink(file, relative, target, map, resolved) {
   return (route.startsWith('.') ? route : './' + route) + tail;
 }
 
-function content(file, relative, map, catalog) {
-  const original = fs.readFileSync(file);
+function content(file, relative, map, catalog, cache) {
+  const original = cache.read(file);
   if (file.includes(path.sep + 'vendor' + path.sep)) return original;
   if (relative.endsWith('.md')) {
     const markdown = pinSourceLinks(original.toString('utf8'), catalog.packSources);
@@ -80,17 +92,17 @@ function content(file, relative, map, catalog) {
   return original;
 }
 
-export function buildLayer(plan, catalog, harnessRoot) {
+export function buildLayer(plan, catalog, harnessRoot, cache = uncached) {
   const { roles, packSources } = catalog;
   const roleEntries = [...roles.values()];
   const entries = [...roleEntries, ...plan.steps];
-  const sourceFiles = sources(entries);
+  const sourceFiles = sources(entries, cache);
   const workflow = path.join(harnessRoot, 'WORKFLOWS.md');
   const map = mappedPaths(sourceFiles, entries);
   map.set(workflow, 'WORKFLOWS.md');
   map.set(path.join(harnessRoot, 'CAPABILITIES.md'), 'SKILLS.md');
   const files = new Map();
-  for (const [relative, file] of sourceFiles) files.set(relative, readEntry(file, content(file, relative, map, catalog)));
+  for (const [relative, file] of sourceFiles) files.set(relative, readEntry(file, content(file, relative, map, catalog, cache)));
 
   function row(step) {
     const creation = step.creationForm ? ' · [创建表单](' + map.get(step.creationForm.file) + ')' : '';
@@ -103,7 +115,7 @@ export function buildLayer(plan, catalog, harnessRoot) {
     '## 项目能力', '', '由已确认的能力选择生成。接线和证据以本项目为准。', '',
     '| 能力 | 已安装 Skill | 来源 |', '| --- | --- | --- |', ...plan.steps.map(row)];
   files.set('SKILLS.md', { bytes: Buffer.from(lines.join('\n') + '\n') });
-  files.set('WORKFLOWS.md', readEntry(workflow, content(workflow, 'WORKFLOWS.md', map, catalog)));
+  files.set('WORKFLOWS.md', readEntry(workflow, content(workflow, 'WORKFLOWS.md', map, catalog, cache)));
   files.set(stageRunnerName, readEntry(path.join(harnessRoot, 'scripts', stageRunnerName)));
   const selection = { schemaVersion: 1, selected: plan.selected };
   files.set('capabilities.json', { bytes: jsonBytes(selection) });

@@ -1,15 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { byCodeUnit } from './lifecycle-io.mjs';
 import { backendFieldIds } from './shared-creation-fields.mjs';
 
 export const phases = ['prepare', 'implement', 'verify', 'deliver'];
 const packName = /^(?:bifang-skills-for-)([a-z0-9]+(?:-[a-z0-9]+)*)$/u;
 const capabilityId = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const relationFields = ['requires', 'includes', 'requiresSelection', 'conflicts'];
-const hookNames = ['initialize', 'check', 'detect', 'version', 'ship'];
+const hookNames = ['initialize', 'check', 'detect', 'version', 'ship', 'inspectBackend', 'renderBackend'];
+const entryHooks = ['initialize', 'check', 'detect'];
+const backendHooks = ['inspectBackend', 'renderBackend'];
 const harnessRoot = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
 const catalogFile = fileURLToPath(new URL('./catalog.json', import.meta.url));
+let builtInCatalog;
+// 内置 catalog.json 在单次进程中不可变，只解析一次；返回深拷贝避免调用方改写共享对象。
+const readBuiltInCatalog = () => structuredClone(builtInCatalog ??= readJson(catalogFile));
 
 export function readJson(file) {
   try {
@@ -144,19 +150,14 @@ function validateCreationField(field, label) {
   if (!valid) throw new Error(label + ' 默认值须来自选项');
 }
 
-function validateSharedCreationFields(shared, platformOptions, ownedIds, label) {
+function validateSharedCreationFields(shared, ownedIds, label) {
   label += ' sharedFields';
   assertFields(shared, ['backend', 'primaryColor', 'sidebarMode'], label);
   const { backend, primaryColor, sidebarMode } = shared;
   if (backend !== undefined) {
-    assertFields(backend, ['stageAddresses', 'preferWorkspaceGo', 'requireDevelopmentAddressFor'], label + '.backend');
-    for (const name of ['stageAddresses', 'preferWorkspaceGo']) {
-      if (backend[name] !== undefined && typeof backend[name] !== 'boolean') throw new Error(label + '.backend.' + name + ' 应为布尔值');
-    }
-    const { requireDevelopmentAddressFor: requiredOn = [] } = backend;
-    if (!Array.isArray(requiredOn) || new Set(requiredOn).size !== requiredOn.length ||
-        requiredOn.some(platform => !platformOptions.has(platform))) {
-      throw new Error(label + '.backend.requireDevelopmentAddressFor 应为不重复的已登记平台');
+    assertFields(backend, ['preferWorkspaceBackend'], label + '.backend');
+    if (backend.preferWorkspaceBackend !== undefined && typeof backend.preferWorkspaceBackend !== 'boolean') {
+      throw new Error(label + '.backend.preferWorkspaceBackend 应为布尔值');
     }
   }
   if (primaryColor !== undefined && primaryColor !== true) throw new Error(label + '.primaryColor 应为 true');
@@ -174,7 +175,8 @@ function validateSharedCreationFields(shared, platformOptions, ownedIds, label) 
 function readCreationForm(skill, relative, id, omitted) {
   const label = id + ' 的创建表单';
   const { file, form } = readSkillForm(skill, relative, label, omitted);
-  assertFields(form, ['schemaVersion', 'title', 'targetPlatforms', 'sharedFields', 'fields', 'questions', 'notes'], label);
+  assertFields(form, ['schemaVersion', 'title', 'targetPlatforms', 'sharedFields', 'fields', 'questions', 'notes',
+    'requirePlatformsFor'], label);
   if (form.schemaVersion !== 1 || !Array.isArray(form.fields) ||
       (form.questions !== undefined && !Array.isArray(form.questions)) ||
       (form.notes !== undefined && !Array.isArray(form.notes))) {
@@ -204,26 +206,14 @@ function readCreationForm(skill, relative, id, omitted) {
   }
   for (const question of form.questions ?? []) validatePrompt(question, []);
   for (const note of form.notes ?? []) assertTitle(note, label + '说明');
-  if (form.sharedFields !== undefined) validateSharedCreationFields(form.sharedFields, platformOptions, ids, label);
-  return { ...form, file };
-}
-
-function readCreationRules(skill, relative, id, omitted, creationForm) {
-  // Keep the original form readable by older Harness versions.
-  const rulesFile = relative.replace(/\.json$/u, '-rules.json');
-  if (!fs.lstatSync(path.join(path.dirname(skill), rulesFile), { throwIfNoEntry: false })) return undefined;
-  const label = id + ' 的创建规则';
-  const { form } = readSkillForm(skill, rulesFile, label, omitted);
-  assertFields(form, ['schemaVersion', 'requirePlatformsFor', 'requireBrandSupportFor'], label);
-  if (form.schemaVersion !== 1) throw new Error(label + ' 应声明版本 1');
-  const { requirePlatformsFor = [], requireBrandSupportFor = [] } = form;
+  if (form.sharedFields !== undefined) validateSharedCreationFields(form.sharedFields, ids, label);
+  const { requirePlatformsFor = [] } = form;
   assertIds(requirePlatformsFor, label + ' requirePlatformsFor');
-  assertIds(requireBrandSupportFor, label + ' requireBrandSupportFor');
-  const targets = new Set(creationForm.targetPlatforms.options.flatMap(option => option.when?.capabilities ?? []));
+  const targets = new Set(form.targetPlatforms.options.flatMap(option => option.when?.capabilities ?? []));
   for (const capability of requirePlatformsFor) {
     if (!targets.has(capability)) throw new Error(label + ' 缺少对应的目标平台选项：' + capability);
   }
-  return { requirePlatformsFor, requireBrandSupportFor };
+  return { ...form, requirePlatformsFor, file };
 }
 
 function readRoles(definitions, repository) {
@@ -256,7 +246,7 @@ function readRepository(repository, file) {
 }
 
 export function readPackRegistry() {
-  const { externalPacks, disabledPacks, builtInPacks } = readJson(catalogFile);
+  const { externalPacks, disabledPacks, builtInPacks } = readBuiltInCatalog();
   const reserved = new Set([...disabledPacks, ...builtInPacks.map(({ id }) => id)]);
   const entries = Object.entries(externalPacks);
   for (const [id, entry] of entries) {
@@ -264,6 +254,11 @@ export function readPackRegistry() {
       throw new Error('无效的远端能力包 ID：' + id);
     }
     assertFields(entry, ['url', 'branch', 'title', 'summary', 'keywords', 'creation'], id);
+    if (entry.creation !== undefined) {
+      // 创建入口只登记同步前展示所需的信息；成员后缀、布局、角色与互斥以 pack.json 为准。
+      assertFields(entry.creation, ['order', 'adapter', 'label', 'description'], id + ' creation');
+      assertIds([entry.creation.adapter], id + ' creation.adapter');
+    }
     if (entry.url === undefined || entry.branch === undefined) throw new Error('远端能力包须声明仓库和分支：' + id);
     readRepository({ url: entry.url, branch: entry.branch }, id);
   }
@@ -271,7 +266,7 @@ export function readPackRegistry() {
 }
 
 export function readExternalPackIndex() {
-  const { externalPacks } = readJson(catalogFile);
+  const { externalPacks } = readBuiltInCatalog();
   return Object.entries(externalPacks).map(([id, entry]) => ({
     id,
     url: entry.url,
@@ -318,7 +313,7 @@ export function sourceReference(target, catalog) {
 /** 能力包只提供数据和文件路径，读取地图时不执行包内代码。 */
 export function readCatalog(directory, packSources) {
   const root = directory === undefined ? undefined : fs.realpathSync(directory);
-  const { roles, builtInPacks, disabledPacks, capabilityAliases, harnessRepository } = readJson(catalogFile);
+  const { roles, builtInPacks, disabledPacks, capabilityAliases, harnessRepository } = readBuiltInCatalog();
   const ownRepository = readRepository(harnessRepository, catalogFile);
   const aliases = new Map(Object.entries(capabilityAliases ?? {}));
   assertIds([...aliases.keys()], '能力别名');
@@ -336,7 +331,7 @@ export function readCatalog(directory, packSources) {
 
   const packs = [];
   const capabilities = new Map();
-  for (const { id, packRoot, file, manifest } of sources.sort((a, b) => a.id.localeCompare(b.id))) {
+  for (const { id, packRoot, file, manifest } of sources.sort((a, b) => byCodeUnit(a.id, b.id))) {
     assertFields(manifest, ['schemaVersion', 'id', 'title', 'repository', 'capabilities'], file);
     if (manifest.schemaVersion !== 1 || manifest.id !== id ||
         !Array.isArray(manifest.capabilities) || !manifest.capabilities.length) {
@@ -351,18 +346,23 @@ export function readCatalog(directory, packSources) {
     const ids = [];
     for (const item of manifest.capabilities) {
       assertFields(item, ['id', 'title', 'phase', 'skill', 'hooks', 'projectEntry', 'memberSuffix', 'workspaceLayout',
-        'workspaceRole', 'omitFromDownstream', 'downstreamSkill', 'creationForm', 'packageForm', 'keywords',
+        'workspaceRole', 'memberProjectId', 'supersedes', 'omitFromDownstream', 'downstreamSkill', 'creationForm', 'packageForm', 'keywords',
         ...relationFields], file);
       if (item.projectEntry !== undefined && typeof item.projectEntry !== 'boolean') throw new Error('projectEntry 应为布尔值');
-      if (item.memberSuffix !== undefined) {
-        if (!item.projectEntry || typeof item.memberSuffix !== 'string' || !/^[a-z][a-z0-9-]*$/u.test(item.memberSuffix)) {
-          throw new Error(item.id + ' 的 memberSuffix 仅适用于 projectEntry 且须为小写标识');
-        }
+      if (Boolean(item.projectEntry) !== (item.memberSuffix !== undefined) ||
+          (item.memberSuffix !== undefined && (typeof item.memberSuffix !== 'string' || !/^[a-z][a-z0-9-]*$/u.test(item.memberSuffix)))) {
+        throw new Error(item.id + ' 的 projectEntry 须声明小写标识 memberSuffix，其他能力不得声明');
       }
-      if (item.workspaceLayout !== undefined) {
-        if (!item.projectEntry || !['flat', 'nested'].includes(item.workspaceLayout)) {
-          throw new Error(item.id + ' 的 workspaceLayout 仅适用于 projectEntry 且须为 flat 或 nested');
-        }
+      if (Boolean(item.projectEntry) !== (item.workspaceLayout !== undefined) ||
+          (item.workspaceLayout !== undefined && !['flat', 'nested'].includes(item.workspaceLayout))) {
+        throw new Error(item.id + ' 的 projectEntry 须声明 flat 或 nested 的 workspaceLayout，其他能力不得声明');
+      }
+      if (item.memberProjectId !== undefined && (!item.projectEntry || item.memberProjectId !== true)) {
+        throw new Error(item.id + ' 的 memberProjectId 仅适用于 projectEntry 且须为 true');
+      }
+      if (item.supersedes !== undefined) {
+        if (!item.projectEntry) throw new Error(item.id + ' 的 supersedes 仅适用于 projectEntry');
+        assertIds(item.supersedes, item.id + ' supersedes');
       }
       if (item.workspaceRole !== undefined) {
         if (!item.projectEntry || item.workspaceRole !== 'backend') {
@@ -404,15 +404,18 @@ export function readCatalog(directory, packSources) {
       if (item.packageForm !== undefined && (!resolvedHooks.ship || item.phase !== 'deliver')) {
         throw new Error(item.id + ' 的打包表单须随交付阶段的 ship hook 登记');
       }
-      if (item.creationForm !== undefined && (!item.projectEntry || !resolvedHooks.initialize || !resolvedHooks.check)) {
-        throw new Error(item.id + ' 的创建表单须随项目适配器的初始化和核对入口登记');
+      if (item.projectEntry && entryHooks.some(name => !resolvedHooks[name])) {
+        throw new Error(item.id + ' 作为项目适配器须登记 ' + entryHooks.join('、') + ' hook');
       }
-      if (resolvedHooks.detect && (!item.projectEntry || !resolvedHooks.check)) {
-        throw new Error(item.id + ' 的接入检测须随项目适配器的核对入口登记');
+      if (!item.projectEntry && (item.creationForm !== undefined || entryHooks.some(name => name !== 'initialize' && resolvedHooks[name]))) {
+        throw new Error(item.id + ' 的创建表单、check 与 detect 仅适用于项目适配器');
       }
       const creationForm = item.creationForm === undefined
         ? undefined : readCreationForm(skill, item.creationForm, item.id, omitFromDownstream);
-      const creationRules = creationForm && readCreationRules(skill, item.creationForm, item.id, omitFromDownstream, creationForm);
+      const backendHookCount = backendHooks.filter(name => resolvedHooks[name]).length;
+      if (backendHookCount !== (creationForm?.sharedFields?.backend ? backendHooks.length : 0)) {
+        throw new Error(item.id + ' 声明后端共用字段时须同时登记 ' + backendHooks.join('、') + ' hook，反之亦然');
+      }
       const packageForm = item.packageForm === undefined
         ? undefined : readPackageForm(skill, item.packageForm, item.id, omitFromDownstream);
       if (repository) {
@@ -422,7 +425,6 @@ export function readCatalog(directory, packSources) {
       }
       capabilities.set(item.id, { ...item, ...relations, skill, pack: manifest.id, hooks: resolvedHooks,
         omitFromDownstream, downstreamSkill, ...(creationForm ? { creationForm } : {}), ...(packageForm ? { packageForm } : {}),
-        ...(creationRules ? { creationRules } : {}),
         ...(repository ? { source: sourceLocation(repository, item.skill, revision?.commit) } : {}) });
       ids.push(item.id);
     }
@@ -512,7 +514,7 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
       source: { url: entry.url, branch: entry.branch },
     } });
   }
-  return matches.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id)).map(({ item }) => item);
+  return matches.sort((a, b) => b.score - a.score || byCodeUnit(a.item.id, b.item.id)).map(({ item }) => item);
 }
 
 /** 源工作区验收同时检查所有入口的可达性与互相引用。 */
@@ -552,7 +554,6 @@ export function validateCatalog(catalog) {
       referenced.push(...(sharedFields?.sidebarMode?.when?.capabilities ?? []));
       referenced.push(...fields.filter(field => field.type === 'capabilities')
         .flatMap(field => field.options.map(option => option.value)));
-      referenced.push(...(capability.creationRules?.requireBrandSupportFor ?? []));
       for (const id of referenced) {
         if (!catalog.capabilities.has(id) && !optionalPacks.has(id.split('.')[0])) {
           throw new Error(capability.id + ' 的创建表单引用了缺失能力 ' + id);
@@ -579,17 +580,8 @@ export function validateCatalog(catalog) {
   for (const entry of readExternalPackIndex()) {
     if (!installedPacks.has(entry.id) || !entry.creation) continue;
     const adapter = catalog.capabilities.get(entry.creation.adapter);
-    if (!adapter) continue;
-    if (adapter.memberSuffix && adapter.memberSuffix !== entry.creation.memberSuffix) {
-      throw new Error(`catalog.json 与 ${entry.id}/pack.json 的 memberSuffix 不一致`);
-    }
-    if (adapter.workspaceLayout && adapter.workspaceLayout !== entry.creation.workspaceLayout) {
-      throw new Error(`catalog.json 与 ${entry.id}/pack.json 的 workspaceLayout 不一致`);
-    }
-    const expectedConflicts = [...(entry.creation.conflicts ?? [])].filter(id => installedPacks.has(id.split('.')[0])).sort();
-    const actualConflicts = [...adapter.conflicts].filter(id => installedPacks.has(id.split('.')[0])).sort();
-    if (expectedConflicts.join(',') !== actualConflicts.join(',')) {
-      throw new Error(`catalog.json 与 ${entry.id}/pack.json 的 conflicts 不一致`);
+    if (adapter && (!adapter.projectEntry || adapter.pack !== entry.id)) {
+      throw new Error(`catalog.json 的 ${entry.id} 创建入口须指向该包的项目适配器`);
     }
   }
   for (const directory of new Set(catalog.packs.map(pack => pack.root))) {

@@ -4,10 +4,12 @@ import { pathToFileURL } from 'node:url';
 import { assertIds, readJson } from './catalog.mjs';
 import { planSelection } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, layerPath, readLayer } from './managed-layer.mjs';
-import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, skillResourceFor, writeTree } from './lifecycle-io.mjs';
+import { digest, hook, importCapabilityScript, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, skillResourceFor,
+  writeTree } from './lifecycle-io.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
-import { acceptsWorkspaceGo } from './shared-creation-fields.mjs';
+import { acceptsWorkspaceBackend, isBackendAdapter, workspaceBackendClients } from './shared-creation-fields.mjs';
+import { normalizeBackendOptions, splitBackendOptions } from './workspace-backend.mjs';
 import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
@@ -136,11 +138,18 @@ export function assertDownstreamLocation(root, catalog, harnessRoot, { allowAnce
 }
 
 function initializerContext(step, { identity, platformScopes, plan }, layout) {
+  const accepts = acceptsWorkspaceBackend(step);
+  const { own, backend } = splitBackendOptions(identity.adapterOptions[step.pack]);
+  if (Object.keys(backend).length && !plan.steps.some(item => item.pack === step.pack && acceptsWorkspaceBackend(item))) {
+    throw new Error(step.pack + ' 不接受后端参数：' + Object.keys(backend).join('、'));
+  }
+  const hasServer = layout ? layout.hasServer : plan.steps.some(isBackendAdapter);
   return {
     identity: { ...identity, targetPlatforms: platformScopes.get(step.pack) ?? identity.targetPlatforms,
       projectId: layout?.projectId ?? identity.projectId },
-    options: identity.adapterOptions[step.pack] ?? {},
-    plan: layout?.server && acceptsWorkspaceGo(step) ? { ...plan, steps: [...plan.steps, layout.server] } : plan,
+    options: own,
+    ...(accepts ? { backend: normalizeBackendOptions(step, backend, hasServer) } : {}),
+    plan,
   };
 }
 
@@ -154,7 +163,7 @@ export async function prepareProject({ catalog, chosen, values, harnessRoot }, w
   const plan = planSelection(catalog, workspaceRoot === undefined ? chosen : [...new Set([...chosen, 'workflow.records'])]);
   projectEntries(plan, 'initialize');
   projectEntries(plan, 'check');
-  const { identity, platformScopes, frameworks, purpose, requirements, logoCandidates, logoMaster, brandSupportRoot } =
+  const { identity, platformScopes, adapters, purpose, requirements, logoCandidates, logoMaster, brandSupportRoot } =
     readCreateRequest(values.request, plan, workspaceRoot !== undefined, model);
   const logo = layout?.logo ?? prepareLogoSelection(values.request, logoCandidates, logoMaster);
   const resources = prepareIdentityResources(values.request, plan, logo, brandSupportRoot);
@@ -165,15 +174,12 @@ export async function prepareProject({ catalog, chosen, values, harnessRoot }, w
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
   const initializers = plan.steps.filter(step => step.hooks.initialize);
   for (const step of initializers) {
-    const module = await import(pathToFileURL(step.hooks.initialize).href);
-    const validator = module.validateOptions ?? (acceptsWorkspaceGo(step) ? module.validateBackendOptions : undefined);
-    if (validator) {
-      const context = initializerContext(step, { identity, platformScopes, plan }, layout);
-      await validator({ ...context, skillResource: skillResourceFor(step, context.plan) });
-    }
+    const context = initializerContext(step, { identity, platformScopes, plan }, layout);
+    const { validateOptions } = await import(pathToFileURL(step.hooks.initialize).href);
+    if (validateOptions) await validateOptions({ ...context, skillResource: skillResourceFor(step, context.plan) });
   }
-  const bundle = buildLayer(plan, catalog, harnessRoot);
-  const preview = { title: projectCreationTitle, root, identity, frameworks, ...(requirements === undefined ? {} : { requirements }),
+  const bundle = buildLayer(plan, catalog, harnessRoot, layout?.layerCache);
+  const preview = { title: projectCreationTitle, root, identity, adapters, ...(requirements === undefined ? {} : { requirements }),
     identityResources: resources.receipt,
     selection: plan.selected, initializers: initializers.map(step => step.id),
     retainedRoles: [...catalog.roles.keys()], retainedSkills: bundle.lock.active, inventorySha256: bundle.lock.sha256,
@@ -206,12 +212,8 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
   const initialized = [];
   for (const step of initializers) {
     const logo = resources.icons.get('logo.png');
-    const backendClients = (step.workspaceRole === 'backend' || step.id === 'go-server.adapter') ? adapterLayout?.backendClients ??
-      plan.steps.filter(client => {
-        if (!acceptsWorkspaceGo(client)) return false;
-        const mode = identity.adapterOptions[client.pack]?.serverMode;
-        return mode === 'create' || (mode === undefined && Boolean(client.creationForm?.sharedFields?.backend?.preferWorkspaceGo));
-      })
+    const backendClients = isBackendAdapter(step) ? adapterLayout?.backendClients ??
+      workspaceBackendClients(plan.steps, client => identity.adapterOptions[client.pack], true)
         .map(client => ({ id: client.id, targetPlatforms: platformScopes.get(client.pack) ?? identity.targetPlatforms })) : undefined;
     const result = await (await hook(step, 'initialize'))({ root: directory, ...initializerContext(step, prepared, adapterLayout),
         ...(backendClients ? { backendClients } : {}),
@@ -251,9 +253,8 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
 }
 
 function stageEdits(root, scan, checks, core) {
-  const afterCore = defaultStageConfiguration(checks.map(report =>
-    core && ['tauri.adapter', 'nsh.adapter'].includes(report.capability)
-      ? { ...report, frameworkCore: '../' + core.to + '/Cargo.toml' } : report));
+  const afterCore = defaultStageConfiguration(core
+    ? checks.map(report => ({ ...report, frameworkCore: '../' + core.to + '/Cargo.toml' })) : checks);
   const file = ordinaryPath(root, stageConfigPath);
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
     if (!core) return [];
@@ -381,7 +382,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     }
   }
   const verified = await checkProject(root, plan, true);
-  const migration = planWorkspaceMigration(root, parent, scan);
+  const { repositoryIdentity } = await importCapabilityScript([catalog.capabilities.get('git.release')], 'git.release',
+    'scripts/repository.mjs', '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
+  const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified);
   const migratedRoot = migration.summary.projectRoot;
   const created = path.join(root, creationPath);
   const projectId = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile() ? readCreation(root).project?.projectId : undefined;
@@ -460,9 +463,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   return { status: 'applied', sha256: expected, ...preview, root: migratedRoot, verification };
 }
 
-export async function verifyProject({ catalog, values }) {
+export async function verifyProject({ catalog, values, installed }) {
   const root = projectRoot(values.root);
-  const layer = readLayer(root);
+  const layer = installed ?? readLayer(root);
   if (!layer) throw new Error('项目尚无受管清单');
   const plan = planSelection(catalog, layer.selection.selected);
   const { workspaceRoot, report: framework } = checkProjectFramework(root);
@@ -473,8 +476,8 @@ export async function verifyProject({ catalog, values }) {
     ...(workspaceRoot ? { framework } : {}) };
 }
 
-export async function testProject({ catalog, values }) {
-  const { root, evidence } = await verifyProject({ catalog, values });
+export async function testProject(input) {
+  const { root, evidence } = await verifyProject(input);
   return { root, ...testProjectUnits(root, evidence) };
 }
 

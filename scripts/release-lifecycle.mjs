@@ -28,8 +28,7 @@ function verifyFramework(root, expected) {
   }
 }
 
-function releaseProject(catalog, root) {
-  const layer = readLayer(root);
+function releaseProject(catalog, root, layer = readLayer(root)) {
   if (!layer) throw new Error('先建立项目的受管清单');
   const plan = planSelection(catalog, layer.selection.selected);
   const workspace = monorepoMember(root);
@@ -85,13 +84,13 @@ export async function shipRelease(input) {
   return (await releaseWorkflow(input.catalog)).shipRelease(input);
 }
 
-export async function pushProject({ catalog, values }) {
+export async function pushProject({ catalog, values, installed }) {
   const root = projectRoot(values.root);
   const workspace = monorepoMember(root);
   if (workspace) {
     return pushWorkspaceProjects({ root: workspace.root, targets: [workspace.member], catalogFor: () => catalog, values });
   }
-  const state = releaseProject(catalog, root);
+  const state = releaseProject(catalog, root, installed);
   const { layer, plan } = state;
   const driver = await releaseGit(state, root, 'test');
   const { remote } = values;
@@ -134,9 +133,10 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   const { manifest } = readWorkspace(root);
   if (manifest.repository !== 'monorepo') throw new Error('Workspace 分支推送需要 Monorepo 清单');
   const members = resolveWorkspaceProjects(root, targets.map(target => target.id));
-  const states = await Promise.all(members.map(async member => ({
-    ...releaseProject(await catalogFor(member.root), member.root), member,
-  })));
+  const states = await Promise.all(members.map(async member => {
+    const layer = readLayer(member.root);
+    return { ...releaseProject(await catalogFor(member.root, layer), member.root, layer), member };
+  }));
   const driver = await workspaceGitDriver(states.map(({ plan }) => plan), { root, env: stageEnvironment('test') });
   const position = driver.inspectBranch();
   const channels = [...releaseStages, ...workspaceChannels(manifest)];

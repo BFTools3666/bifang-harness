@@ -73,7 +73,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
 - Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 - React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 提供 Mantine 列表实现与验证资料。打包入口由选定的端提供。
-- 独立 Rust CLI 和 stdio MCP 的源码归档在 [deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md)，目前暂停加载。
+- 独立 Rust CLI 和 stdio MCP 目前暂停加载，[deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) 仅保留其能力包清单与说明，不含 Skill 源码。
 
 ## 查看、选择和加载
 
@@ -166,7 +166,6 @@ node scripts/harness.mjs form add --workspace-members --phase review --select go
   "nameZh": "账单服务",
   "nameEn": "Billing API",
   "owner": "Sample Team",
-  "frameworks": ["go-server.adapter"],
   "adapterPlatforms": { "go-server": ["server"] },
   "adapterOptions": {
     "go-server": {
@@ -214,7 +213,7 @@ node scripts/harness.mjs form create --workspace-members --phase details --cache
   --select nsh.adapter --select react-web.adapter --select go-server.adapter
 ```
 
-`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `bifang_demo`，`frameworks` 填写 `["nsh.adapter", "react-web.adapter", "go-server.adapter"]`。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。在 `adapterOptions` 中按包 ID 分别记录各端设置，例如 `{"nsh":{"serverMode":"none"},"react-web":{"serverMode":"create"}}`。这组设置让 NSH 先离线起步，Web 连接同批创建的 Go 服务。
+`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `bifang_demo`，所选适配器由 `--select` 决定，无需在请求中重复填写。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。在 `adapterOptions` 中按包 ID 分别记录各端设置，例如 `{"nsh":{"serverMode":"none"},"react-web":{"serverMode":"create"}}`。这组设置让 NSH 先离线起步，Web 连接同批创建的 Go 服务。
 
 将创建请求存到目标目录之外，用以下命令核对请求和实际目录。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其他参数并加 `--apply`。
 
@@ -298,7 +297,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `release --root <项目根> --request <发布.json>` | 由开发人员调用，冻结源码、版本、目标分支、双语更新日志、门禁选择和后续动作，按策略创建本地标签 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选推送（开发人员）或打包（运维人员调用对应端的能力） |
 
-`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。已有使用单项目请求的脚本可沿用原 `create` 或 `add` 参数和 `targetPlatforms`。原独立项目调用的 `--root` 末段须与项目 ID 一致。
+`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致；向 Workspace 追加成员只用 `add --workspace-members`。
 
 Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。首次推送分支或变更涉及根级文件时，选择所有登记成员。发布和打包每次选一个成员。Monorepo 的标签和发布渠道使用成员 ID 前缀，例如 `portal/v1.0.0-20261130` 与 `portal/release`。受管层位于成员的 `.harness/bifang/`，从 `SKILLS.md` 打开角色和适用能力。
 
@@ -350,7 +349,7 @@ node scripts/harness.mjs add --workspace-members --root /path/to/product_workspa
   --select react-web.adapter --select go-server.adapter
 ```
 
-Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `adapterPlatforms` 的 `plasmo-extension` 数组中选择 `extension` 启用双目标，也可分别填写需要的 `chrome-mv3` 或 `firefox-mv2`。核对请求和实际路径后，沿用 `add` 参数并加 `--apply` 创建。
+Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `adapterPlatforms` 的 `plasmo-extension` 数组中填写 `chrome-mv3`、`firefox-mv2` 或两者（双目标）。核对请求和实际路径后，沿用 `add` 参数并加 `--apply` 创建。
 
 ```json
 {
@@ -359,7 +358,6 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
   "nameEn": "Sample App",
   "owner": "Sample Team",
   "purpose": "提供由本地服务支持的 Web 应用",
-  "frameworks": ["react-web.adapter", "go-server.adapter"],
   "adapterPlatforms": {
     "react-web": ["web"],
     "go-server": ["server"]
@@ -377,7 +375,7 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
 }
 ```
 
-前端服务模式为 `none`、`existing` 或 `create`。同一 Workspace 接入同一服务端时，无论 `dev`、`test`、`beta`、`release`，服务地址在 NSH、Tauri、Web、Extension 等各端只需配置一次，记录在 `workspace.json` 的 `backend.baseUrls`；只要配置过一次，同批其他端、后续新增端以及发布/打包流程默认直接沿用，不再重复询问，除非用户明确要求更换。同选或 Workspace 已有 Go Server 且接入该后端时，开发地址默认沿用已有配置或 `http://127.0.0.1:8080`（无需询问，仍支持显式覆盖）。独立前端默认纯本地。未配置的 `test`、`beta`、`release` 阶段地址延迟在后续发布时通过 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 一次同步到所有接入端（也可在创建请求中通过顶层 `serviceUrls` 或 `testBaseUrl`/`betaBaseUrl`/`releaseBaseUrl` 预设）。首次接入已有服务的创建请求须提供 `devBaseUrl`，旧字段 `developmentBaseUrl` 仍可读取。更多参数见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
+前端服务模式为 `none`、`existing` 或 `create`。同一 Workspace 接入同一服务端时，无论 `dev`、`test`、`beta`、`release`，服务地址在 NSH、Tauri、Web、Extension 等各端只需配置一次，记录在 `workspace.json` 的 `backend.baseUrls`；只要配置过一次，同批其他端、后续新增端以及发布/打包流程默认直接沿用，不再重复询问，除非用户明确要求更换。同选或 Workspace 已有后端成员（`workspaceRole: "backend"`）且接入该后端时，开发地址默认沿用已有配置或 `http://127.0.0.1:8080`（无需询问，仍支持显式覆盖）。独立前端默认纯本地。未配置的 `test`、`beta`、`release` 阶段地址延迟在后续发布时通过 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 一次同步到所有接入端（也可在创建请求中通过顶层 `serviceUrls` 或 `testBaseUrl`/`betaBaseUrl`/`releaseBaseUrl` 预设）。首次接入已有服务的创建请求须提供 `devBaseUrl`。接入方式与各阶段地址只由 Harness 统一校验（无凭据、无查询参数或片段的 HTTP(S) 地址，`beta`/`release` 的远端须为 HTTPS）。更多参数见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
 
 Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。旧布局中登记为同一个成员的多个适配器须保持版本一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
 
@@ -435,17 +433,21 @@ node scripts/harness.mjs load --role operations --root /path/to/workspace --proj
 | `requiresSelection` | 需要显式选择的前置能力，排在本能力之前 |
 | `conflicts` | 组合在同一次计划中会被拒绝的能力 ID。目标包已安装时校验其 ID |
 
-适配器声明 `projectEntry: true`、`memberSuffix`（成员目录后缀）、`workspaceLayout`（`flat` 或 `nested`）、可选 `workspaceRole: "backend"`、`hooks.initialize`、`hooks.check`、`hooks.detect` 和相对 Skill 的 `creationForm`，提供该框架的平台选项、专属字段和适用条件；互斥能力须在两端 `pack.json` 中对称声明 `conflicts`（`validate` 会自动校验）。Harness 在 `form create` 或 `form add` 的详情中按成员合成共用字段，按包 ID 把答案放入 `adapterOptions`。包可用 `sharedFields` 声明下列能力。
+适配器声明 `projectEntry: true`，并必须同时声明 `memberSuffix`（成员目录后缀）、`workspaceLayout`（`flat` 或 `nested`）、`hooks.initialize`、`hooks.check`、`hooks.detect`；可选 `workspaceRole: "backend"`（后端成员）、`memberProjectId: true`（初始化时以成员 ID 作为项目 ID）、`supersedes`（接入扫描时本宿主命中后不再检测的适配器，例如桌面宿主覆盖其内置的 Web 前端）和相对 Skill 的 `creationForm`，提供该框架的平台选项、专属字段和适用条件；互斥能力须在两端 `pack.json` 中对称声明 `conflicts`（`validate` 会自动校验）。成员后缀、布局、角色与互斥只以 `pack.json` 为准，Harness 的 `catalog.json` 仅登记同步前展示用的 `order`、`adapter`、`label` 和 `description`。Harness 在 `form create` 或 `form add` 的详情中按成员合成共用字段，按包 ID 把答案放入 `adapterOptions`。包可用 `sharedFields` 声明下列能力。
 
 | 声明 | Harness 合成的字段 |
 | --- | --- |
-| `backend` | `serverMode` 和 `devBaseUrl`（同一 Workspace 的 `dev`/`test`/`beta`/`release` 地址配置一次即可：接入同批或当前 Workspace 已有 Go 后端时默认沿用已有配置或 `http://127.0.0.1:8080`；已有服务首次配置后其他端与新增端默认直接沿用，不再重复询问，除非用户要求更换）。可用 `preferWorkspaceGo: true` 沿用同 Workspace Go 为建议值。 |
+| `backend` | `serverMode` 和 `devBaseUrl`，沿用规则见上文前端服务模式说明。可用 `preferWorkspaceBackend: true` 把接入同 Workspace 后端设为建议值。声明 `backend` 的适配器须同时提供 `hooks.inspectBackend` 与 `hooks.renderBackend`。 |
 | `primaryColor: true` | `primaryColor`，默认使用 `#5B5BD6`。 |
 | `sidebarMode` | `sidebarMode`，可用 `when.capabilities` 限定适用目标。 |
 
-包内 `fields` 保留端侧字段并显式声明 `required`。已声明的共用字段由 Harness 生成。旧包的原字段由新版 Harness 继续识别。接入同批创建的 Go 服务时，初始化入口可读取同批后端适配器。初始化模块导出只读的 `validateOptions({ options, plan, identity, skillResource })`（兼容旧版 `validateBackendOptions`），在创建预览阶段即校验全部端侧参数、URL、身份与平台约束。`check` 核对实际接线，并返回 `workspace` 和 `unit`，由 Harness 登记启动与单元测试入口。所有适配器均可通过 `hooks.detect` 从既有配置识别适配能力，接入时由 Harness 动态分发收集扫描证据并调用 `check` 复核。
+包内 `fields` 只保留端侧字段并显式声明 `required`，共用字段只由 Harness 生成。初始化模块可导出只读的 `validateOptions({ options, backend, plan, identity, skillResource })`，在创建预览阶段校验端侧参数、身份与平台约束；`options` 只含端侧参数，声明 `backend` 的端另收到 Harness 规范化后的 `backend: { serverMode, baseUrls }`，端内不再解析或校验服务地址。后端适配器的 `initialize` 收到 `backendClients`。
 
-创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记需要品牌资料的能力（省略 `brandSupportRoot` 时默认自动派发内置 `bifang` 预设，不单独询问）。Harness 在核对创建请求时校验这些规则。
+`check` 核对实际接线，必须返回 `workspace`（技术栈与开发入口）和 `unit`（单元测试入口），由 Harness 登记启动与测试入口；可选返回 `rustCore`（宿主依赖的核心 crate 目录，迁入 `framework/` 后改用共享库）、`packageManager`（需要由该包管理器管理的项目，例如 `pnpm`）和 `ready: { version, package }`（版本读取或打包入口尚未就绪时为 `false`）。`hooks.detect` 收到扫描证据（`technologies`、`configPaths`、`cargoFacts`、`manifest`、`dependencies`、`goMod`、`files`），不适用时返回 `null`。
+
+`hooks.inspectBackend({ root, plan })` 返回成员已配置的原始地址 `{ connected, baseUrls, sources }`（`sources` 为成员内相对路径），`hooks.renderBackend({ root, plan, baseUrls })` 按完整地址表返回需写入的 `[{ path, content }]`。`backend --apply` 由 Harness 统一校验地址、比对内容并原子写入，端负责自己的文件布局（例如 `.env.*`、`backend.config.json`、CSP 或网络权限）。
+
+创建表单可用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，Harness 在核对创建请求时校验。需要品牌资料的能力通过 `requires: ["ui.brand-support"]` 声明，省略 `brandSupportRoot` 时默认派发内置 `bifang` 预设，不单独询问。
 
 版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。可在 `ship` 返回的路由中声明制品路径，或从同一模块导出 `collectArtifacts({ route, stdout, stderr })`，在命令成功后同步返回实际制品路径数组。`ship` 将这些路径写入执行结果的 `artifacts`，供运维收集与 E2E 核对。初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 

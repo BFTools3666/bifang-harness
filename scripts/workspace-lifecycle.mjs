@@ -3,8 +3,9 @@ import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
 import { initializeGitWorkspace, initializeGitWorkspaceFromCatalog } from './git-capability.mjs';
 import { jsonBytes, ordinaryPath, writeTree } from './lifecycle-io.mjs';
+import { layerSourceCache } from './managed-layer.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
-import { acceptsWorkspaceGo } from './shared-creation-fields.mjs';
+import { isBackendAdapter, workspaceBackendClients } from './shared-creation-fields.mjs';
 import { inspectWorkspaceBackend, resolveBatchBackendOptions } from './workspace-backend.mjs';
 import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { describeWorkspaceProject } from './workspace-project.mjs';
@@ -66,8 +67,8 @@ function workspaceBlueprint(names, backend) {
   return { schemaVersion: 1, ...names, repository: 'monorepo', ...(backend ? { backend } : {}), projects: [] };
 }
 
-function mergeWorkspacePlatforms(adapterPlatforms, targetPlatforms, members) {
-  if (adapterPlatforms === undefined) return targetPlatforms;
+function mergeWorkspacePlatforms(adapterPlatforms, members) {
+  if (adapterPlatforms === undefined) throw new Error('需要 adapterPlatforms 为各成员选择目标平台');
   const packs = members.map(member => member.adapter.pack);
   assertFields(adapterPlatforms, packs, 'adapterPlatforms');
   const all = packs.flatMap(pack => {
@@ -77,30 +78,24 @@ function mergeWorkspacePlatforms(adapterPlatforms, targetPlatforms, members) {
     }
     return platforms;
   });
-  const merged = [...new Set(all)];
-  if (targetPlatforms !== undefined && (!Array.isArray(targetPlatforms) || targetPlatforms.length !== merged.length ||
-      new Set(targetPlatforms).size !== merged.length || merged.some(platform => !targetPlatforms.includes(platform)))) {
-    throw new Error('targetPlatforms 与 adapterPlatforms 的平台汇总不一致');
-  }
-  return merged;
+  return [...new Set(all)];
 }
 
 async function prepareWorkspaceMembers(input, workspace, command) {
-  const { catalog, chosen, values } = input;
+  const { catalog, chosen, values, catalogFor = () => catalog } = input;
   if (!values.request) throw new Error('需要 --request <已确认的项目 JSON>');
   const raw = readJson(values.request);
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('需要项目 JSON 对象');
+  if (Object.hasOwn(raw, 'targetPlatforms')) throw new Error('Workspace 成员请用 adapterPlatforms 填写各端平台，无需 targetPlatforms');
   const { adapterPlatforms, ...model } = raw;
   const plan = planWorkspaceMembers(catalog, chosen);
-  model.targetPlatforms = mergeWorkspacePlatforms(adapterPlatforms, model.targetPlatforms, plan.members);
-  const { identity, platformScopes, logoCandidates, logoMaster } = readCreateRequest(values.request, plan, true, model);
+  model.targetPlatforms = mergeWorkspacePlatforms(adapterPlatforms, plan.members);
+  const { identity, logoCandidates, logoMaster } = readCreateRequest(values.request, plan, true, model);
   const logo = prepareLogoSelection(values.request, logoCandidates, logoMaster);
-  const existingBackend = command === 'add' ? inspectWorkspaceBackend(workspace) : null;
-  const batchServerMember = plan.members.find(member =>
-    member.adapter.workspaceRole === 'backend' || member.adapter.id === 'go-server.adapter');
+  const existingBackend = command === 'add' ? await inspectWorkspaceBackend(workspace, catalogFor) : null;
+  const batchServerMember = plan.members.find(member => isBackendAdapter(member.adapter));
   const batchServer = batchServerMember?.adapter;
-  const existingServer = !batchServer && existingBackend?.hasServer ? catalog.capabilities.get('go-server.adapter') : undefined;
-  const server = batchServer ?? existingServer;
+  const hasServer = Boolean(batchServer || existingBackend?.hasServer);
   const resolvedBackend = resolveBatchBackendOptions({
     members: plan.members,
     adapterOptions: model.adapterOptions,
@@ -110,33 +105,22 @@ async function prepareWorkspaceMembers(input, workspace, command) {
     serverMemberId: batchServerMember ? identity.projectId + '_' + batchServerMember.suffix : undefined,
   });
   const resolvedOptions = resolvedBackend.adapterOptions;
-  const platformsFor = adapter => adapterPlatforms?.[adapter.pack] ?? platformScopes.get(adapter.pack) ?? identity.targetPlatforms;
-  const backendClients = plan.members.map(member => member.adapter)
-    .filter(adapter => {
-      if (!acceptsWorkspaceGo(adapter)) return false;
-      const mode = resolvedOptions[adapter.pack]?.serverMode;
-      return mode === 'create' || (mode === undefined && Boolean(server) &&
-        Boolean(adapter.creationForm?.sharedFields?.backend?.preferWorkspaceGo));
-    })
+  const platformsFor = adapter => adapterPlatforms[adapter.pack];
+  const backendClients = workspaceBackendClients(plan.members.map(member => member.adapter),
+    adapter => resolvedOptions[adapter.pack], hasServer)
     .map(adapter => ({ id: adapter.id, targetPlatforms: platformsFor(adapter) }));
+  const layerCache = layerSourceCache();
   const entries = await Promise.all(plan.members.map(async ({ adapter, selected, steps, suffix }) => {
     const projectId = identity.projectId + '_' + suffix;
     if (projectId.length > 48) throw new Error(suffix + ' 成员的 ID 超过 48 字符，请缩短项目 ID：' + identity.projectId);
     const option = resolvedOptions[adapter.pack];
-    if (option?.serverMode === 'create' && !server && acceptsWorkspaceGo(adapter)) {
-      throw new Error(adapter.id + ' 选用同次创建 Go 服务时需要同时选择 go-server.adapter');
-    }
-    const scoped = { ...model, projectId, frameworks: [adapter.id],
-      targetPlatforms: platformsFor(adapter),
+    const scoped = { ...model, projectId, targetPlatforms: platformsFor(adapter),
       adapterOptions: option ? { [adapter.pack]: option } : {} };
-    delete scoped.framework;
     delete scoped.serviceUrls;
     if (!steps.some(step => step.id === 'ui.brand-support')) delete scoped.brandSupportRoot;
-    const isFlat = adapter.workspaceLayout === 'flat' ||
-      (adapter.workspaceLayout === undefined && ['server', 'web', 'extension'].includes(suffix));
-    const layout = { projectId: suffix === 'tauri' ? projectId : identity.projectId, server, backendClients, logo,
+    const layout = { projectId: adapter.memberProjectId ? projectId : identity.projectId, hasServer, backendClients, logo, layerCache,
       command: command + ' --workspace-members',
-      flatAdapter: isFlat ? adapter.id : undefined };
+      flatAdapter: adapter.workspaceLayout === 'flat' ? adapter.id : undefined };
     const prepared = await prepareProject({ ...input, chosen: selected }, workspace, scoped, layout);
     return { prepared, layout };
   }));
@@ -181,22 +165,12 @@ export async function addWorkspaceProject(input) {
   const workspace = creationRoot(values.root, { existing: true });
   assertDownstreamLocation(workspace, catalog, harnessRoot, { allowAncestor: true });
   const original = readWorkspace(workspace);
-  if (values['workspace-members']) {
-    const { entries, backend } = await prepareWorkspaceMembers(input, workspace, 'add');
-    assertVacantEntries(entries, original.manifest);
-    const result = workspaceCreationSummary(workspace, entries, backend);
-    if (!values.apply) return { status: 'preview', ...result };
-    const staged = await appendMembers(workspace, values, entries, harnessRoot, backend);
-    return { status: 'added', ...result, projects: staged.map(({ member }) => member) };
-  }
-  const prepared = await prepareProject(input, workspace);
-  const { root, identity: { projectId }, purpose } = prepared;
-  vacant(root, original.manifest, projectId);
-  const preview = { workspace, ...prepared.preview, purpose, framework: frameworkDirectory };
-  if (!values.apply) return { status: 'preview', ...preview };
-
-  const [{ member, record }] = await appendMembers(workspace, values, [{ prepared }], harnessRoot);
-  return { status: 'added', title: preview.title, workspace, root, member, ...record };
+  const { entries, backend } = await prepareWorkspaceMembers(input, workspace, 'add');
+  assertVacantEntries(entries, original.manifest);
+  const result = workspaceCreationSummary(workspace, entries, backend);
+  if (!values.apply) return { status: 'preview', ...result };
+  const staged = await appendMembers(workspace, values, entries, harnessRoot, backend);
+  return { status: 'added', ...result, projects: staged.map(({ member }) => member) };
 }
 
 function assertVacantEntries(entries, manifest) {

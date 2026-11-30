@@ -3,6 +3,11 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
+/** 按 UTF-16 码位比较，排序结果不随运行环境的区域设置变化。 */
+export function byCodeUnit(left, right) {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 export const jsonBytes = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 export const digest = value => sha256(jsonBytes(value));
@@ -41,7 +46,7 @@ export function projectRoot(input, allowMissing = false) {
 }
 
 export function* walk(directory, prefix = '') {
-  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+  for (const entry of fs.readdirSync(directory, { withFileTypes: true }).sort((a, b) => byCodeUnit(a.name, b.name))) {
     const file = path.join(directory, entry.name);
     const relative = prefix + entry.name;
     if (entry.isDirectory()) yield* walk(file, relative + '/');
@@ -55,7 +60,7 @@ export function readEntry(file, bytes = fs.readFileSync(file)) {
 }
 
 export function fileRecords(files) {
-  return [...files].sort(([a], [b]) => a.localeCompare(b))
+  return [...files].sort(([a], [b]) => byCodeUnit(a, b))
     .map(([relative, { bytes, executable }]) => ({ path: relative, sha256: sha256(bytes), executable: Boolean(executable) }));
 }
 
@@ -77,6 +82,13 @@ export function skillResourceFor(step, plan) {
     if (!fs.lstatSync(file).isFile()) throw new Error(id + ' 的资源应为普通文件：' + relative);
     return pathToFileURL(file);
   };
+}
+
+/** 从能力计划中加载指定能力 Skill 目录下的脚本模块，缺失时报告 missing。 */
+export async function importCapabilityScript(steps, id, relative, missing) {
+  const step = steps.find(item => item?.id === id);
+  if (!step) throw new Error(missing);
+  return import(skillResourceFor(step, { steps })(id, relative).href);
 }
 
 export async function hook(step, action) {

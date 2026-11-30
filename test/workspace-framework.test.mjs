@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { applyFrameworkChanges, frameworkChanges } from '../scripts/framework-migration.mjs';
 import { writeTree } from '../scripts/lifecycle-io.mjs';
 import { scanProject } from '../scripts/project-scan.mjs';
@@ -11,7 +12,7 @@ import { workspaceFiles, workspaceLock } from '../scripts/workspace-layout.mjs';
 import { inspectFramework } from '../scripts/workspace-framework.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration } from '../scripts/workspace-migration.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
-import { engineArgs, engineFile } from './workspace.mjs';
+import { engineArgs, engineFile, resource } from './workspace.mjs';
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-framework-'));
@@ -174,7 +175,8 @@ test('migration holds the Workspace write lock and retains concurrent changes on
   const temporary = fixture(t);
   const root = path.join(temporary, 'existing');
   write(root, 'README.md', '# Existing content\n');
-  const migration = planWorkspaceMigration(root, null, scanProject(root));
+  const { repositoryIdentity } = await import(pathToFileURL(resource('git.release', 'scripts/repository.mjs')).href);
+  const migration = planWorkspaceMigration(root, null, scanProject(root), repositoryIdentity);
   await assert.rejects(applyWorkspaceMigration(migration, {}, () => {}, (project, workspace) => {
     assert.throws(() => fs.mkdirSync(path.join(workspace, workspaceLock)), { code: 'EEXIST' });
     assert.equal(fs.readFileSync(path.join(project, 'README.md'), 'utf8'), '# Existing content\n');
@@ -291,13 +293,14 @@ test('release binds a framework library fingerprint and ship detects source drif
   run(workspace, 'create', '--empty-workspace', '--apply');
   const request = write(temporary, 'web.json', {
     projectId: 'web_product', nameZh: '共享库测试', nameEn: 'Framework fixture',
-    owner: 'Fixture', purpose: '覆盖共享库交付', targetPlatforms: ['web'],
+    owner: 'Fixture', purpose: '覆盖共享库交付', adapterPlatforms: { 'react-web': ['web'] },
     ...createLogoFixture(temporary),
   });
-  const { root } = run(workspace, 'add', '--request', request, '--select', 'react-web.adapter', '--apply');
-  const packagePath = 'web_product_web/package.json';
+  run(workspace, 'add', '--workspace-members', '--request', request, '--select', 'react-web.adapter', '--apply');
+  const root = path.join(workspace, 'web_product_web');
+  const packagePath = 'package.json';
   const manifest = read(root, packagePath);
-  manifest.dependencies['@fixture/shared'] = 'file:../../framework/shared';
+  manifest.dependencies['@fixture/shared'] = 'file:../framework/shared';
   write(root, packagePath, manifest);
   write(workspace, 'framework/shared/package.json', { name: '@fixture/shared', version: '1.4.0' });
   write(workspace, 'framework/shared/index.js', 'export const total = 42;\n');
@@ -313,7 +316,7 @@ test('release binds a framework library fingerprint and ship detects source drif
     gates: { e2e: { enabled: false }, semanticReview: { enabled: false } },
     after: { action: 'package', capability: 'react-web.build', target: 'web' },
   });
-  const detached = path.join(temporary, 'single-checkout', 'web_product');
+  const detached = path.join(temporary, 'single-checkout', 'web_product_web');
   fs.mkdirSync(path.dirname(detached));
   fs.cpSync(root, detached, { recursive: true });
   fails(detached, /当前 Workspace 的 framework/u, 'verify');

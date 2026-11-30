@@ -146,7 +146,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       assert.deepEqual(result.initialized[0].targets, ['firefox-mv2']);
       const readForm = (stage, scope) => JSON.parse(command(scratch, process.execPath, [harness, 'form', stage, ...packs, ...scope]));
       const [form] = readForm('package', ['--root', root]).forms;
-      assert.deepEqual(form.targets.map(target => target.value), ['firefox-mv2', 'all']);
+      assert.deepEqual(form.targets.map(target => target.value), ['firefox-mv2']);
       const release = readForm('release', ['--selection', path.join(root, managed, 'capabilities.json')]);
       assert.deepEqual(release.packageTargets, [{ capability: form.capability, targets: form.targets }]);
       assert.deepEqual(fs.readFileSync(path.join(root, id, 'assets/icon.png')), selectedIcons.get('icon.png'));
@@ -161,7 +161,7 @@ test('frontend service composition installs optional guidance on demand without 
   const { root, scratch, request, logo, createArgs } = fixture(t, 'web_workspace', ...adapters);
   const input = {
     projectId: 'web_workspace', nameZh: '组合工程', nameEn: 'Combined Workspace', owner: 'Test Owner',
-    targetPlatforms: ['web', 'extension', 'server'],
+    targetPlatforms: ['web', 'chrome-mv3', 'firefox-mv2', 'server'],
     adapterOptions: { 'go-server': { serverPush: 'sse' } }, ...logo,
   };
   fs.writeFileSync(request, JSON.stringify(input));
@@ -217,6 +217,10 @@ test('existing frontend service requires a URL and never scaffolds a server', t 
   failed(root, 'create', /需要 devBaseUrl/u, ...createArgs, '--apply');
   assert.equal(fs.existsSync(root), false);
   options.developmentBaseUrl = 'https://api.example.invalid/v1';
+  fs.writeFileSync(request, JSON.stringify(data));
+  failed(root, 'create', /需要 devBaseUrl/u, ...createArgs, '--apply');
+  delete options.developmentBaseUrl;
+  options.devBaseUrl = 'https://api.example.invalid/v1';
   options.betaBaseUrl = 'https://beta-api.example.invalid/v1';
   fs.writeFileSync(request, JSON.stringify(data));
   const result = engine(root, 'create', ...createArgs, '--apply');
@@ -232,7 +236,7 @@ test('a combined release uses each adapter version and operations runs the selec
   const { root, scratch, request, logo, createArgs } = fixture(t, 'combined_release', 'react-web.adapter', 'plasmo-extension.adapter');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'combined_release', nameZh: '组合发布', nameEn: 'Combined Release', owner: 'Test Owner',
-    targetPlatforms: ['web', 'extension'], ...logo,
+    targetPlatforms: ['web', 'chrome-mv3', 'firefox-mv2'], ...logo,
   }));
   engine(root, 'create', ...createArgs, '--apply');
   const readForm = stage => JSON.parse(command(root, process.execPath, [harness, 'form', stage, '--root', root]));
@@ -483,7 +487,7 @@ test('NSH support pages use the shared brand assets through project creation', t
   const { root, request, logo, createArgs } = fixture(t, projectId, 'nsh.desktop', 'nsh.about', 'nsh.sponsor');
   fs.writeFileSync(request, JSON.stringify({
     projectId, nameZh: '支持页示例', nameEn: 'Support Pages', owner: 'Test Owner', targetPlatforms: ['macos'],
-    adapterOptions: { nsh: { brandSupportRoot } }, ...logo,
+    brandSupportRoot, ...logo,
   }));
   assert.equal(engine(root, 'create', ...createArgs, '--apply').status, 'created');
   assert.equal(engine(root, 'verify').evidence[0].capability, 'nsh.adapter');

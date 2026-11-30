@@ -1,51 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import { digest, fileRecords, jsonBytes, ordinaryPath, sha256, writeTree } from './lifecycle-io.mjs';
 import { ensureFramework, workspaceFiles, workspaceLock, workspaceMemberId, workspaceRuntimeFiles, withFramework } from './workspace-layout.mjs';
 import { frameworkDirectory } from './workspace-framework.mjs';
 import { readWorkspace } from './workspace-runner.mjs';
 
-function git(root, args) {
-  const env = { ...process.env };
-  for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE',
-    'GIT_OBJECT_DIRECTORY', 'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX']) delete env[key];
-  return spawnSync('git', ['--no-optional-locks', '-c', 'core.fsmonitor=false', '-c', 'core.untrackedCache=false',
-    '-C', root, ...args], { env, encoding: 'buffer', maxBuffer: 32 * 1024 * 1024, windowsHide: true });
-}
-
-function gitIdentity(root, moving) {
-  const dotGit = path.join(root, '.git');
-  const entry = fs.lstatSync(dotGit, { throwIfNoEntry: false });
-  if (!entry) {
-    if (moving && git(root, ['rev-parse', '--show-toplevel']).status === 0) {
-      throw new Error('项目属于外层 Git 工作区，请选择独立项目的 Git 根');
-    }
-    return null;
-  }
-  if (!entry.isDirectory()) {
-    if (moving) throw new Error('目录迁移需要本地 .git 目录，当前项目由外部 Git 工作区管理');
-    return null;
-  }
-  const worktree = git(root, ['config', '--local', '--get', 'core.worktree']);
-  if (moving && (worktree.status === 0 || ['commondir', 'worktrees', 'objects/info/alternates']
-    .some(relative => fs.existsSync(path.join(dotGit, relative))))) {
-    throw new Error('Git 项目声明了外部工作树或对象库，需先处理这些路径再迁移目录');
-  }
-  const head = git(root, ['rev-parse', '--verify', 'HEAD']);
-  const branch = git(root, ['symbolic-ref', '--quiet', 'HEAD']);
-  const status = git(root, ['status', '--porcelain=v1', '-z', '--untracked-files=all', '--ignore-submodules=all']);
-  if (status.status !== 0) throw new Error('无法读取项目 Git 状态：' + String(status.stderr || status.error?.message));
-  const index = path.join(dotGit, 'index');
-  return {
-    head: head.status === 0 ? String(head.stdout).trim() : null,
-    branch: branch.status === 0 ? String(branch.stdout).trim() : null,
-    indexSha256: fs.existsSync(index) ? sha256(fs.readFileSync(index)) : null,
-    statusSha256: sha256(status.stdout),
-  };
-}
-
-function developmentEntries(scan) {
+function developmentEntries(scan, verified) {
   const routes = [];
   const assigned = new Set();
   function append(name, cwd, command, args) {
@@ -56,20 +16,25 @@ function developmentEntries(scan) {
     assigned.add(id);
     routes.push({ id, cwd, command, args });
   }
+  // 适配器 check 报告的开发入口优先；未被适配器覆盖的目录沿用其 dev 或 start 脚本。
+  const covered = new Set();
+  for (const report of verified) {
+    for (const { id, cwd, command, args } of report.workspace?.development ?? []) {
+      append(id, cwd, command, args);
+      covered.add(cwd);
+    }
+  }
   for (const project of scan.projects) {
+    if (covered.has(project.directory)) continue;
     const scripts = project.scripts.filter(script => script.command && /^dev(?:$|:)/u.test(script.name));
     if (!scripts.length) scripts.push(...project.scripts.filter(script => script.command && script.name === 'start'));
-    if (!scripts.length) {
-      const tauri = project.scripts.find(script => script.command && script.name === 'tauri');
-      if (tauri) scripts.push({ ...tauri, args: [...tauri.args, 'dev'] });
-    }
     for (const { name, command, args } of scripts) append(name, project.directory, command, args);
-    if (project.goServer) append('server', project.directory, 'go', ['run', './cmd/server']);
   }
   return routes;
 }
 
-export function planWorkspaceMigration(root, parent, scan) {
+/** repositoryIdentity 由 Git 能力包提供，用于在预览与应用之间复核仓库状态。 */
+export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified = []) {
   if (parent?.manifest.repository === 'monorepo' && fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) {
     throw new Error('Monorepo 成员中存在单独的 Git 仓库，须先明确其历史的迁移方式：' + root);
   }
@@ -83,7 +48,7 @@ export function planWorkspaceMigration(root, parent, scan) {
     directory, name: directory, purpose: '既有项目',
     technologies: [...new Set(scan.projects.flatMap(project => project.technologies))],
     targetPlatforms: [...new Set(scan.projects.flatMap(project => project.targets))],
-    development: developmentEntries(scan),
+    development: developmentEntries(scan, verified),
   };
   const manifest = withFramework({ schemaVersion: 1, name: directory, ...parent?.manifest,
     projects: parent?.member ? projects : [...projects, member] });
@@ -104,7 +69,7 @@ export function planWorkspaceMigration(root, parent, scan) {
       if (!before?.equals(after)) workspaceEdits.push({ file, relative, before, after, mode: previous?.mode });
     }
   }
-  const beforeGit = gitIdentity(root, moving);
+  const beforeGit = repositoryIdentity(root, moving);
   const projectRoot = path.join(workspace, member.directory);
   const summary = {
     action: moving ? 'wrap' : parent.member ? 'upgrade-member' : 'register',
@@ -116,7 +81,7 @@ export function planWorkspaceMigration(root, parent, scan) {
       })) }),
     workspaceSha256: digest(manifest), git: beforeGit,
   };
-  return { summary, parent, source, beforeGit, files, nextManifest, manifestChanged, workspaceEdits };
+  return { summary, parent, source, beforeGit, repositoryIdentity, files, nextManifest, manifestChanged, workspaceEdits };
 }
 
 function sameEntry(left, right) {
@@ -189,7 +154,7 @@ export async function applyWorkspaceMigration(migration, framework, validate, ap
   let completed = false;
   try {
     if (!sameEntry(fs.lstatSync(sourceRoot, { throwIfNoEntry: false }), source) ||
-        digest(gitIdentity(sourceRoot, moving)) !== digest(beforeGit)) {
+        digest(migration.repositoryIdentity(sourceRoot, moving)) !== digest(beforeGit)) {
       throw new Error('项目目录或 Git 状态在预览后发生变化，请重新预览');
     }
     if (parent && !readWorkspace(workspaceRoot).bytes.equals(parent.bytes)) {
@@ -218,7 +183,7 @@ export async function applyWorkspaceMigration(migration, framework, validate, ap
         move(workspaceRoot, staged);
       });
       if (!sameEntry(fs.lstatSync(projectRoot), source) ||
-          digest(gitIdentity(projectRoot, true)) !== digest(beforeGit)) {
+          digest(migration.repositoryIdentity(projectRoot, true)) !== digest(beforeGit)) {
         throw new Error('项目下移后的目录或 Git 状态复核失败');
       }
     } else {

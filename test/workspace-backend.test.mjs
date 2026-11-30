@@ -37,7 +37,6 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
 
   // 1. Create Workspace with Go Server + React Web (dev defaults to http://127.0.0.1:8080).
   const initialRequest = writeRequest({
-    frameworks: ['go-server.adapter', 'react-web.adapter'],
     adapterPlatforms: { 'go-server': ['server'], 'react-web': ['web'] },
     adapterOptions: { 'react-web': { serverMode: 'create' } },
   });
@@ -96,7 +95,6 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
 
   // 5. Add NSH, Tauri, and Plasmo Extension without passing any URLs at all.
   const addRequest = writeRequest({
-    frameworks: ['nsh.adapter', 'tauri.adapter', 'plasmo-extension.adapter'],
     adapterPlatforms: { nsh: ['macos'], tauri: ['macos'], 'plasmo-extension': ['chrome-mv3'] },
     adapterOptions: { nsh: { serverMode: 'create' }, tauri: { serverMode: 'create' } },
   });
@@ -125,7 +123,7 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   assert.match(tauriConf.app.security.devCsp, /http:\/\/127\.0\.0\.1:8080/u);
   assert.match(tauriConf.app.security.devCsp, /http:\/\/127\.0\.0\.1:18080/u);
 
-  // Verify Extension inherited all 4 stage URLs automatically (preferWorkspaceGo).
+  // Verify Extension inherited all 4 stage URLs automatically (preferWorkspaceBackend).
   assert.match(fs.readFileSync(path.join(root, 'suite_extension/.env.dev'), 'utf8'), /^PLASMO_PUBLIC_API_BASE_URL=http:\/\/127\.0\.0\.1:8080$/mu);
   assert.match(fs.readFileSync(path.join(root, 'suite_extension/.env.test'), 'utf8'), /^PLASMO_PUBLIC_API_BASE_URL=http:\/\/127\.0\.0\.1:18080$/mu);
   assert.match(fs.readFileSync(path.join(root, 'suite_extension/.env.beta'), 'utf8'), /^PLASMO_PUBLIC_API_BASE_URL=https:\/\/beta\.api\.example\.test\/v1$/mu);
@@ -162,7 +160,6 @@ test('same-batch existing backend shares URL across clients while respecting exp
 
   // 1. Configuring dev + release once on one client propagates to sibling clients without re-entering URLs.
   const req = writeRequest({
-    frameworks: ['react-web.adapter', 'tauri.adapter', 'nsh.adapter', 'plasmo-extension.adapter'],
     adapterPlatforms: { 'react-web': ['web'], tauri: ['macos'], nsh: ['macos'], 'plasmo-extension': ['chrome-mv3'] },
     adapterOptions: {
       'react-web': { serverMode: 'existing', devBaseUrl: 'https://dev.api.example.test', releaseBaseUrl: 'https://api.example.test' },
@@ -193,7 +190,6 @@ test('same-batch existing backend shares URL across clients while respecting exp
   // 2. Top-level serviceUrls sets the shared default while allowing an explicit per-member override.
   const overrideRoot = path.join(scratch, 'override-workspace');
   const overrideReq = writeRequest({
-    frameworks: ['react-web.adapter', 'tauri.adapter', 'nsh.adapter'],
     adapterPlatforms: { 'react-web': ['web'], tauri: ['macos'], nsh: ['macos'] },
     serviceUrls: { dev: 'https://dev.api.example.test', release: 'https://api.example.test' },
     adapterOptions: {
@@ -218,7 +214,6 @@ test('finalize allows additive workspace backend metadata when adding server and
   const { root, harness, writeRequest } = fixture(t);
 
   const webReq = writeRequest({
-    frameworks: ['react-web.adapter'],
     adapterPlatforms: { 'react-web': ['web'] },
     adapterOptions: { 'react-web': { serverMode: 'none' } },
   });
@@ -227,7 +222,6 @@ test('finalize allows additive workspace backend metadata when adding server and
   harness('finalize', '--root', root, '--project', 'suite_web', '--fallback-username', 'tester', '--apply', firstPreview.sha256);
 
   const nextReq = writeRequest({
-    frameworks: ['go-server.adapter', 'nsh.adapter'],
     adapterPlatforms: { 'go-server': ['server'], nsh: ['macos'] },
     adapterOptions: { nsh: { serverMode: 'create' } },
   });

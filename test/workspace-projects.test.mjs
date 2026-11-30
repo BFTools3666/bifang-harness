@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createLogoFixture } from './logo-fixture.mjs';
-import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
+import { adapterPlatformsFor, engineArgs, engineFile, testCatalog } from './workspace.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { addWorkspaceProject, createWorkspace } from '../scripts/workspace-lifecycle.mjs';
 
@@ -29,8 +29,8 @@ function fixture(t) {
   function member(projectId, nameZh, purpose, adapter, targetPlatforms, details = {}) {
     const file = path.join(scratch, projectId + '.json');
     fs.writeFileSync(file, JSON.stringify({ projectId, nameZh, nameEn: projectId, owner: 'Fixture Owner',
-      purpose, targetPlatforms, ...createLogoFixture(scratch), ...details }));
-    return ['--root', root, '--request', file, '--select', adapter];
+      purpose, adapterPlatforms: adapterPlatformsFor([adapter], targetPlatforms), ...createLogoFixture(scratch), ...details }));
+    return ['--root', root, '--workspace-members', '--request', file, '--select', adapter];
   }
   return { scratch, root, inventory, manifest, runFrom, cli, harness, member };
 }
@@ -40,11 +40,13 @@ function rejected(result, message) {
   assert.match(result.stderr, message);
 }
 
-function workspaceMemberInputs(scratch, targetPlatforms, selections, fields = {}) {
+function workspaceMemberInputs(scratch, platforms, selections, fields = {}) {
   const request = path.join(scratch, 'member-suite.json');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'member_suite', nameZh: '成员演示', nameEn: 'Member Suite', owner: 'Fixture Owner',
-    purpose: '演示同一 Workspace 的各端接线', targetPlatforms, ...createLogoFixture(scratch), ...fields,
+    purpose: '演示同一 Workspace 的各端接线',
+    ...(platforms ? { adapterPlatforms: adapterPlatformsFor(selections, platforms) } : {}),
+    ...createLogoFixture(scratch), ...fields,
   }));
   return ['--workspace-members', '--request', request, ...selections.flatMap(id => ['--select', id])];
 }
@@ -52,7 +54,7 @@ function workspaceMemberInputs(scratch, targetPlatforms, selections, fields = {}
 test('project creation without a capability does not create an empty Workspace', t => {
   const { scratch, root, cli } = fixture(t);
   const request = path.join(scratch, 'workspace-request.json');
-  fs.writeFileSync(request, JSON.stringify({ name: '毕方测试项目' }));
+  fs.writeFileSync(request, JSON.stringify({ nameZh: '毕方测试项目' }));
   for (const inputs of [[], ['--request', request]]) {
     for (const apply of [[], ['--apply']]) {
       const result = cli('create', '--root', root, ...inputs, ...apply);
@@ -79,13 +81,13 @@ test('Workspace creation preserves bilingual names under an English directory', 
   const request = path.join(scratch, 'workspace-request.json');
   const name = '毕方测试项目';
   const nameEn = 'Bifang Test Project';
-  fs.writeFileSync(request, JSON.stringify({ name }));
+  fs.writeFileSync(request, JSON.stringify({ nameZh: name }));
   const args = ['--empty-workspace', '--root', root, '--request', request];
   const legacy = harness('create', ...args);
   assert.equal(legacy.name, name);
   assert.ok(!Object.hasOwn(legacy, 'nameEn'));
 
-  fs.writeFileSync(request, JSON.stringify({ name, nameEn }));
+  fs.writeFileSync(request, JSON.stringify({ nameZh: name, nameEn }));
   const preview = harness('create', ...args);
   assert.equal(preview.root, root);
   assert.equal(preview.name, name);
@@ -209,7 +211,7 @@ test('Workspace creation rejects projects with standalone Tauri and Python manif
 test('Workspace, standalone and member creation require an explicit destination', t => {
   const { scratch, cli } = fixture(t);
   const routes = [['create', '--empty-workspace'], ['create', '--select', 'go-server.adapter'],
-    ['add', '--select', 'go-server.adapter']];
+    ['add', '--workspace-members', '--select', 'go-server.adapter']];
   for (const args of routes) {
     rejected(cli(...args), /--root/u);
     rejected(cli(...args, '--apply'), /--root/u);
@@ -266,7 +268,7 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   const { scratch, root, inventory, manifest, runFrom, cli, harness, member } = fixture(t);
   const [, , ...inputs] = member('api', '业务接口', '处理业务请求', 'go-server.adapter', ['server']);
   harness('create', '--empty-workspace', '--root', root, '--apply');
-  const formArgs = ['--root', root];
+  const formArgs = ['--workspace-members', '--root', root];
   const base = harness('form', 'add', ...formArgs);
   assert.equal(base.phase, 'base');
   assert.equal(base.fields.at(-1).id, 'owner');
@@ -284,7 +286,7 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   assert.equal(preview.status, 0, preview.stderr);
   const project = JSON.parse(preview.stdout);
   assert.equal(project.title, '创建项目');
-  assert.equal(project.root, path.join(root, 'api'));
+  assert.equal(project.projects[0].root, path.join(root, 'api_server'));
   assert.deepEqual(fs.readFileSync(inventory), bytes);
   assert.deepEqual(fs.readdirSync(root).sort(), workspaceFiles);
 
@@ -307,10 +309,9 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   assert.equal(approved.status, 0, approved.stderr);
   const added = JSON.parse(approved.stdout);
   assert.equal(added.title, '创建项目');
-  assert.equal(added.root, path.join(root, 'api'));
-  assert.equal(added.member.name, '业务接口');
-  assert.deepEqual(manifest().projects.map(project => project.id), ['api']);
-  assert.ok(fs.existsSync(path.join(root, 'api/.harness/creation.json')));
+  assert.equal(added.projects[0].name, '业务接口');
+  assert.deepEqual(manifest().projects.map(project => project.id), ['api_server']);
+  assert.ok(fs.existsSync(path.join(root, 'api_server/.harness/creation.json')));
 });
 
 test('Workspace member creation reviews and creates NSH, Go and React Web as siblings', t => {
@@ -318,7 +319,7 @@ test('Workspace member creation reviews and creates NSH, Go and React Web as sib
   const selections = ['nsh.desktop', 'nsh.mobile', 'go-server.adapter', 'react-web.adapter'];
   const adapters = ['nsh.adapter', 'go-server.adapter', 'react-web.adapter'];
   const inputs = workspaceMemberInputs(scratch, ['macos', 'ios', 'android', 'server', 'web'], selections,
-    { purpose: undefined, frameworks: adapters, adapterOptions: { 'react-web': { serverMode: 'create' } } });
+    { purpose: undefined, adapterOptions: { 'react-web': { serverMode: 'create' } } });
   const scopes = selections.flatMap(id => ['--select', id]);
   const form = harness('form', 'create', '--workspace-members', '--phase', 'review', '--root', root, ...scopes);
   assert.equal(form.review.title, '创建项目');
@@ -397,7 +398,7 @@ test('Workspace members can choose their own backend while Web add-ons stay scop
   const create = ['create', '--root', root];
   const backend = { serverMode: 'create' };
   rejected(cli(...create, ...workspaceMemberInputs(scratch, ['web', 'macos'], desktop,
-    { adapterOptions: { nsh: backend } })), /需要同时选择 go-server\.adapter/u);
+    { adapterOptions: { nsh: backend } })), /serverMode=create 需要同批选择后端适配器/u);
   rejected(cli(...create, ...workspaceMemberInputs(scratch, ['web', 'macos'], desktop,
     { adapterOptions: { tauri: { serverMode: 'existing' } } })), /devBaseUrl/u);
   assert.equal(harness(...create, ...workspaceMemberInputs(scratch, ['android', 'server'], ['nsh.mobile', server],
@@ -535,7 +536,7 @@ test('A legacy Workspace with Han in its path can still verify existing members'
   rejected(cli(...args, '--apply'), /不能包含汉字/u);
   assert.deepEqual(fs.readFileSync(inventory), before);
   assert.deepEqual(fs.readdirSync(legacy).sort(), beforeEntries);
-  harness('verify', '--root', legacy, '--project', 'api');
+  harness('verify', '--root', legacy, '--project', 'api_server');
 });
 
 test('Workspace starts empty and accepts many separate projects of different and repeated types', t => {
@@ -550,53 +551,56 @@ test('Workspace starts empty and accepts many separate projects of different and
   const packagePath = path.join(root, 'package.json');
   const packageBytes = fs.readFileSync(packagePath);
   assert.deepEqual(Object.keys(JSON.parse(packageBytes).scripts), ['projects', 'dev', 'debug', 'test']);
-  const baseForm = harness('form', 'add');
+  const baseForm = harness('form', 'add', '--workspace-members');
   assert.deepEqual(baseForm.fields.map(field => field.id), ['nameZh', 'root', 'projectId', 'nameEn', 'owner']);
-  const serverForm = harness('form', 'add', '--select', 'go-server.adapter');
+  const serverForm = harness('form', 'add', '--workspace-members', '--select', 'go-server.adapter');
   assert.equal(serverForm.phase, 'details');
   assert.deepEqual(serverForm.fields, []);
   assert.equal(serverForm.forms[0].capability, 'go-server.adapter');
   const projects = [
-    ['billing_api', '业务服务', '管理账单业务', 'go-server.adapter', ['server'], 'Go'],
-    ['infra_api', '基础设施服务', '管理监控和配置', 'go-server.adapter', ['server'], 'Go'],
-    ['nsh_desktop', 'NSH 桌面', '提供系统操作界面', 'nsh.desktop', ['macos'], 'NSH'],
-    ['tauri_desktop', 'Tauri 桌面', '提供账单管理桌面界面', 'tauri.adapter', ['macos'], 'Tauri'],
-    ['web_portal', 'Web 门户', '提供业务查询界面', 'react-web.adapter', ['web'], 'Vite'],
-    ['extension', '浏览器扩展', '提供浏览器内的快捷入口', 'plasmo-extension.adapter', ['extension'], 'Plasmo'],
+    ['billing', '业务服务', '管理账单业务', 'go-server.adapter', ['server'], 'Go', 'billing_server'],
+    ['infra', '基础设施服务', '管理监控和配置', 'go-server.adapter', ['server'], 'Go', 'infra_server'],
+    ['ops', 'NSH 桌面', '提供系统操作界面', 'nsh.desktop', ['macos'], 'NSH', 'ops_nsh'],
+    ['ledger', 'Tauri 桌面', '提供账单管理桌面界面', 'tauri.adapter', ['macos'], 'Tauri', 'ledger_tauri'],
+    ['portal', 'Web 门户', '提供业务查询界面', 'react-web.adapter', ['web'], 'Vite', 'portal_web'],
+    ['shortcut', '浏览器扩展', '提供浏览器内的快捷入口', 'plasmo-extension.adapter', ['chrome-mv3', 'firefox-mv2'],
+      'Plasmo', 'shortcut_extension'],
   ];
-  for (const [id, name, purpose, adapter, hosts, technology] of projects) {
-    const requirements = id === 'billing_api' ? '受理账单查询\n返回单次交易明细' : undefined;
-    const details = requirements ? { framework: adapter, requirements } : {};
-    const args = member(id, name, purpose, adapter, hosts, details);
+  for (const [base, name, purpose, adapter, hosts, technology, id] of projects) {
+    const requirements = base === 'billing' ? '受理账单查询\n返回单次交易明细' : undefined;
+    const details = requirements ? { requirements } : {};
+    const args = member(base, name, purpose, adapter, hosts, details);
     const before = fs.readFileSync(inventory);
     const preview = harness('add', ...args);
     assert.equal(preview.status, 'preview');
-    assert.equal(preview.requirements, requirements);
+    assert.equal(preview.projects[0].requirements, requirements);
     assert.ok(!fs.existsSync(path.join(root, id)));
     assert.deepEqual(fs.readFileSync(inventory), before);
     const added = harness('add', ...args, '--apply');
     assert.equal(added.status, 'added');
-    assert.equal(added.root, path.join(root, id));
-    assert.equal(added.member.directory, id);
-    assert.equal(added.member.purpose, purpose);
-    assert.ok(added.member.technologies.includes(technology));
-    assert.equal(JSON.parse(fs.readFileSync(path.join(added.root, '.harness/creation.json'), 'utf8')).requirements, requirements);
-    assert.ok(fs.existsSync(path.join(added.root, '.harness/bifang/inventory.json')));
-    assert.ok(fs.existsSync(path.join(added.root, '.harness/bifang/stage-runner.mjs')));
-    assert.ok(fs.existsSync(path.join(added.root, '.harness/bifang/skills/bifang-workflow-stages/SKILL.md')));
-    const stages = JSON.parse(fs.readFileSync(path.join(added.root, '.harness/stages.json'), 'utf8'));
-    assert.deepEqual(stages.test.unit.map(unit => unit.capability), added.verified.map(item => item.capability));
+    const [registered] = added.projects;
+    const memberRoot = path.join(root, id);
+    assert.equal(registered.directory, id);
+    assert.equal(registered.purpose, purpose);
+    assert.ok(registered.technologies.includes(technology));
+    const creation = JSON.parse(fs.readFileSync(path.join(memberRoot, '.harness/creation.json'), 'utf8'));
+    assert.equal(creation.requirements, requirements);
+    assert.ok(fs.existsSync(path.join(memberRoot, '.harness/bifang/inventory.json')));
+    assert.ok(fs.existsSync(path.join(memberRoot, '.harness/bifang/stage-runner.mjs')));
+    assert.ok(fs.existsSync(path.join(memberRoot, '.harness/bifang/skills/bifang-workflow-stages/SKILL.md')));
+    const stages = JSON.parse(fs.readFileSync(path.join(memberRoot, '.harness/stages.json'), 'utf8'));
+    assert.deepEqual(stages.test.unit.map(unit => unit.capability), creation.verified.map(item => item.capability));
     assert.deepEqual(fs.readFileSync(packagePath), packageBytes);
   }
-  assert.deepEqual(manifest().projects.map(item => item.id), projects.map(row => row[0]));
-  for (const id of ['nsh_desktop', 'tauri_desktop']) {
+  assert.deepEqual(manifest().projects.map(item => item.id), projects.map(row => row[6]));
+  for (const id of ['ops_nsh', 'ledger_tauri']) {
     const scope = ['--root', root, '--project', id];
     const [form] = harness('form', 'package', ...scope).forms;
     assert.deepEqual(form.targets.map(target => target.value), ['macos']);
     const release = harness('form', 'release', ...scope);
     assert.deepEqual(release.packageTargets, [{ capability: form.capability, targets: form.targets }]);
   }
-  const web = path.join(root, 'web_portal');
+  const web = path.join(root, 'portal_web');
   const skill = path.join(web, '.harness/bifang/skills/web-implement-list-view/SKILL.md');
   assert.ok(!fs.existsSync(skill));
   const addSkill = ['--root', web, '--select', 'react-web.list-view'];
@@ -607,19 +611,19 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.ok(fs.existsSync(skill));
   assert.ok(harness('load', '--root', web, '--focus', 'react-web.list-view').steps.some(item => item.id === 'react-web.list-view'));
   assert.deepEqual(fs.readFileSync(inventory), workspaceBefore);
-  assert.deepEqual(manifest().projects.find(item => item.id === 'tauri_desktop').development, [
-    { id: 'tauri', cwd: 'tauri_desktop_gui', command: 'pnpm', args: ['run', 'tauri', 'dev'] },
+  assert.deepEqual(manifest().projects.find(item => item.id === 'ledger_tauri').development, [
+    { id: 'tauri', cwd: 'ledger_tauri_gui', command: 'pnpm', args: ['run', 'tauri', 'dev'] },
   ]);
-  assert.ok(fs.existsSync(path.join(root, 'nsh_desktop/Cargo.toml')));
-  assert.ok(fs.existsSync(path.join(root, 'tauri_desktop/Cargo.toml')));
+  assert.ok(fs.existsSync(path.join(root, 'ops_nsh/Cargo.toml')));
+  assert.ok(fs.existsSync(path.join(root, 'ledger_tauri/Cargo.toml')));
   assert.ok(!fs.existsSync(path.join(root, 'Cargo.toml')));
   assert.ok(fs.lstatSync(path.join(root, '.git')).isDirectory());
   assert.equal(manifest().repository, 'monorepo');
-  assert.ok(projects.every(([id]) => !fs.existsSync(path.join(root, id, '.git'))));
+  assert.ok(projects.every(row => !fs.existsSync(path.join(root, row[6], '.git'))));
   for (const command of ['scope', 'load']) {
-    const args = ['--root', root, '--project', 'nsh_desktop', '--project', 'web_portal'];
+    const args = ['--root', root, '--project', 'ops_nsh', '--project', 'portal_web'];
     const selected = harness(command, ...args, ...(command === 'load' ? ['--role', 'developer'] : []));
-    assert.deepEqual(selected.projects.map(item => item.id), ['nsh_desktop', 'web_portal']);
+    assert.deepEqual(selected.projects.map(item => item.id), ['ops_nsh', 'portal_web']);
     if (command === 'load') {
       assert.ok(selected.projects[0].result.steps.some(step => step.id === 'nsh.adapter'));
       assert.ok(!selected.projects[0].result.steps.some(step => step.id === 'react-web.adapter'));
@@ -628,18 +632,18 @@ test('Workspace starts empty and accepts many separate projects of different and
     }
   }
   assert.match(cli('scope', '--root', root, '--project', 'unknown').stderr, /未登记子项目/u);
-  assert.match(cli('scope', '--root', root, '--project', 'web_portal', '--project', 'web_portal').stderr, /不同的 --project/u);
+  assert.match(cli('scope', '--root', root, '--project', 'portal_web', '--project', 'portal_web').stderr, /不同的 --project/u);
   assert.equal(manifest().framework, 'framework');
-  for (const id of ['nsh_desktop', 'tauri_desktop']) {
-    const facade = fs.readFileSync(path.join(root, id, id + '_core/src/lib.rs'), 'utf8');
-    assert.match(facade, new RegExp('pub use ' + id + '_domain', 'u'));
-    const core = path.join(root, 'framework', id + '_domain', 'Cargo.toml');
+  for (const [id, crate] of [['ops_nsh', 'ops'], ['ledger_tauri', 'ledger_tauri']]) {
+    const facade = fs.readFileSync(path.join(root, id, crate + '_core/src/lib.rs'), 'utf8');
+    assert.match(facade, new RegExp('pub use ' + crate + '_domain', 'u'));
+    const core = path.join(root, 'framework', crate + '_domain', 'Cargo.toml');
     assert.ok(fs.lstatSync(core).isFile());
     const stages = JSON.parse(fs.readFileSync(path.join(root, id, '.harness/stages.json'), 'utf8'));
-    assert.ok(stages.test.unit[0].args.includes('../framework/' + id + '_domain/Cargo.toml'));
+    assert.ok(stages.test.unit[0].args.includes('../framework/' + crate + '_domain/Cargo.toml'));
   }
-  assert.equal(harness('verify', '--root', path.join(root, 'nsh_desktop')).evidence[0].capability, 'nsh.adapter');
-  assert.deepEqual(manifest().projects.find(item => item.id === 'extension').development.map(entry => entry.id),
+  assert.equal(harness('verify', '--root', path.join(root, 'ops_nsh')).evidence[0].capability, 'nsh.adapter');
+  assert.deepEqual(manifest().projects.find(item => item.id === 'shortcut_extension').development.map(entry => entry.id),
     ['chrome-mv3', 'firefox-mv2']);
 
   const bytes = fs.readFileSync(inventory);
@@ -648,13 +652,13 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.match(duplicate.stderr, /子项目 ID 或目录已存在/u);
   const broken = cli('add', ...member('incomplete', '不支持的配置', '校验失败回滚', 'tauri.autostart', ['macos']), '--apply');
   assert.match(broken.stderr, /补齐自动接线/u);
-  const reserved = path.join(root, 'manual');
+  const reserved = path.join(root, 'manual_server');
   fs.mkdirSync(reserved);
   fs.writeFileSync(path.join(reserved, 'own.txt'), 'owner data');
   const occupied = cli('add', ...member('manual', '保留目录', '检查冲突', 'go-server.adapter', ['server']), '--apply');
   assert.match(occupied.stderr, /子项目 ID 或目录已存在/u);
   assert.equal(fs.readFileSync(path.join(reserved, 'own.txt'), 'utf8'), 'owner data');
-  assert.ok(!fs.existsSync(path.join(root, 'incomplete')));
+  assert.ok(!fs.existsSync(path.join(root, 'incomplete_tauri')));
   assert.deepEqual(fs.readFileSync(inventory), bytes);
   assert.deepEqual(fs.readdirSync(path.join(root, '.harness')).sort(),
     ['lifecycle-io.mjs', 'run-workspace.mjs', 'stage-runner.mjs', 'workspace-framework.mjs']);
@@ -664,7 +668,7 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.match(cli('add', ...next, '--apply').stderr, /有另一次添加正在进行/u);
   fs.rmdirSync(lock);
   assert.deepEqual(fs.readFileSync(inventory), bytes);
-  assert.equal(harness('add', ...next, '--apply').member.id, 'scheduled_jobs');
+  assert.equal(harness('add', ...next, '--apply').projects[0].id, 'scheduled_jobs_server');
   assert.equal(manifest().projects.length, projects.length + 1);
 });
 
@@ -677,31 +681,31 @@ test('Harness previews the approved Logo and dispatches it on confirmed creation
     [id, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
   harness('create', '--empty-workspace', '--root', root, '--apply');
   const inputs = [
-    ['desktop', 'nsh.adapter', ['macos'], ['nsh.desktop', 'nsh.about'], 'desktop_nsh/assets/logo.png'],
-    ['portal', 'react-web.adapter', ['web'], ['react-web.adapter'], 'portal_web/public/logo.png'],
+    ['desktop', 'desktop_nsh', ['macos'], ['nsh.desktop', 'nsh.about'], 'desktop_nsh/assets/logo.png', true],
+    ['portal', 'portal_web', ['web'], ['react-web.adapter'], 'public/logo.png', false],
   ];
   const expected = generateIconSet(master).get('logo.png');
-  for (const [projectId, framework, targetPlatforms, selections, runtimeLogo] of inputs) {
+  for (const [projectId, memberId, platforms, selections, runtimeLogo, brand] of inputs) {
     const request = path.join(scratch, projectId + '.json');
-    fs.writeFileSync(request, JSON.stringify({ projectId, framework, targetPlatforms, nameZh: projectId,
-      nameEn: projectId, owner: 'Fixture Owner', purpose: '核对身份资源派发', ...logo }));
-    const args = ['--root', root, '--request', request, ...selections.flatMap(id => ['--select', id])];
+    fs.writeFileSync(request, JSON.stringify({ projectId, adapterPlatforms: adapterPlatformsFor(selections, platforms),
+      nameZh: projectId, nameEn: projectId, owner: 'Fixture Owner', purpose: '核对身份资源派发', ...logo }));
+    const args = ['--root', root, '--workspace-members', '--request', request, ...selections.flatMap(id => ['--select', id])];
     const before = fs.readFileSync(inventory);
-    const preview = harness('add', ...args);
-    assert.equal(preview.status, 'preview');
-    assert.equal(preview.root, path.join(preview.workspace, projectId));
+    const [preview] = harness('add', ...args).projects;
+    const memberRoot = path.join(root, memberId);
+    assert.equal(preview.root, memberRoot);
     assert.equal(preview.identityResources.logo.sha256, sha256);
     assert.equal(preview.identityResources.logo.selectedCandidate, 'candidate-2');
     assert.deepEqual(preview.identityResources.logo.candidates, candidateDigests);
-    assert.ok(!fs.existsSync(preview.root));
+    assert.ok(!fs.existsSync(memberRoot));
     assert.deepEqual(fs.readFileSync(inventory), before);
-    const added = harness('add', ...args, '--apply');
-    assert.deepEqual(added.identityResources, preview.identityResources);
-    assert.deepEqual(fs.readFileSync(path.join(added.root, added.identityResources.logo.master)), master);
-    assert.deepEqual(fs.readFileSync(path.join(added.root, runtimeLogo)), expected);
-    const creation = fs.readFileSync(path.join(added.root, '.harness/creation.json'), 'utf8');
-    assert.ok(!creation.includes(scratch));
-    if (framework === 'nsh.adapter') assert.equal(added.identityResources.brandSupport.source, 'bifang');
+    harness('add', ...args, '--apply');
+    const creation = JSON.parse(fs.readFileSync(path.join(memberRoot, '.harness/creation.json'), 'utf8'));
+    assert.deepEqual(creation.identityResources, preview.identityResources);
+    assert.deepEqual(fs.readFileSync(path.join(memberRoot, creation.identityResources.logo.master)), master);
+    assert.deepEqual(fs.readFileSync(path.join(memberRoot, runtimeLogo)), expected);
+    assert.ok(!JSON.stringify(creation).includes(scratch));
+    if (brand) assert.equal(creation.identityResources.brandSupport.source, 'bifang');
   }
 });
 
@@ -752,31 +756,31 @@ test('root development scripts dispatch to the registered member directory and p
     env: { ...process.env, PATH: tools + path.delimiter + process.env.PATH, ...override } });
   const listing = launch(['list']);
   assert.equal(listing.status, 0, listing.stderr);
-  assert.match(listing.stdout, /api\/[\s\S]+提供管理业务 API[\s\S]+Go \/ Gin[\s\S]+desktop\//u);
+  assert.match(listing.stdout, /api_server\/[\s\S]+提供管理业务 API[\s\S]+Go \/ Gin[\s\S]+desktop_nsh\//u);
   assert.match(launch(['dev']).stderr, /请选择要启动或测试的项目 ID/u);
 
-  const api = launch(['dev', 'api'], { BIFANG_STAGE: 'release', APP_ENV: 'prod', BIFANG_TEST_EXIT: '23' });
+  const api = launch(['dev', 'api_server'], { BIFANG_STAGE: 'release', APP_ENV: 'prod', BIFANG_TEST_EXIT: '23' });
   assert.equal(api.status, 23, api.stderr);
   assert.deepEqual(JSON.parse(api.stdout).args, ['run', './cmd/server']);
-  assert.equal(JSON.parse(api.stdout).cwd, path.join(root, 'api/api_server'));
+  assert.equal(JSON.parse(api.stdout).cwd, path.join(root, 'api_server'));
   assert.equal(JSON.parse(api.stdout).stage, 'dev');
   assert.equal(JSON.parse(api.stdout).app, 'dev');
-  const desktop = launch(['debug', 'desktop'], { RUST_BACKTRACE: 'full', APP_ENV: 'fixture' });
+  const desktop = launch(['debug', 'desktop_nsh'], { RUST_BACKTRACE: 'full', APP_ENV: 'fixture' });
   assert.equal(desktop.status, 0, desktop.stderr);
   assert.deepEqual(JSON.parse(desktop.stdout), {
-    args: ['run', 'dev:desktop'], cwd: path.join(root, 'desktop'), rust: 'full', stage: 'dev', app: 'fixture',
+    args: ['run', 'dev:desktop'], cwd: path.join(root, 'desktop_nsh'), rust: 'full', stage: 'dev', app: 'fixture',
   });
   assert.equal(manifest().projects[1].development[0].id, 'nsh-desktop');
   const packageJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
   assert.equal(packageJson.scripts.dev, 'node .harness/run-workspace.mjs dev');
   assert.equal(packageJson.scripts.test, 'node .harness/run-workspace.mjs test');
-  const config = path.join(root, 'api/.harness/stages.json');
+  const config = path.join(root, 'api_server/.harness/stages.json');
   const go = JSON.parse(fs.readFileSync(config, 'utf8')).test.unit[0];
   assert.equal(go.reporter, 'go-json');
   fs.writeFileSync(path.join(tools, 'go'), '#!/usr/bin/env node\n' +
     'if (process.env.BIFANG_STAGE !== "test" || process.env.APP_ENV !== "test") process.exit(32);\n' +
     'console.log(JSON.stringify({ Action: "pass", Test: "TestFixture" }));\n', { mode: 0o755 });
-  const tested = launch(['test', 'api']);
+  const tested = launch(['test', 'api_server']);
   assert.equal(tested.status, 0, tested.stderr);
   assert.deepEqual(JSON.parse(tested.stdout), { stage: 'test', results: [{ capability: 'go-server.adapter', passed: 1 }] });
 });

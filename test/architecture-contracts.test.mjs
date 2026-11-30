@@ -107,7 +107,17 @@ test('all five adapters expose hooks.detect and validateOptions catches invalid 
   checkRejected('react-web.adapter', ['web'], { 'react-web': { serverMode: 'existing' } }, /需要 devBaseUrl/u);
   checkRejected('react-web.adapter', ['web'], { 'react-web': { serverMode: 'existing', devBaseUrl: 'not-a-url' } }, /HTTP\(S\) 地址/u);
   checkRejected('react-web.adapter', ['web'], { 'react-web': { primaryColor: 'blue' } }, /#RRGGBB/u);
-  checkRejected('plasmo-extension.adapter', ['extension', 'chrome-mv3'], {}, /双目标.*无需重复/u);
+  checkRejected('plasmo-extension.adapter', ['extension'], {}, /未提供目标平台：extension/u);
+  // 后端参数由 Harness 统一校验，各端收到的只有规范化后的 { serverMode, baseUrls }。
+  for (const [id, platforms, pack] of [['react-web.adapter', ['web'], 'react-web'], ['tauri.adapter', ['macos'], 'tauri'],
+    ['nsh.web', ['web'], 'nsh'], ['plasmo-extension.adapter', ['chrome-mv3'], 'plasmo-extension']]) {
+    checkRejected(id, platforms, { [pack]: { serverMode: 'existing', devBaseUrl: 'https://token@server.test' } }, /HTTP\(S\) 地址/u);
+    checkRejected(id, platforms, { [pack]: { serverMode: 'existing', devBaseUrl: 'https://dev.example.test',
+      releaseBaseUrl: 'http://api.example.test' } }, /releaseBaseUrl 的远端地址须使用 HTTPS/u);
+    checkRejected(id, platforms, { [pack]: { devBaseUrl: 'http://localhost:8080' } }, /serverMode=none 不能配置服务地址/u);
+    checkRejected(id, platforms, { [pack]: { serverMode: 'create' } }, /serverMode=create 需要同批选择后端适配器/u);
+  }
+  checkRejected('go-server.adapter', ['server'], { 'go-server': { serverMode: 'none' } }, /go-server 不接受后端参数/u);
   checkRejected('plasmo-extension.adapter', ['chrome-mv3'], {}, /最多 75 个字符/u, { nameEn: 'A'.repeat(76) });
   checkRejected('go-server.adapter', ['server'], { 'go-server': { serverDatabase: 'oracle' } }, /serverDatabase/u);
   checkRejected('tauri.adapter', ['macos'], { tauri: { sidebarMode: 'invalid' } }, /sidebar-?mode/iu);
@@ -142,7 +152,7 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   const request = path.join(scratch, 'ws-request.json');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'demo', nameZh: '动态演进', nameEn: 'Dynamic Demo', owner: 'Tester',
-    frameworks: ['react-web.adapter'], adapterPlatforms: { 'react-web': ['web'] },
+    adapterPlatforms: { 'react-web': ['web'] },
     ...createLogoFixture(scratch),
   }));
   harness('create', '--workspace-members', '--root', ws, '--request', request,
@@ -180,7 +190,7 @@ test('packs status and packs sync support Monorepo --root --project and minimal 
   const request = path.join(scratch, 'request.json');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'mono', nameZh: '按需锁定', nameEn: 'Scoped Lock', owner: 'Tester',
-    frameworks: ['go-server.adapter'], adapterPlatforms: { 'go-server': ['server'] },
+    adapterPlatforms: { 'go-server': ['server'] },
     ...createLogoFixture(scratch),
   }));
   harness('create', '--workspace-members', '--root', ws, '--request', request, '--select', 'go-server.adapter', '--apply');

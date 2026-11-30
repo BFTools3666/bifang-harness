@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, assertIds } from './catalog.mjs';
-import { hook, sha256 } from './lifecycle-io.mjs';
-import { legacyDesktopDetectors } from './legacy-desktop-scan.mjs';
+import { byCodeUnit, hook, sha256 } from './lifecycle-io.mjs';
 import { stageConfigPath } from './stage-runner.mjs';
 
 const ignored = new Set([
@@ -113,18 +112,20 @@ function scriptsFrom(manifest, manager) {
       ...(manager && manager !== 'ambiguous' ? { command: manager, args: ['run', name] } : {}),
       ...(name === 'test' && /(?:^|[\s/])vitest(?:\s|$)/u.test(command) ? { reporter: 'vitest-json' } : {}),
     }))
-    .sort((left, right) => left.name.localeCompare(right.name));
+    .sort((left, right) => byCodeUnit(left.name, right.name));
 }
 
+/** 声明 supersedes 的宿主先检测，被其覆盖的适配器在同一目录不再检测。 */
 export async function loadProjectDetectors(catalog) {
+  const steps = [...catalog.capabilities.values()].filter(step => step.hooks.detect)
+    .sort((left, right) => Number(Boolean(right.supersedes?.length)) - Number(Boolean(left.supersedes?.length)) ||
+      byCodeUnit(left.id, right.id));
   const detectors = new Map();
-  for (const step of catalog.capabilities.values()) {
-    if (step.hooks.detect) detectors.set(step.id, await hook(step, 'detect'));
-  }
+  for (const step of steps) detectors.set(step.id, { detect: await hook(step, 'detect'), supersedes: step.supersedes ?? [] });
   return detectors;
 }
 
-export function scanProject(root, detectors) {
+export function scanProject(root, detectors = new Map()) {
   const files = projectFiles(root);
   const projects = [];
   const nested = [];
@@ -233,60 +234,23 @@ export function scanProject(root, detectors) {
       targets = [...new Set([...targets, ...detectedTargets])];
       return true;
     };
-    const desktopHosts = [...(tauri ? ['tauri'] : []), ...(nsh ? ['nsh'] : [])];
-    const desktopIds = new Set(['tauri.adapter', 'nsh.adapter']);
-    for (const host of desktopHosts) {
-      if (files.evidence.has('Cargo.toml')) seen.add('Cargo.toml');
-      const id = host + '.adapter';
-      const configPath = host === 'tauri'
-        ? tauriConfig && relative(nestedTauri ? 'src-tauri/' + tauriConfig : tauriConfig)
-        : nshConfig ? relative('nsh.json') : undefined;
-      const detect = detectors?.get(id) ?? legacyDesktopDetectors.get(id);
-      runDetector(id, detect, { directory, configPath, cargoFacts: facts, manifest, dependencies, goMod: go, files: detectorFiles });
+    const configPaths = {
+      ...(tauriConfig ? { tauri: relative(nestedTauri ? 'src-tauri/' + tauriConfig : tauriConfig) } : {}),
+      ...(nshConfig ? { nsh: relative('nsh.json') } : {}),
+    };
+    const context = { directory, technologies: new Set(technologies), configPaths, cargoFacts: facts, manifest, dependencies,
+      goMod: go, files: detectorFiles };
+    const superseded = new Set();
+    for (const [id, { detect, supersedes }] of detectors) {
+      if (superseded.has(id)) continue;
+      if (runDetector(id, detect, context)) supersedes.forEach(other => superseded.add(other));
     }
-    const handled = new Set(candidates.map(candidate => candidate.id));
-    if (detectors) {
-      for (const [id, detect] of detectors) {
-        if (desktopIds.has(id) || handled.has(id)) continue;
-        if (desktopHosts.length && ['plasmo-extension.adapter', 'react-web.adapter'].includes(id)) continue;
-        if (runDetector(id, detect, { directory, cargoFacts: facts, manifest, dependencies, goMod: go, files: detectorFiles })) {
-          handled.add(id);
-        }
-      }
-    }
-    // 兼容未提供 hooks.detect 的旧版远端缓存。
-    if (!desktopHosts.length && plasmo && !handled.has('plasmo-extension.adapter')) {
-      if (observed('extension-targets.json')) {
-        const registered = files.readJson(relative('extension-targets.json'));
-        if (Array.isArray(registered)) targets = registered.filter(target => typeof target === 'string');
-      } else {
-        targets = [...new Set(Object.values(manifest?.scripts ?? {}).filter(command => typeof command === 'string')
-          .flatMap(command => command.match(/\b(?:chrome-mv3|firefox-mv2)\b/gu) ?? []))];
-      }
-      candidates.push({ id: 'plasmo-extension.adapter', selection: ['plasmo-extension.adapter'] });
-    } else if (!desktopHosts.length && !plasmo && dependencies.has('react') && dependencies.has('vite') && !handled.has('react-web.adapter')) {
-      targets = ['web'];
-      candidates.push({ id: 'react-web.adapter', selection: ['react-web.adapter'] });
-    }
-    const goServer = go !== null && observed('cmd/server/main.go');
-    const goReleaseHelpers = go === null ? [] : ['scripts/harness-release.mjs', 'cmd/harness-package/main.go'].filter(observed);
-    for (const helper of goReleaseHelpers) files.read(relative(helper));
-    const goPackaging = goReleaseHelpers.length > 0;
-    if (gin && !handled.has('go-server.adapter')) candidates.push({ id: 'go-server.adapter', selection: ['go-server.adapter'] });
-    if (nsh) observed('App.tsx');
-    for (const name of ['about.tsx', 'sponsor.tsx']) if (nsh) observed(name);
-    if (go !== null && !handled.has('go-server.adapter')) ['configs/config.yaml', 'internal/api/router.go'].forEach(observed);
-    if (candidates.some(candidate => candidate.id === 'react-web.adapter') && !handled.has('react-web.adapter')) {
-      ['index.html', 'vite.config.ts', 'src/main.tsx'].forEach(observed);
-    }
-    if (plasmo && !handled.has('plasmo-extension.adapter')) ['src/popup.tsx', 'src/options.tsx', 'locales/en/messages.json'].forEach(observed);
     projects.push({ directory, technologies: [...technologies], evidence: [...seen].sort(),
-      ...(node && effectiveManager ? { packageManager: effectiveManager } : {}), targets, scripts,
-      ...(go !== null ? { goServer, goPackaging } : {}), candidates });
+      ...(node && effectiveManager ? { packageManager: effectiveManager } : {}), targets, scripts, candidates });
   }
   const existing = hasProjectFiles || projects.length > 0 || nested.length > 0 || members !== null ||
     fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false }) !== undefined;
   return { projects, existing, workspaceMembers: members, nestedRepositories: nested,
     stages: supportedStages, warnings: files.warnings,
-    evidence: [...files.evidence.values()].sort((left, right) => left.path.localeCompare(right.path)) };
+    evidence: [...files.evidence.values()].sort((left, right) => byCodeUnit(left.path, right.path)) };
 }

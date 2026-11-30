@@ -26,17 +26,12 @@ export function adoptionScopeIssues(scan, automatic, catalog) {
       members.join('、'));
   const conflictPairs = new Set();
   for (const id of groups.keys()) {
-    const conflicts = catalog?.capabilities.get(id)?.conflicts ?? (id === 'tauri.adapter' ? ['nsh.adapter'] : []);
-    for (const other of conflicts) {
+    for (const other of catalog.capabilities.get(id)?.conflicts ?? []) {
       if (!groups.has(other)) continue;
       const pair = [id, other].sort().join('+');
       if (conflictPairs.has(pair)) continue;
       conflictPairs.add(pair);
-      if (pair === 'nsh.adapter+tauri.adapter') {
-        issues.push('发现 Tauri 和 NSH 两类宿主，请指定子项目或通过 --select 明确本次接入的宿主');
-      } else {
-        issues.push(`发现互斥宿主 ${id} 与 ${other}，请指定子项目或通过 --select 明确本次接入的宿主`);
-      }
+      issues.push(`发现互斥宿主 ${id} 与 ${other}，请指定子项目或通过 --select 明确本次接入的宿主`);
     }
   }
   return issues;
@@ -44,6 +39,20 @@ export function adoptionScopeIssues(scan, automatic, catalog) {
 
 function checkedMember(report) {
   return typeof report?.member === 'string' ? report.member.replaceAll('\\', '/') : undefined;
+}
+
+/** check 报告声明 packageManager 时，其 pnpm 入口所在目录须由该包管理器管理。 */
+function pnpmGap(scan, report) {
+  if (report.packageManager !== 'pnpm') return undefined;
+  const directories = new Set([report.unit, ...(report.workspace?.development ?? [])]
+    .filter(route => route?.command === 'pnpm').map(route => route.cwd));
+  for (const directory of directories) {
+    const manager = scan.projects.find(project => project.directory === directory)?.packageManager;
+    if (manager === 'ambiguous') return '包管理器声明与锁文件存在歧义';
+    if (!manager) return '需从项目配置确认适配器使用的 pnpm 入口';
+    if (manager !== 'pnpm') return '项目使用 ' + manager + '，当前适配器的前端入口使用 pnpm';
+  }
+  return undefined;
 }
 
 export async function recommendAdoption(scan, catalog, check) {
@@ -54,13 +63,6 @@ export async function recommendAdoption(scan, catalog, check) {
     const decision = { directory: project.directory, capability: id, selection: suggested };
     let gap = reason;
     if (!catalog.capabilities.has(id)) gap = '当前能力包缺少适配器 ' + id;
-    if (!gap && ['tauri.adapter', 'react-web.adapter', 'plasmo-extension.adapter'].includes(id)) {
-      if (project.packageManager === 'ambiguous') gap = '包管理器声明与锁文件存在歧义';
-      else if (!project.packageManager) gap = '需从项目配置确认适配器使用的 pnpm 入口';
-      else if (project.packageManager !== 'pnpm') {
-        gap = '项目使用 ' + project.packageManager + '，当前适配器的前端入口使用 pnpm';
-      }
-    }
     if (!gap) {
       try {
         const candidate = planSelection(catalog, [...new Set([...selection, ...suggested])]);
@@ -68,11 +70,7 @@ export async function recommendAdoption(scan, catalog, check) {
         if (checkedMember(verified) !== project.directory) {
           throw new Error('适配器未定位到扫描出的项目目录 ' + project.directory);
         }
-        if (id === 'plasmo-extension.adapter' &&
-            (!project.targets.length || !Array.isArray(verified.targets) ||
-             [...project.targets].sort().join() !== [...verified.targets].sort().join())) {
-          throw new Error('适配器的浏览器目标与项目声明不一致，请核对 extension-targets.json');
-        }
+        gap = pnpmGap(scan, verified);
       } catch (error) {
         gap = error.message;
       }
@@ -103,27 +101,20 @@ export function describeUpgrade(scan, plan, verified, automaticDecisions) {
   const lifecycle = verified.map(report => {
     const member = checkedMember(report);
     const project = scan.projects.find(item => item.directory === member);
-    const root = scan.projects.find(item => item.directory === '.');
     const pack = report.capability.split('.')[0];
     const delivery = plan.steps.filter(step => step.pack === pack && step.hooks.ship).map(step => step.id);
     const version = plan.steps.filter(step => step.pack === pack && step.hooks.version).map(step => step.id);
-    const nodeFrontend = ['react-web', 'plasmo-extension'].includes(pack);
-    const hasScript = (name, reporter) => project?.scripts.some(script =>
-      script.name === name && (reporter === undefined || script.reporter === reporter));
-    const expectedManager = project?.packageManager === 'pnpm';
+    const pnpmReady = !pnpmGap(scan, report);
+    const unitScript = report.unit?.command === 'pnpm' ? report.unit.args[1] : undefined;
     const test = scan.stages
       ? scan.stages.unitCapabilities.includes(report.capability)
-      : pack === 'go-server' || (nodeFrontend && expectedManager && hasScript('test', 'vitest-json')) ||
-        (['tauri', 'nsh'].includes(pack) && Boolean(member && member.endsWith(pack === 'tauri' ? '_gui' : '_nsh')));
-    const packEntry = pack === 'go-server' ? project?.goPackaging :
-      nodeFrontend ? expectedManager && hasScript(pack === 'react-web' ? 'build' : 'package') : true;
+      : Boolean(report.unit) && (unitScript === undefined || (pnpmReady &&
+        Boolean(project?.scripts.some(script => script.name === unitScript && script.reporter === report.unit.reporter))));
     return { capability: report.capability, ...(member ? { member } : {}),
-      development: [...new Set((pack === 'nsh' ? root : project)?.scripts
-        .filter(({ name }) => /^(?:dev|start|tauri)(?:$|:)/u.test(name)).map(({ name }) => name) ?? [])],
-      ...(project?.goServer ? { server: 'cmd/server/main.go' } : {}),
+      development: (report.workspace?.development ?? []).map(route => route.id),
       test: test ? 'declared' : 'pending',
-      version: version.length && (pack !== 'go-server' || project?.goPackaging) ? version : [],
-      package: packEntry ? delivery : [],
+      version: report.ready?.version !== false ? version : [],
+      package: pnpmReady && report.ready?.package !== false ? delivery : [],
     };
   });
   return { mode: verified.length ? 'adapter' : 'workflow', decisions, lifecycle };
