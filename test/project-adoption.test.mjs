@@ -270,7 +270,7 @@ test('adoption requires a concrete existing downstream project', t => {
   fails('upgrade', root, /空目录请通过 create 或 add/u, '--adopt');
   const harnessRoot = path.dirname(path.dirname(engineFile));
   fails('upgrade', harnessRoot, /下游根须位于 Harness 与能力包目录之外/u, '--adopt');
-  const created = run('create', root, '--apply');
+  const created = run('create', root, '--empty-workspace', '--apply');
   assert.equal(created.status, 'created');
   assert.equal(created.scan, undefined);
   const workspace = run('upgrade', root, '--adopt');

@@ -17,7 +17,7 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 ## 表单问询
 
-创建 Workspace、添加或创建项目、发布和打包时，先复用已确认的输入，按表单顺序和前置条件每轮只问一个尚未回答的适用字段。等待用户有效答复后再进入下一项。当次 E2E 和语义审查各占一项。收齐输入后，将完整请求和对应预览交给用户核对。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
+创建项目、追加子项目、创建空 Workspace、发布和打包时，先复用已确认的输入，按表单顺序和前置条件每轮只问一个尚未回答的适用字段。等待用户有效答复后再进入下一项。当次 E2E 和语义审查各占一项。收齐输入后，将完整请求交给用户核对。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
 
 ## 评审与迭代
 
@@ -29,11 +29,11 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 ## 项目创建
 
-1. 新建 Workspace 用 `form workspace`，创建独立项目用 `form create`，追加子项目用 `form add`。名称尚未确认时问「您要创建的项目名称叫什么？」。保留原展示名，用户只给中文名时主动译为英文，沿用已提供的英文名。单独确认用户提供的保存位置。新建 Workspace 或独立项目须选已有项目之外的最终目录，追加子项目须选 Harness 源码工程之外的已有下游 Workspace。路径各级目录均不得含中文。空 Workspace 根据英文名建议小写连字符目录名，在请求中用 `name` 和 `nameEn` 记录展示名和英文名，预览时展示两个名称及实际路径。
-2. 独立项目和子项目根据英文名拟定 `snake_case` 项目标识，沿用已有的有效标识。补译缺失的展示名，在最终汇总中核对双语名称及项目标识。确认负责人后，用 `--phase capabilities` 一次展示 Harness 当前可创建的开发能力，说明每项能创建什么，让用户一次选择一项或多项，并复用已有明确选择。用户询问可提供哪些功能时，直接展示这份能力清单。按表单的 `conflicts` 核对组合。
-3. 对所选包和能力分别去重。用 `packs sync` 重复传 `--pack` 同步各包及前置包。将返回的缓存路径传给 `--cache-dir`，为各项能力传入 `--select`，用 `load` 读取 Skill，再用同一选择读取创建表单。复用已有答案，逐项收齐各端适用的平台、功能和适配设置，以及成员用途和可选的需求与验收条件。用 `--phase logo` 按 `ui.identity` 创建或复用同一项目的 Logo。用 `--phase review` 汇总所有框架和目标平台，生成一份创建请求。
-4. 把选择和用户提供的目录传给 `create` 或 `add` 预览，展示完整汇总及实际目录。追加成员的最终目录为所选 Workspace 下的 `<projectId>`。用户确认后，将 `create` 预览的 `root` 或 `add` 预览的 `workspace` 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。
-5. 六个角色和适用的 Harness 工程规则随能力计划安装。新 Workspace 提供统一 Git、开发、调试和测试入口。追加完成后登记成员目录、用途、技术栈和实际开发入口。业务核心和业务测试用语言原生库放在根 `framework/`，应用通过依赖声明中的相对路径引用。项目设置、版本和接口以其自身配置为准。
+1. 用户说「创建项目」时，从 `form create --workspace-members` 开始，新建一个包含所选成员的 Workspace。用户指定已有下游 Workspace，或继续之前已为同一请求创建 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的答案。仅在用户明确要求创建空 Workspace 时，用 `form workspace` 和 `create --empty-workspace`。名称尚未确认时问「您要创建的项目名称叫什么？」。保留用户提供的展示名，用户只给中文名时主动译为英文，沿用已提供的英文名。单独确认保存位置。新建 Workspace 选择已有项目之外的最终目录，追加成员选择 Harness 源码工程之外的已有下游 Workspace。路径各级目录均不得含中文。
+2. 根据英文名拟定 `snake_case` 项目标识作为成员命名前缀，沿用已有的有效标识。补译缺失的展示名，在最终汇总中核对双语名称及项目标识。确认负责人后，用 `--phase capabilities` 一次展示 Harness 当前可创建的开发能力，说明每项能创建什么，让用户一次选择一项或多项，并复用已有明确选择。用户询问可提供哪些功能时，直接展示这份能力清单。互斥约束按单个成员检查，Tauri 与 NSH 可在同一 Workspace 分别创建。
+3. 对所选包和能力分别去重。用 `packs sync` 重复传 `--pack` 同步各包及前置包。将返回的缓存路径传给 `--cache-dir`，按成员用 `load` 读取 Skill。用完整选择及 `--workspace-members` 读取创建表单。复用已有答案，逐项收齐各端适用的平台、功能和适配设置，以及本次创建的共同用途和可选的需求与验收条件。用 `--phase logo` 按 `ui.identity` 创建或复用 Logo。用 `--phase review` 生成一份创建请求，在 `adapterPlatforms` 中按包 ID 分别记录各成员的平台。
+4. 把选择和 Workspace 目录传给 `create --workspace-members` 或 `add --workspace-members` 核对。以「创建项目」为标题向用户展示完整汇总、Workspace 路径和各成员的实际目录。用户确认后，用命令返回的 Workspace 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。
+5. 六个角色和适用的 Harness 工程规则随各成员的能力计划安装。新 Workspace 提供统一 Git、开发、调试和测试入口。应用后核对所选端均已直接创建在 Workspace 根下，检查 `workspace.json` 的成员登记和各端的实际入口。核对通过后报告创建完成。业务核心和业务测试用语言原生库放在根 `framework/`，应用通过依赖声明中的相对路径引用。项目设置、版本和接口以各成员自身配置为准。
 6. 在 `dev` 用 `verify` 验证接线，再从 Workspace 根用 `finalize --project <ID>` 提交所选成员的初始化基线。一次登记多个新成员时同批指定尚未提交登记的成员。已有测试和宿主证据可用 `verify --snapshot` 绑定源码后附上。
 
 ## 按需安装与工程层升级

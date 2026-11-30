@@ -1,50 +1,135 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertFields, readJson } from './catalog.mjs';
 import { jsonBytes, ordinaryPath, writeTree } from './lifecycle-io.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
 import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { describeWorkspaceProject } from './workspace-project.mjs';
 import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
-import { readWorkspaceRequest } from './workflow-forms.mjs';
+import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspaceCreationTitle } from './workflow-forms.mjs';
+import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 import { initializeWorkspaceRepository } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
 
-export function createWorkspace({ values, harnessRoot }) {
+async function installNewWorkspace(root, values, manifest, populate) {
+  const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
+  try {
+    const stagedRoot = path.join(stage, 'workspace');
+    fs.mkdirSync(stagedRoot);
+    fs.mkdirSync(path.join(stagedRoot, frameworkDirectory));
+    const members = populate ? await populate(stagedRoot) : [];
+    writeTree(stagedRoot, workspaceFiles(withFramework({ ...manifest, projects: members })));
+    initializeWorkspaceRepository(stagedRoot);
+    creationRoot(values.root, { expected: root });
+    assertOutsideProject(root);
+    emptyTarget(root);
+    const existing = fs.lstatSync(root, { throwIfNoEntry: false });
+    const mode = existing?.mode & 0o777;
+    if (existing && process.platform !== 'win32') fs.chmodSync(stagedRoot, mode);
+    // Remove only an empty directory, even if a file arrived after emptyTarget checked it.
+    if (existing) fs.rmdirSync(root);
+    try {
+      fs.renameSync(stagedRoot, root);
+    } catch (error) {
+      if (existing && !fs.lstatSync(root, { throwIfNoEntry: false })) {
+        fs.mkdirSync(root);
+        if (process.platform !== 'win32') fs.chmodSync(root, mode);
+      }
+      throw error;
+    }
+    return members;
+  } finally {
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+export async function createWorkspace({ values, harnessRoot }) {
   const root = creationRoot(values.root);
   assertOutsideProject(root);
   assertDownstreamLocation(root, { packs: [] }, harnessRoot);
   emptyTarget(root);
   const names = readWorkspaceRequest(values.request, path.basename(root));
-  const manifest = withFramework({ schemaVersion: 1, ...names, repository: 'monorepo', projects: [] });
-  const result = { root, ...names, projects: [], manifest: workspaceManifest,
+  const manifest = workspaceBlueprint(names);
+  const result = { title: workspaceCreationTitle, root, ...names, projects: [], manifest: workspaceManifest,
     repository: manifest.repository, framework: frameworkDirectory, scripts: ['projects', 'dev', 'debug', 'test'] };
   if (!values.apply) return { status: 'preview', ...result };
+  await installNewWorkspace(root, values, manifest);
+  return { status: 'created', ...result };
+}
 
-  const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
-  try {
-    const stagedRoot = path.join(stage, 'workspace');
-    fs.mkdirSync(stagedRoot);
-    writeTree(stagedRoot, workspaceFiles(manifest));
-    ensureFramework(stagedRoot);
-    initializeWorkspaceRepository(stagedRoot);
-    creationRoot(values.root, { expected: root });
-    assertOutsideProject(root);
-    emptyTarget(root);
-    const previous = path.join(stage, 'empty-root');
-    const existing = fs.lstatSync(root, { throwIfNoEntry: false });
-    if (existing && process.platform !== 'win32') fs.chmodSync(stagedRoot, existing.mode & 0o777);
-    if (existing) fs.renameSync(root, previous);
-    try {
-      fs.renameSync(stagedRoot, root);
-    } catch (error) {
-      if (existing && !fs.existsSync(root)) fs.renameSync(previous, root);
-      throw error;
+function workspaceBlueprint(names) {
+  return { schemaVersion: 1, ...names, repository: 'monorepo', projects: [] };
+}
+
+function mergeWorkspacePlatforms(adapterPlatforms, targetPlatforms, members) {
+  if (adapterPlatforms === undefined) return targetPlatforms;
+  const packs = members.map(member => member.adapter.pack);
+  assertFields(adapterPlatforms, packs, 'adapterPlatforms');
+  const all = packs.flatMap(pack => {
+    const platforms = adapterPlatforms[pack];
+    if (!Object.hasOwn(adapterPlatforms, pack) || !Array.isArray(platforms) || !platforms.length) {
+      throw new Error('adapterPlatforms.' + pack + ' 需要为成员选择至少一个平台');
     }
-    return { status: 'created', ...result };
-  } finally {
-    fs.rmSync(stage, { recursive: true, force: true });
+    return platforms;
+  });
+  const merged = [...new Set(all)];
+  if (targetPlatforms !== undefined && (!Array.isArray(targetPlatforms) || targetPlatforms.length !== merged.length ||
+      new Set(targetPlatforms).size !== merged.length || merged.some(platform => !targetPlatforms.includes(platform)))) {
+    throw new Error('targetPlatforms 与 adapterPlatforms 的平台汇总不一致');
   }
+  return merged;
+}
+
+function prepareWorkspaceMembers(input, workspace, command) {
+  const { catalog, chosen, values } = input;
+  if (!values.request) throw new Error('需要 --request <已确认的项目 JSON>');
+  const raw = readJson(values.request);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('需要项目 JSON 对象');
+  const { adapterPlatforms, ...model } = raw;
+  const plan = planWorkspaceMembers(catalog, chosen);
+  model.targetPlatforms = mergeWorkspacePlatforms(adapterPlatforms, model.targetPlatforms, plan.members);
+  const { identity, platformScopes } = readCreateRequest(values.request, plan, true, model);
+  const server = plan.members.find(member => member.adapter.id === 'go-server.adapter')?.adapter;
+  const entries = plan.members.map(({ adapter, selected, steps, suffix }) => {
+    const projectId = identity.projectId + '_' + suffix;
+    if (projectId.length > 48) throw new Error(suffix + ' 成员的 ID 超过 48 字符，请缩短项目 ID：' + identity.projectId);
+    const option = model.adapterOptions?.[adapter.pack];
+    if (option?.serverMode === 'create' && !server && ['react-web.adapter', 'plasmo-extension.adapter'].includes(adapter.id)) {
+      throw new Error(adapter.id + ' 选用同次创建 Go 服务时需要同时选择 go-server.adapter');
+    }
+    const scoped = { ...model, projectId, frameworks: [adapter.id],
+      targetPlatforms: adapterPlatforms?.[adapter.pack] ?? platformScopes.get(adapter.pack) ?? identity.targetPlatforms,
+      adapterOptions: option ? { [adapter.pack]: option } : {} };
+    delete scoped.framework;
+    if (!steps.some(step => step.id === 'ui.brand-support')) delete scoped.brandSupportRoot;
+    const prepared = prepareProject({ ...input, chosen: selected }, workspace, scoped);
+    const layout = { projectId: suffix === 'tauri' ? projectId : identity.projectId, server, command: command + ' --workspace-members',
+      flatAdapter: ['server', 'web', 'extension'].includes(suffix) ? adapter.id : undefined };
+    return { prepared, layout };
+  });
+  return { entries, names: { name: identity.nameZh, nameEn: identity.nameEn } };
+}
+
+function workspaceCreationSummary(workspace, entries) {
+  return { title: projectCreationTitle, workspace, root: workspace, framework: frameworkDirectory,
+    projects: entries.map(({ prepared }) => ({ ...prepared.preview, purpose: prepared.purpose })) };
+}
+
+export async function createWorkspaceProjects(input) {
+  const { values, catalog, harnessRoot } = input;
+  const root = creationRoot(values.root);
+  assertOutsideProject(root);
+  assertDownstreamLocation(root, catalog, harnessRoot);
+  emptyTarget(root);
+  const { entries, names } = prepareWorkspaceMembers(input, root, 'create');
+  const result = { ...names, ...workspaceCreationSummary(root, entries) };
+  if (!values.apply) return { status: 'preview', ...result };
+  const projects = await installNewWorkspace(root, values, workspaceBlueprint(names), async stagedRoot => {
+    const staged = await scaffoldMembers(entries, stagedRoot, harnessRoot, true);
+    return staged.map(({ member }) => member);
+  });
+  return { status: 'created', ...result, projects };
 }
 
 function vacant(target, manifest, id) {
@@ -55,31 +140,60 @@ function vacant(target, manifest, id) {
   }
 }
 
-function publishProject(target, staged, current, stagedManifest, verify) {
-  const source = fs.lstatSync(staged);
-  fs.renameSync(staged, target);
-  try {
-    if (!fs.readFileSync(current.file).equals(current.bytes)) throw new Error('Workspace 清单已改变，请重新预览');
-    verify();
-    fs.renameSync(stagedManifest, current.file);
-  } catch (error) {
-    const installed = fs.lstatSync(target, { throwIfNoEntry: false });
-    if (installed?.dev === source.dev && installed.ino === source.ino) fs.renameSync(target, staged);
-    throw error;
-  }
-}
-
 export async function addWorkspaceProject(input) {
   const { values, harnessRoot, catalog } = input;
   const workspace = creationRoot(values.root, { existing: true });
   assertDownstreamLocation(workspace, catalog, harnessRoot, { allowAncestor: true });
   const original = readWorkspace(workspace);
+  if (values['workspace-members']) {
+    const { entries } = prepareWorkspaceMembers(input, workspace, 'add');
+    assertVacantEntries(entries, original.manifest);
+    const result = workspaceCreationSummary(workspace, entries);
+    if (!values.apply) return { status: 'preview', ...result };
+    const staged = await appendMembers(workspace, values, entries, harnessRoot);
+    return { status: 'added', ...result, projects: staged.map(({ member }) => member) };
+  }
   const prepared = prepareProject(input, workspace);
   const { root, identity: { projectId }, purpose } = prepared;
   vacant(root, original.manifest, projectId);
   const preview = { workspace, ...prepared.preview, purpose, framework: frameworkDirectory };
   if (!values.apply) return { status: 'preview', ...preview };
 
+  const [{ member, record }] = await appendMembers(workspace, values, [{ prepared }], harnessRoot);
+  return { status: 'added', title: preview.title, workspace, root, member, ...record };
+}
+
+function assertVacantEntries(entries, manifest) {
+  for (const { prepared } of entries) vacant(prepared.root, manifest, prepared.identity.projectId);
+}
+
+function installStagedDirectory(source, target, installed) {
+  if (fs.lstatSync(target, { throwIfNoEntry: false })) throw new Error('目标目录已存在：' + target);
+  const entry = fs.lstatSync(source);
+  fs.renameSync(source, target);
+  installed.push({ source, target, entry });
+}
+
+async function scaffoldMembers(entries, stage, harnessRoot, monorepo) {
+  const staged = [];
+  for (const { prepared, layout } of entries) {
+    const source = path.join(stage, prepared.identity.projectId);
+    const record = await scaffoldProject(prepared, source, harnessRoot, stage, layout);
+    if (monorepo && fs.lstatSync(path.join(source, '.git'), { throwIfNoEntry: false })) {
+      throw new Error('适配器不应在 Monorepo 成员内建立 Git 仓库：' + prepared.identity.projectId);
+    }
+    const member = describeWorkspaceProject(source, record);
+    for (const entry of member.development) {
+      if (!fs.lstatSync(ordinaryPath(source, entry.cwd), { throwIfNoEntry: false })?.isDirectory()) {
+        throw new Error(member.id + ' 的开发目录缺失：' + entry.cwd);
+      }
+    }
+    staged.push({ source, target: prepared.root, member, record });
+  }
+  return staged;
+}
+
+async function appendMembers(workspace, values, entries, harnessRoot) {
   const directory = ordinaryPath(workspace, '.harness');
   const lock = ordinaryPath(workspace, workspaceLock);
   try {
@@ -90,28 +204,17 @@ export async function addWorkspaceProject(input) {
   }
   try {
     const current = readWorkspace(workspace);
-    vacant(root, current.manifest, projectId);
+    assertVacantEntries(entries, current.manifest);
     const stage = fs.mkdtempSync(path.join(directory, '.bifang-project-'));
     let preserveStage = false;
     try {
-      const staged = path.join(stage, projectId);
       ensureFramework(stage);
-      const record = await scaffoldProject(prepared, staged, harnessRoot, stage);
-      if (current.manifest.repository === 'monorepo' && fs.lstatSync(path.join(staged, '.git'), { throwIfNoEntry: false })) {
-        throw new Error('适配器不应在 Monorepo 成员内建立 Git 仓库：' + projectId);
-      }
-      const member = describeWorkspaceProject(staged, record);
-      const next = withFramework({ ...current.manifest, projects: [...current.manifest.projects, member] });
-      for (const entry of member.development) {
-        const cwd = ordinaryPath(staged, entry.cwd);
-        if (!fs.lstatSync(cwd, { throwIfNoEntry: false })?.isDirectory()) {
-          throw new Error(member.id + ' 的开发目录缺失：' + entry.cwd);
-        }
-      }
+      const staged = await scaffoldMembers(entries, stage, harnessRoot, current.manifest.repository === 'monorepo');
+      const next = withFramework({ ...current.manifest, projects: [...current.manifest.projects, ...staged.map(({ member }) => member)] });
       const stagedManifest = path.join(stage, workspaceManifest);
       fs.writeFileSync(stagedManifest, jsonBytes(next));
       creationRoot(values.root, { existing: true, expected: workspace });
-      vacant(root, current.manifest, projectId);
+      assertVacantEntries(entries, current.manifest);
       const frameworkCreated = ensureFramework(workspace);
       const installed = [];
       try {
@@ -119,22 +222,34 @@ export async function addWorkspaceProject(input) {
           const relative = frameworkDirectory + '/' + name;
           const target = ordinaryPath(workspace, relative);
           const source = ordinaryPath(stage, relative);
-          if (fs.lstatSync(target, { throwIfNoEntry: false })) throw new Error('framework 库目录已存在：' + relative);
-          fs.renameSync(source, target);
-          installed.push({ source, target });
+          installStagedDirectory(source, target, installed);
         }
-        publishProject(root, staged, current, stagedManifest, () => requireFrameworkPaths(inspectFramework(root, workspace)));
+        for (const { source, target } of staged) {
+          installStagedDirectory(source, target, installed);
+          requireFrameworkPaths(inspectFramework(target, workspace));
+        }
+        if (!fs.readFileSync(current.file).equals(current.bytes)) throw new Error('Workspace 清单已改变，请重新核对');
+        fs.renameSync(stagedManifest, current.file);
       } catch (error) {
+        // A published directory may have received user edits while its name was visible.
+        preserveStage = installed.length > 0;
         try {
-          for (const { source, target } of installed.reverse()) fs.renameSync(target, source);
+          for (const { source, target, entry } of installed.reverse()) {
+            const current = fs.lstatSync(target, { throwIfNoEntry: false });
+            if (current?.dev !== entry.dev || current.ino !== entry.ino) {
+              throw new Error('回退前目标目录已改变：' + target);
+            }
+            fs.renameSync(target, source);
+          }
           if (frameworkCreated) fs.rmdirSync(path.join(workspace, frameworkDirectory));
         } catch (rollback) {
           preserveStage = true;
           throw new AggregateError([error, rollback], '子项目或 framework 未能完整回退：' + stage);
         }
+        if (preserveStage) throw new Error(error.message + '。回退目录保留于：' + stage, { cause: error });
         throw error;
       }
-      return { status: 'added', workspace, root, member, ...record };
+      return staged;
     } finally {
       if (!preserveStage) fs.rmSync(stage, { recursive: true, force: true });
     }

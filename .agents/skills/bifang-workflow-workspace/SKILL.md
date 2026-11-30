@@ -1,21 +1,21 @@
 ---
 name: bifang-workflow-workspace
-description: 创建毕方 Harness Monorepo、确定 Workspace 项目范围、组织 framework 业务库并为下游升级或接入提交 Plan。
+description: 引导创建项目、追加子项目或准备空 Workspace，确定项目范围并组织 framework 业务库，为下游 Harness 升级或既有项目接入提交 Plan。
 ---
 
 # Workspace 与子项目
 
-用 `form workspace` 取得项目展示名。用户只提供中文名时，保留展示名并主动译成英文，据此建议小写连字符目录名。例如，「毕方测试项目」可以使用 `bifang-test-project`。单独确认用户提供的外部保存位置。如果用户只给了上级目录，把建议的英文目录名接在该目录下。用户给出的路径任一级含中文时，请其另选位置。将展示名和英文名分别写入 `name` 和 `nameEn`，用 `create --root <最终 Workspace 目录> --request <名称 JSON>` 预览空的 Monorepo，展示两个名称和实际路径。用户确认后，以预览的 `root` 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。应用后 Git 位于 Workspace 根。根 `workspace.json` 记录各子项目，根 `package.json` 提供列表、开发、调试和测试入口。
+用户说「创建项目」时，用 `form create --workspace-members` 新建包含所选成员的 Workspace。明确指定在已有下游 Workspace 内创建，或继续同一请求中已建好 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。先确认展示名、用户指定的保存位置和负责人。根据英文名称拟定基础标识，沿用用户已提供的有效标识。用 `--phase capabilities` 展示可创建的开发能力及各自用途，让用户在同一轮选择一项或多项。加载每个所选端的 Skill 和详细表单后，再补齐适用的用途、需求和各端设置。用一份创建 JSON 表达本次选择与基础标识，Harness 为各适配器派生独立成员 ID。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
 
-同一 Workspace 的子项目和 `framework/` 库按 `{项目名}-{类型}-{其他附加}` 命名。`{项目名}` 取该下游项目的英文名称对应的目录名，`{类型}` 取实际宿主或库类型，`{其他附加}` 用于标明用途或区分同类型成员。例如，在 `quick-start` 项目中可用 `quick-start-nsh-desktop`、`quick-start-go-server-api` 和 `framework/quick-start-rust-rules`。在要求 `snake_case` 的 `projectId` 字段中填写对应形式，例如 `quick_start_go_server_api`。
+用 `create --workspace-members` 或 `add --workspace-members` 核对请求和路径。以「创建项目」为标题展示完整信息、Workspace 根路径和各成员的实际目录。用户确认后，把命令返回的 Workspace 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。核对实际成员目录、所选框架入口及 `workspace.json` 登记后报告完成。
 
-用 `form add` 先确认成员展示名、用户指定的已有下游 Workspace 和负责人。根据英文名称拟定标识，并沿用用户已提供的有效标识。用 `--phase capabilities` 展示可创建的开发能力及各自用途，让用户在同一轮选择一项或多项。加载所选能力的 Skill 和详细表单后，再补齐成员用途、适用的需求和各端设置。单次创建的各端共用项目标识、Logo 和一份供 `--request` 使用的创建 JSON。需要分别登记多个成员时，为每个成员按相应表单创建。独立项目用 `form create` 进入同一流程，用户指定的外部最终目录名须与 `projectId` 一致。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
+每种所选适配器在 Workspace 根下生成一个直接子目录。Harness 将 `_nsh`、`_server`、`_web`、`_tauri` 或 `_extension` 加到基础标识末尾，目录名与成员 ID 一致。例如，Workspace 为 `bifang-demo`、基础标识为 `bifang_demo` 时，NSH、Go 服务和 React Web 分别位于 `bifang_demo_nsh/`、`bifang_demo_server/` 和 `bifang_demo_web/`，共享业务库在同一根的 `framework/`。
 
-用 `add --root <已有下游 Workspace>` 预览最终成员目录 `<Workspace>/<projectId>`。用户核对完整信息和实际路径后，以预览的 `workspace` 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。独立项目按 `create` 预览返回的 `root` 执行。
+用户明确要求创建空 Workspace 时，用 `form workspace` 取得展示名和外部保存位置。用户只提供中文名时，保留展示名并主动译成英文，据此建议小写连字符目录名。例如，「毕方测试项目」可以使用 `bifang-test-project`。用户只给上级目录时，将建议的目录名接在该目录下。用户给出的路径任一级含中文时，请其另选位置。用 `name` 和 `nameEn` 分别保存展示名和英文名，用 `create --empty-workspace --root <最终 Workspace 目录> --request <名称 JSON>` 核对请求。以「创建空 Workspace」为标题向用户展示双语名称和实际路径。用户确认后，沿用其余参数，将返回的 `root` 绝对路径传给 `--root`，加 `--apply`。Git 位于 Workspace 根，根 `workspace.json` 登记后续添加的子项目，根 `package.json` 提供列表、开发、调试和测试入口。
 
 用 `scope --root <Workspace> --project <ID>` 解析本轮范围，跨项目变更重复传入 `--project`。用相同的范围运行 `load --role developer`、`test` 或 `verify`。根目录可用 `pnpm run projects` 查看入口，使用 `pnpm run dev <项目 ID> [开发入口]` 或 `pnpm run debug <项目 ID> [开发入口]`。依赖、端口和其他运行设置沿用成员配置。从根操作 Git，版本和打包按所选成员运行。用 `workflow.records` 记录本轮 Plan、ADR 和 ChangeLog。
 
-各端把业务规则、领域模型、用例、计算逻辑和业务测试放在根 `framework/<库名>/`。用 Node 包、Rust crate、Go module 等语言原生清单声明库，应用成员通过相对于清单的路径引用。拒绝本机绝对路径，跨成员本地依赖解析到当前 Workspace 的 `framework/`。产品发布记录中的共享库摘要随产品提交一并核对。
+各端把业务规则、领域模型、用例、计算逻辑和业务测试放在根 `framework/<库名>/`。例如，NSH 的初始化模板会生成宿主调用的 Core API，Harness 把业务实现及单元测试移到 `framework/bifang_demo_domain/`，成员里的 Core 通过相对 Cargo 依赖重新导出接口。用 Node 包、Rust crate、Go module 等语言原生清单声明库，应用成员通过相对于清单的路径引用。拒绝本机绝对路径，跨成员本地依赖解析到当前 Workspace 的 `framework/`。产品发布记录中的共享库摘要随产品提交一并核对。
 
 下游项目升级用 `upgrade --root <项目根> --format markdown`。首次接入既有项目时加 `--adopt`，按扫描证据和适配器检查生成接入建议。追加或调整能力时传入 `--select <能力 ID>` 或 `--selection <文件>`，已受管的项目复用已确认的选择。
 

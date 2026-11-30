@@ -43,7 +43,7 @@ function fixture(t) {
       'import test from "node:test";\ntest("unit stage", () => equal(process.env.BIFANG_STAGE, "test"));\n');
     return member;
   }
-  run('create', '--apply');
+  run('create', '--empty-workspace', '--apply');
   git('config', '--local', 'user.name', 'Workspace Git Fixture');
   git('config', '--local', 'user.email', 'fixture@example.invalid');
   git('config', '--local', 'commit.gpgsign', 'false');

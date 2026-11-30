@@ -5,7 +5,7 @@ import { planSelection } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, layerPath, readLayer } from './managed-layer.mjs';
 import { digest, hook, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, writeTree } from './lifecycle-io.mjs';
 import { generateIconSet, scaffoldIcon } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
-import { readCreateRequest } from './workflow-forms.mjs';
+import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
 import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
@@ -78,7 +78,7 @@ async function verifyInstallation(root, layer, plan, roles, allowWorkflow = fals
   return { inventorySha256: layer.sha256, skills, adapters, managedScripts };
 }
 
-function scaffoldFiles(identity, record, root, workspace) {
+function scaffoldFiles(identity, record, root, workspace, creationCommand = workspace ? 'add' : 'create') {
   const files = new Map();
   const put = (file, content) => files.set(file, { bytes: Buffer.from(content) });
   put('README.md', '# ' + identity.nameZh + '\n\n' + identity.nameEn + '\n\n' +
@@ -90,7 +90,7 @@ function scaffoldFiles(identity, record, root, workspace) {
     (workspace ? '\n先从 [Workspace 入口](../AGENTS.md) 确定本轮成员范围。业务规则和业务测试放在 ' +
       '[framework/](../framework/)，通过依赖清单中的相对路径接入。\n' : ''));
   put('docs/AGENT_POLICY.md', '---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
-    'confirmed_by: "bifang-harness ' + (record.purpose ? 'add' : 'create') + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
+    'confirmed_by: "bifang-harness ' + creationCommand + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
     'superpowers: disabled\nuser_owned_tasks: disabled\ntask_worktrees: disabled\n' +
     'parallel_worktree_subagents: disabled\nstage_config: .harness/stages.json\n---\n\n' +
     '# Agent 运行策略\n\n项目能力来自已确认的选择。每次 beta 或 release 确认门禁与交付动作。\n');
@@ -149,7 +149,7 @@ export function assertDownstreamLocation(root, catalog, harnessRoot, { allowAnce
   }
 }
 
-export function prepareProject({ catalog, chosen, values, harnessRoot }, workspaceRoot) {
+export function prepareProject({ catalog, chosen, values, harnessRoot }, workspaceRoot, model) {
   let root = workspaceRoot === undefined ? creationRoot(values.root) : undefined;
   if (root) {
     assertOutsideProject(root);
@@ -160,7 +160,7 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   projectEntries(plan, 'initialize');
   projectEntries(plan, 'check');
   const { identity, platformScopes, frameworks, purpose, requirements, logoMaster, brandSupportRoot } =
-    readCreateRequest(values.request, plan, workspaceRoot !== undefined);
+    readCreateRequest(values.request, plan, workspaceRoot !== undefined, model);
   const resources = prepareIdentityResources(values.request, plan, logoMaster, brandSupportRoot);
   if (workspaceRoot !== undefined) {
     root = path.join(workspaceRoot, identity.projectId);
@@ -169,7 +169,7 @@ export function prepareProject({ catalog, chosen, values, harnessRoot }, workspa
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
   const initializers = plan.steps.filter(step => step.hooks.initialize);
   const bundle = buildLayer(plan, catalog, harnessRoot);
-  const preview = { root, identity, frameworks, ...(requirements === undefined ? {} : { requirements }),
+  const preview = { title: projectCreationTitle, root, identity, frameworks, ...(requirements === undefined ? {} : { requirements }),
     ...(resources.receipt ? { identityResources: resources.receipt } : {}),
     selection: plan.selected, initializers: initializers.map(step => step.id),
     retainedRoles: [...catalog.roles.keys()], retainedSkills: bundle.lock.active, inventorySha256: bundle.lock.sha256,
@@ -184,26 +184,45 @@ function generatedRustCore(root, plan, id) {
   return fs.existsSync(seed) ? planRustCore(root, id, seed) : null;
 }
 
-export async function scaffoldProject(prepared, directory, harnessRoot, workspace) {
+function promoteAdapterFiles(directory, member) {
+  const source = ordinaryPath(directory, member);
+  const entries = fs.readdirSync(source);
+  for (const name of entries) {
+    if (fs.lstatSync(ordinaryPath(directory, name), { throwIfNoEntry: false })) {
+      throw new Error('适配器生成的文件与项目根冲突：' + name);
+    }
+    fs.renameSync(path.join(source, name), path.join(directory, name));
+  }
+  fs.rmdirSync(source);
+}
+
+export async function scaffoldProject(prepared, directory, harnessRoot, workspace, adapterLayout) {
   const { identity, platformScopes, purpose, requirements, resources, plan, initializers, bundle, roles } = prepared;
   fs.mkdirSync(directory);
   const initialized = [];
   for (const step of initializers) {
     const logo = resources.icons?.get('logo.png');
     // The host adapter and its scaffold helpers share the platform set of their pack.
-    const platforms = platformScopes.get(step.pack);
-    const adapterIdentity = platforms ? { ...identity, targetPlatforms: platforms } : identity;
-    initialized.push({ capability: step.id,
-      ...(await (await hook(step, 'initialize'))({ root: directory, identity: adapterIdentity, plan,
+    const targetPlatforms = platformScopes.get(step.pack) ?? identity.targetPlatforms;
+    const adapterIdentity = { ...identity, targetPlatforms, projectId: adapterLayout?.projectId ?? identity.projectId };
+    const initializationPlan = adapterLayout?.server && ['react-web.adapter', 'plasmo-extension.adapter'].includes(step.id)
+      ? { ...plan, steps: [...plan.steps, adapterLayout.server] } : plan;
+    const result = await (await hook(step, 'initialize'))({ root: directory, identity: adapterIdentity, plan: initializationPlan,
         options: identity.adapterOptions[step.pack] ?? {},
         identityResources: { ...(logo ? { logo: Buffer.from(logo) } : {}),
           ...(resources.brandSupportRoot ? { brandSupportRoot: resources.brandSupportRoot } : {}) },
         scaffoldIcon(name) {
           const approved = resources.icons?.get(name);
           return approved ? Buffer.from(approved) : scaffoldIcon(name);
-        } })) });
+        } });
+    if (step.id === adapterLayout?.flatAdapter && result.member !== '.') {
+      if (result.member !== identity.projectId) throw new Error(step.id + ' 返回了无法登记的成员目录');
+      promoteAdapterFiles(directory, result.member);
+      result.member = '.';
+    }
+    initialized.push({ capability: step.id, ...result });
   }
-  const core = workspace && generatedRustCore(directory, plan, identity.projectId);
+  const core = workspace && generatedRustCore(directory, plan, adapterLayout?.projectId ?? identity.projectId);
   if (core) applyRustCore(directory, workspace, core, []);
   const { adapters: verified } = await installLayer(directory, bundle, null,
     layer => verifyInstallation(directory, layer, plan, roles));
@@ -215,7 +234,10 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     ...(purpose ? { purpose } : {}), ...(requirements === undefined ? {} : { requirements }),
     ...(resources.receipt ? { identityResources: resources.receipt } : {}),
     initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
-  const files = scaffoldFiles(identity, record, harnessRoot, workspace);
+  const files = scaffoldFiles(identity, record, harnessRoot, workspace, adapterLayout?.command);
+  if (adapterLayout?.flatAdapter && fs.lstatSync(path.join(directory, 'README.md'), { throwIfNoEntry: false })?.isFile()) {
+    files.delete('README.md');
+  }
   if (resources.icons) files.set(resources.receipt.logo.master, { bytes: resources.icons.get('logo-master.png') });
   writeTree(directory, files);
   return record;
@@ -276,7 +298,7 @@ export async function createProject(input) {
     assertOutsideProject(root);
     emptyTarget(root);
     fs.renameSync(workspace, root);
-    return { status: 'created', root, ...record };
+    return { status: 'created', title: preview.title, root, ...record };
   } finally {
     fs.rmSync(stage, { recursive: true, force: true });
   }

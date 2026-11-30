@@ -14,10 +14,14 @@ function assertNoHanInPath(directory) {
   }
 }
 
-export function creationRoot(input, { existing = false, expected } = {}) {
+export function expandCreationPath(input) {
   const tilde = typeof input === 'string' &&
     (input === '~' || input.startsWith('~/') || (path.sep === '\\' && input.startsWith('~\\')));
-  const expanded = tilde ? path.resolve(os.homedir(), '.' + input.slice(1)) : input;
+  return tilde ? path.resolve(os.homedir(), '.' + input.slice(1)) : input;
+}
+
+export function creationRoot(input, { existing = false, expected } = {}) {
+  const expanded = expandCreationPath(input);
   if (typeof expanded === 'string' && expanded.trim()) assertNoHanInPath(path.resolve(expanded));
   const root = projectRoot(expanded, !existing);
   assertNoHanInPath(root);

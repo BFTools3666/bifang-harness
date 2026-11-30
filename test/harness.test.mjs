@@ -230,7 +230,17 @@ test('project intake offers development capabilities as one multi-select after b
   fs.mkdirSync(cache[1]);
   fs.writeFileSync(path.join(cache[1], 'current.json'), '{}');
   const proposedRoot = path.join(path.dirname(cache[1]), 'future_project');
+  const base = harness('form', 'create', '--root', proposedRoot, ...cache);
+  assert.equal(base.phase, 'base');
+  assert.equal(base.title, '创建项目');
+  assert.equal(base.fields.at(-1).id, 'owner');
+  const homeRelativeRoot = '~/' + path.basename(path.dirname(proposedRoot));
+  const grouped = harness('form', 'create', '--workspace-members', '--root', homeRelativeRoot, ...cache);
+  assert.equal(grouped.phase, 'base');
+  assert.equal(grouped.layout, 'workspace-members');
   assert.equal(harness('form', 'create', '--phase', 'capabilities', '--root', proposedRoot, ...cache).phase, 'capabilities');
+  const details = harness('form', 'create', '--phase', 'details', '--root', proposedRoot, '--select', 'go-server.adapter');
+  assert.deepEqual(details.forms.map(form => form.capability), ['go-server.adapter']);
   assert.ok(!fs.existsSync(proposedRoot));
 });
 
@@ -287,6 +297,8 @@ test('Harness derives release and package choices from the selected adapter', t 
   const search = harness('discover', '--pack', 'workflow', '--query', '版本管理', ...cache);
   assert.deepEqual(search.matches.map(item => item.id), ['workflow.version']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'Harness 升级', ...cache).matches.map(item => item.id),
+    ['workflow.workspace']);
+  assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', '创建项目', ...cache).matches.map(item => item.id),
     ['workflow.workspace']);
   const args = ['--select', 'tauri.adapter'];
   assert.deepEqual(harness('form', 'create', ...args).adapterPacks, ['tauri']);
@@ -345,11 +357,51 @@ test('every form asks one question per turn and creation requires a user-provide
       assert.equal(request.option, '--request');
       assert.deepEqual(request.fields.map(field => field.id), ['name', 'nameEn']);
       assert.match(interaction.instructions, /主动译为英文.*bifang-test-project/u);
+      assert.match(interaction.instructions, /明确要求创建空 Workspace.*create --empty-workspace/u);
+      assert.match(interaction.instructions, /form create --workspace-members.*form add --workspace-members/u);
     } else if (phase === 'base') {
       assert.equal(fields.find(field => field.id === 'nameEn').required, false, stage);
       assert.equal(fields.find(field => field.id === 'projectId').required, false, stage);
       assert.match(interaction.instructions, /补译.*根据英文名拟定项目标识/u, stage);
     }
+  }
+});
+
+test('grouped creation records each adapter platform without sharing compatible values across hosts', t => {
+  const scratch = temporary(t);
+  const root = path.join(fs.realpathSync(scratch), 'desktop-platforms');
+  const request = path.join(scratch, 'request.json');
+  const selection = ['--select', 'nsh.desktop', '--select', 'tauri.adapter'];
+  const review = harness('form', 'create', '--workspace-members', '--phase', 'review', ...selection);
+  assert.ok(review.request.fields.some(field => field.id === 'adapterPlatforms' && field.required));
+  assert.ok(!review.request.fields.some(field => field.id === 'targetPlatforms'));
+
+  const model = { projectId: 'desktop_platforms', nameZh: '桌面双端', nameEn: 'Desktop Platforms',
+    owner: 'Fixture', purpose: '确认各端平台独立', brandSupportRoot: 'bifang',
+    adapterPlatforms: { nsh: ['macos'], tauri: ['linux'] } };
+  const args = ['create', '--workspace-members', '--root', root, '--request', request, ...selection];
+  for (const [adapterPlatforms, targetPlatforms, error] of [
+    [{ nsh: ['macos'] }, undefined, /adapterPlatforms\.tauri/u],
+    [{ ...model.adapterPlatforms, 'react-web': ['web'] }, undefined, /react-web/u],
+    [{ ...model.adapterPlatforms, tauri: ['linux', 'linux'] }, undefined, /不重复的目标平台/u],
+    [model.adapterPlatforms, ['macos'], /平台汇总不一致/u],
+  ]) {
+    fs.writeFileSync(request, JSON.stringify({ ...model, adapterPlatforms, targetPlatforms }));
+    const rejected = invoke(engine, args);
+    assert.equal(rejected.status, 1);
+    assert.match(rejected.stderr, error);
+    assert.ok(!fs.existsSync(root));
+  }
+  fs.writeFileSync(request, JSON.stringify(model));
+  const expected = [['desktop_platforms_nsh', ['macos']], ['desktop_platforms_tauri', ['linux']]];
+  const preview = harness(...args);
+  assert.deepEqual(preview.projects.map(({ identity }) => [identity.projectId, identity.targetPlatforms]), expected);
+  assert.ok(!fs.existsSync(root));
+  const result = harness(...args, '--apply');
+  assert.deepEqual(result.projects.map(project => [project.id, project.targetPlatforms]), expected);
+  for (const [id, platforms] of expected) {
+    assert.match(fs.readFileSync(path.join(root, id, 'Cargo.toml'), 'utf8'),
+      new RegExp('^target-platforms = \\[' + JSON.stringify(platforms[0]) + '\\]$', 'mu'));
   }
 });
 
@@ -389,6 +441,8 @@ test('framework details precede the Logo step and the final creation request', t
     assert.deepEqual(logo.fields.map(field => field.id), ['logoMaster']);
     const review = harness('form', stage, '--phase', 'review', ...selection);
     assert.equal(review.phase, 'review');
+    assert.equal(review.title, '创建项目');
+    assert.equal(review.review.title, review.title);
     assert.deepEqual(review.fields, []);
     const fields = review.request.fields.map(field => field.id);
     for (const id of ['projectId', 'nameZh', 'nameEn', 'owner', 'targetPlatforms', 'adapterOptions', 'logoMaster']) {
@@ -491,12 +545,14 @@ test('selected desktop, web and server capabilities can create one combined proj
   fs.writeFileSync(request, JSON.stringify(input));
   const preview = harness(...args);
   assert.equal(preview.status, 'preview');
+  assert.equal(preview.title, '创建项目');
   assert.equal(preview.root, root);
   assert.deepEqual(preview.initializers.slice().sort(), [...adapters, 'tauri.rust-core'].sort());
   assert.deepEqual(preview.identity.targetPlatforms, input.targetPlatforms);
   assert.ok(!fs.existsSync(root));
   const result = harness(...args, '--apply');
   assert.equal(result.status, 'created');
+  assert.equal(result.title, preview.title);
   assert.deepEqual(result.verified.map(entry => entry.capability).sort(), [...adapters].sort());
   assert.deepEqual(result.verified.find(entry => entry.capability === 'tauri.adapter').platforms, ['macos']);
   assert.match(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^target-platforms = \["macos"\]$/mu);

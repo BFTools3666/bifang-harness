@@ -5,8 +5,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { engineArgs, engineFile } from './workspace.mjs';
+import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
+import { addWorkspaceProject, createWorkspace } from '../scripts/workspace-lifecycle.mjs';
 
 function fixture(t) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-workspace-test-'));
@@ -36,6 +37,39 @@ function rejected(result, message) {
   assert.match(result.stderr, message);
 }
 
+function workspaceMemberInputs(scratch, targetPlatforms, selections, fields = {}) {
+  const request = path.join(scratch, 'member-suite.json');
+  fs.writeFileSync(request, JSON.stringify({
+    projectId: 'member_suite', nameZh: '成员演示', nameEn: 'Member Suite', owner: 'Fixture Owner',
+    purpose: '演示同一 Workspace 的各端接线', targetPlatforms, ...fields,
+  }));
+  return ['--workspace-members', '--request', request, ...selections.flatMap(id => ['--select', id])];
+}
+
+test('project creation without a capability does not create an empty Workspace', t => {
+  const { scratch, root, cli } = fixture(t);
+  const request = path.join(scratch, 'workspace-request.json');
+  fs.writeFileSync(request, JSON.stringify({ name: '毕方测试项目' }));
+  for (const inputs of [[], ['--request', request]]) {
+    for (const apply of [[], ['--apply']]) {
+      const result = cli('create', '--root', root, ...inputs, ...apply);
+      rejected(result, /form create/u);
+      assert.match(result.stderr, /--phase capabilities/u);
+      assert.match(result.stderr, /--empty-workspace/u);
+      assert.ok(!fs.existsSync(root));
+    }
+  }
+
+  const selection = path.join(scratch, 'selection.json');
+  fs.writeFileSync(selection, JSON.stringify({ schemaVersion: 1, selected: ['go-server.adapter'] }));
+  for (const inputs of [['--select', 'go-server.adapter'], ['--selection', selection]]) {
+    const result = cli('create', '--root', root, '--empty-workspace', ...inputs, '--apply');
+    rejected(result, /--empty-workspace/u);
+    assert.match(result.stderr, /--select/u);
+  }
+  assert.deepEqual(fs.readdirSync(scratch).sort(), ['selection.json', 'workspace-request.json']);
+});
+
 test('Workspace creation preserves bilingual names under an English directory', t => {
   const { scratch, harness } = fixture(t);
   const root = path.join(scratch, 'bifang-test-project');
@@ -43,7 +77,7 @@ test('Workspace creation preserves bilingual names under an English directory', 
   const name = '毕方测试项目';
   const nameEn = 'Bifang Test Project';
   fs.writeFileSync(request, JSON.stringify({ name }));
-  const args = ['--root', root, '--request', request];
+  const args = ['--empty-workspace', '--root', root, '--request', request];
   const legacy = harness('create', ...args);
   assert.equal(legacy.name, name);
   assert.ok(!Object.hasOwn(legacy, 'nameEn'));
@@ -61,6 +95,27 @@ test('Workspace creation preserves bilingual names under an English directory', 
   assert.equal(manifest.nameEn, nameEn);
 });
 
+test('Workspace creation preserves files added to a previously empty target before installation', async t => {
+  const { scratch, root, inventory } = fixture(t);
+  const harnessRoot = path.dirname(path.dirname(engineFile));
+  const concurrent = path.join(root, 'concurrent.txt');
+  fs.mkdirSync(root);
+  const removeDirectory = fs.rmdirSync;
+  fs.rmdirSync = (directory, ...args) => {
+    if (directory === root) fs.writeFileSync(concurrent, 'concurrent user data');
+    return removeDirectory(directory, ...args);
+  };
+  try {
+    await assert.rejects(createWorkspace({ values: { root, apply: true }, harnessRoot }));
+  } finally {
+    fs.rmdirSync = removeDirectory;
+  }
+
+  assert.equal(fs.readFileSync(concurrent, 'utf8'), 'concurrent user data');
+  assert.ok(!fs.existsSync(inventory));
+  assert.deepEqual(fs.readdirSync(scratch), [path.basename(root)]);
+});
+
 test('Workspace preview and apply reject Han in supplied and resolved creation paths', t => {
   const { scratch, cli } = fixture(t);
   const hanParent = path.join(scratch, '项目目录');
@@ -75,8 +130,8 @@ test('Workspace preview and apply reject Han in supplied and resolved creation p
   const targets = [path.join(scratch, '毕方测试项目'), path.join(scratch, '𠀀-project'),
     path.join(hanParent, 'new-workspace'), path.join(englishAlias, 'new-workspace'), path.join(hanAlias, 'new-workspace')];
   for (const root of targets) {
-    rejected(cli('create', '--root', root), /不能包含汉字/u);
-    rejected(cli('create', '--root', root, '--apply'), /不能包含汉字/u);
+    rejected(cli('create', '--empty-workspace', '--root', root), /不能包含汉字/u);
+    rejected(cli('create', '--empty-workspace', '--root', root, '--apply'), /不能包含汉字/u);
     assert.ok(!fs.existsSync(root));
   }
   assert.deepEqual(fs.readdirSync(hanParent), []);
@@ -90,16 +145,17 @@ test('Workspace preview and creation require a location outside existing project
   fs.mkdirSync(source, { recursive: true });
   fs.writeFileSync(path.join(current, 'package.json'), '{"name":"current-project"}');
   const target = path.join(source, 'new-workspace');
-  const createFromSource = (...args) => runFrom(source, 'create', ...args);
+  const createWorkspace = (...args) => cli('create', '--empty-workspace', ...args);
+  const createFromSource = (...args) => runFrom(source, 'create', '--empty-workspace', ...args);
   const blocked = result => rejected(result, /现有项目目录之外/u);
 
   blocked(createFromSource('--root', 'new-workspace'));
-  blocked(cli('create', '--root', target, '--apply'));
+  blocked(createWorkspace('--root', target, '--apply'));
   assert.ok(!fs.existsSync(target));
 
   const link = path.join(scratch, 'outside-alias');
   fs.symlinkSync(source, link, process.platform === 'win32' ? 'junction' : 'dir');
-  blocked(cli('create', '--root', path.join(link, 'new-workspace'), '--apply'));
+  blocked(createWorkspace('--root', path.join(link, 'new-workspace'), '--apply'));
   assert.ok(!fs.existsSync(target));
 
   const repository = path.join(scratch, 'repository');
@@ -108,8 +164,8 @@ test('Workspace preview and creation require a location outside existing project
   assert.equal(git.status, 0, git.stderr);
   const empty = path.join(repository, 'empty');
   fs.mkdirSync(empty);
-  blocked(cli('create', '--root', empty));
-  blocked(cli('create', '--root', empty, '--apply'));
+  blocked(createWorkspace('--root', empty));
+  blocked(createWorkspace('--root', empty, '--apply'));
   assert.deepEqual(fs.readdirSync(empty), []);
   assert.deepEqual(fs.readdirSync(repository).sort(), ['.git', 'empty']);
 
@@ -120,8 +176,8 @@ test('Workspace preview and creation require a location outside existing project
   assert.ok(fs.existsSync(path.join(root, 'workspace.json')));
 
   const nested = path.join(root, 'framework', 'new-workspace');
-  blocked(cli('create', '--root', nested));
-  blocked(cli('create', '--root', nested, '--apply'));
+  blocked(createWorkspace('--root', nested));
+  blocked(createWorkspace('--root', nested, '--apply'));
   assert.ok(!fs.existsSync(nested));
 });
 
@@ -139,15 +195,16 @@ test('Workspace creation rejects projects with standalone Tauri and Python manif
 
   for (const project of [desktop, python]) {
     const target = path.join(project, 'new-workspace');
-    rejected(cli('create', '--root', target), /现有项目目录之外/u);
-    rejected(cli('create', '--root', target, '--apply'), /现有项目目录之外/u);
+    rejected(cli('create', '--empty-workspace', '--root', target), /现有项目目录之外/u);
+    rejected(cli('create', '--empty-workspace', '--root', target, '--apply'), /现有项目目录之外/u);
     assert.ok(!fs.existsSync(target));
   }
 });
 
 test('Workspace, standalone and member creation require an explicit destination', t => {
   const { scratch, cli } = fixture(t);
-  const routes = [['create'], ['create', '--select', 'go-server.adapter'], ['add', '--select', 'go-server.adapter']];
+  const routes = [['create', '--empty-workspace'], ['create', '--select', 'go-server.adapter'],
+    ['add', '--select', 'go-server.adapter']];
   for (const args of routes) {
     rejected(cli(...args), /--root/u);
     rejected(cli(...args, '--apply'), /--root/u);
@@ -201,15 +258,28 @@ test('standalone creation rejects project descendants and accepts an explicit ex
 });
 
 test('member creation extends an explicitly selected Workspace and excludes the source Harness', t => {
-  const { scratch, root, inventory, runFrom, cli, harness, member } = fixture(t);
+  const { scratch, root, inventory, manifest, runFrom, cli, harness, member } = fixture(t);
   const [, , ...inputs] = member('api', '业务接口', '处理业务请求', 'go-server.adapter', ['server']);
-  harness('create', '--root', root, '--apply');
+  harness('create', '--empty-workspace', '--root', root, '--apply');
+  const formArgs = ['--root', root];
+  const base = harness('form', 'add', ...formArgs);
+  assert.equal(base.phase, 'base');
+  assert.equal(base.fields.at(-1).id, 'owner');
+  assert.equal(base.fields.at(-1).required, true);
+  const capabilities = harness('form', 'add', ...formArgs, '--phase', 'capabilities');
+  const [requestedCapability] = capabilities.fields;
+  assert.equal(requestedCapability.id, 'capabilities');
+  assert.ok(requestedCapability.options.some(option => option.value === 'go-server.adapter'));
+  const review = harness('form', 'add', ...formArgs, '--phase', 'review', '--select', 'go-server.adapter');
+  assert.equal(review.review.title, '创建项目');
   const bytes = fs.readFileSync(inventory);
   const workspaceFiles = fs.readdirSync(root).sort();
   const workspaceDirectory = path.join(root, 'framework');
   const preview = runFrom(workspaceDirectory, 'add', '--root', root, ...inputs);
   assert.equal(preview.status, 0, preview.stderr);
-  assert.equal(JSON.parse(preview.stdout).root, path.join(root, 'api'));
+  const project = JSON.parse(preview.stdout);
+  assert.equal(project.title, '创建项目');
+  assert.equal(project.root, path.join(root, 'api'));
   assert.deepEqual(fs.readFileSync(inventory), bytes);
   assert.deepEqual(fs.readdirSync(root).sort(), workspaceFiles);
 
@@ -231,14 +301,144 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   const approved = runFrom(workspaceDirectory, 'add', '--root', root, ...inputs, '--apply');
   assert.equal(approved.status, 0, approved.stderr);
   const added = JSON.parse(approved.stdout);
+  assert.equal(added.title, '创建项目');
   assert.equal(added.root, path.join(root, 'api'));
   assert.equal(added.member.name, '业务接口');
+  assert.deepEqual(manifest().projects.map(project => project.id), ['api']);
   assert.ok(fs.existsSync(path.join(root, 'api/.harness/creation.json')));
+});
+
+test('Workspace member creation reviews and creates NSH, Go and React Web as siblings', t => {
+  const { scratch, root, manifest, harness } = fixture(t);
+  const selections = ['nsh.desktop', 'nsh.mobile', 'go-server.adapter', 'react-web.adapter'];
+  const adapters = ['nsh.adapter', 'go-server.adapter', 'react-web.adapter'];
+  const inputs = workspaceMemberInputs(scratch, ['macos', 'ios', 'android', 'server', 'web'], selections,
+    { frameworks: adapters, adapterOptions: { 'react-web': { serverMode: 'create' } } });
+  const scopes = selections.flatMap(id => ['--select', id]);
+  const form = harness('form', 'create', '--workspace-members', '--phase', 'review', '--root', root, ...scopes);
+  assert.equal(form.review.title, '创建项目');
+  assert.deepEqual(form.review.args, ['--workspace-members']);
+
+  const preview = harness('create', '--root', root, ...inputs);
+  const ids = ['member_suite_nsh', 'member_suite_server', 'member_suite_web'];
+  assert.equal(preview.status, 'preview');
+  assert.equal(preview.workspace, root);
+  assert.deepEqual(preview.projects.map(project => project.root), ids.map(id => path.join(root, id)));
+  assert.ok(!fs.existsSync(root));
+  assert.deepEqual(fs.readdirSync(scratch), ['member-suite.json']);
+
+  const created = harness('create', '--root', preview.workspace, ...inputs, '--apply');
+  assert.equal(created.status, 'created');
+  assert.deepEqual(created.projects, manifest().projects);
+  assert.deepEqual(created.projects.map(project => project.id), ids);
+  assert.ok(fs.lstatSync(path.join(root, '.git')).isDirectory());
+  assert.ok(ids.every(id => !fs.existsSync(path.join(root, id, '.git'))));
+  assert.ok(!fs.existsSync(path.join(root, 'member_suite')));
+
+  const [nsh, server, web] = created.projects;
+  assert.deepEqual(nsh.targetPlatforms, ['macos', 'ios', 'android']);
+  assert.deepEqual(nsh.development.map(route => route.id), ['nsh-desktop', 'nsh-android', 'nsh-ios']);
+  const nshRoot = path.join(root, nsh.directory);
+  const core = fs.readFileSync(path.join(root, 'framework/member_suite_domain/src/lib.rs'), 'utf8');
+  assert.match(core, /pub async fn scaffold_status/u);
+  assert.match(core, /#\[tokio::test\]/u);
+  assert.match(fs.readFileSync(path.join(nshRoot, 'member_suite_core/src/lib.rs'), 'utf8'), /pub use member_suite_domain::\*/u);
+  const stages = JSON.parse(fs.readFileSync(path.join(nshRoot, '.harness/stages.json'), 'utf8'));
+  assert.deepEqual(stages.test.unit[0].args, ['test', '--manifest-path', '../framework/member_suite_domain/Cargo.toml', '--lib']);
+
+  assert.equal(server.development[0].cwd, '.');
+  assert.equal(web.development[0].cwd, '.');
+  assert.ok(fs.lstatSync(path.join(root, server.directory, 'go.mod')).isFile());
+  assert.ok(fs.lstatSync(path.join(root, web.directory, 'package.json')).isFile());
+  const webRoot = path.join(root, web.directory);
+  assert.match(fs.readFileSync(path.join(webRoot, '.env.dev'), 'utf8'), /^VITE_API_BASE_URL=http:\/\/127\.0\.0\.1:8080$/mu);
+  assert.match(fs.readFileSync(path.join(webRoot, 'src/data/api/client/httpRuntime.ts'), 'utf8'), /fetch: requestGoTransport/u);
+  const webLayer = JSON.parse(fs.readFileSync(path.join(webRoot, '.harness/bifang/inventory.json'), 'utf8'));
+  assert.ok(webLayer.active.includes('react-web.adapter'));
+  assert.ok(!webLayer.active.some(id => id.startsWith('go-server.')));
+});
+
+test('Workspace member append rejects an occupied sibling before changing the Workspace', t => {
+  const { scratch, root, inventory, harness, cli } = fixture(t);
+  harness('create', '--empty-workspace', '--root', root, '--apply');
+  const manual = path.join(root, 'member_suite_web');
+  fs.mkdirSync(manual);
+  fs.writeFileSync(path.join(manual, 'manual.txt'), 'pre-existing work');
+  const before = fs.readFileSync(inventory);
+  const beforeEntries = fs.readdirSync(root).sort();
+  const args = ['add', '--root', root, ...workspaceMemberInputs(scratch, ['server', 'web'],
+    ['go-server.adapter', 'react-web.adapter'])];
+
+  for (const apply of [[], ['--apply']]) {
+    rejected(cli(...args, ...apply), /子项目 ID 或目录已存在：member_suite_web/u);
+    assert.deepEqual(fs.readFileSync(inventory), before);
+    assert.deepEqual(fs.readdirSync(root).sort(), beforeEntries);
+    assert.equal(fs.readFileSync(path.join(manual, 'manual.txt'), 'utf8'), 'pre-existing work');
+  }
+});
+
+test('Workspace member append leaves no staged members or framework files after a later scaffold fails', t => {
+  const { scratch, root, inventory, harness, cli } = fixture(t);
+  harness('create', '--empty-workspace', '--root', root, '--apply');
+  const before = fs.readFileSync(inventory);
+  const beforeEntries = fs.readdirSync(root).sort();
+  const harnessEntries = fs.readdirSync(path.join(root, '.harness')).sort();
+  const frameworkEntries = fs.readdirSync(path.join(root, 'framework')).sort();
+  const args = ['--root', root, ...workspaceMemberInputs(scratch, ['macos', 'web'],
+    ['nsh.desktop', 'react-web.adapter'], { adapterOptions: { 'react-web': { serverMode: 'existing' } } })];
+
+  const preview = harness('add', ...args);
+  assert.deepEqual(preview.projects.map(project => project.identity.projectId), ['member_suite_nsh', 'member_suite_web']);
+  rejected(cli('add', ...args, '--apply'), /服务接线需要 devBaseUrl/u);
+  assert.deepEqual(fs.readFileSync(inventory), before);
+  assert.deepEqual(fs.readdirSync(root).sort(), beforeEntries);
+  assert.deepEqual(fs.readdirSync(path.join(root, '.harness')).sort(), harnessEntries);
+  assert.deepEqual(fs.readdirSync(path.join(root, 'framework')).sort(), frameworkEntries);
+});
+
+test('Workspace member append retains edits made after member installation when rollback is needed', async t => {
+  const { scratch, root, inventory, manifest, harness } = fixture(t);
+  harness('create', '--empty-workspace', '--root', root, '--apply');
+  const chosen = ['go-server.adapter', 'react-web.adapter'];
+  const [, , request] = workspaceMemberInputs(scratch, ['server', 'web'], chosen);
+  const web = path.join(root, 'member_suite_web');
+  const editedManifest = Buffer.concat([fs.readFileSync(inventory), Buffer.from('\n')]);
+  const note = 'concurrent user edit';
+  let recovery;
+  const renameDirectory = fs.renameSync;
+  fs.renameSync = (source, destination) => {
+    const result = renameDirectory(source, destination);
+    if (destination === web) {
+      recovery = path.dirname(source);
+      fs.writeFileSync(path.join(web, 'editor-note.txt'), note);
+      fs.writeFileSync(inventory, editedManifest);
+    }
+    return result;
+  };
+  try {
+    const values = { root, request, apply: true, 'workspace-members': true };
+    await assert.rejects(addWorkspaceProject({ values, chosen, catalog: testCatalog(),
+      harnessRoot: path.dirname(path.dirname(engineFile)) }), error => {
+      assert.match(error.message + '\n' + (error.cause?.message ?? ''), /Workspace 清单已改变/u);
+      assert.ok(recovery && error.message.includes(recovery));
+      return true;
+    });
+  } finally {
+    fs.renameSync = renameDirectory;
+  }
+
+  assert.deepEqual(fs.readFileSync(inventory), editedManifest);
+  assert.deepEqual(manifest().projects, []);
+  assert.ok(!fs.existsSync(web));
+  assert.ok(!fs.existsSync(path.join(root, 'member_suite_server')));
+  assert.ok(!fs.existsSync(path.join(root, '.harness/workspace-add.lock')));
+  assert.equal(fs.readFileSync(path.join(recovery, 'member_suite_web/editor-note.txt'), 'utf8'), note);
+  assert.ok(fs.lstatSync(path.join(recovery, 'member_suite_server/go.mod')).isFile());
 });
 
 test('A legacy Workspace with Han in its path can still verify existing members', t => {
   const { scratch, root, harness, cli, member } = fixture(t);
-  harness('create', '--root', root, '--apply');
+  harness('create', '--empty-workspace', '--root', root, '--apply');
   harness('add', ...member('api', '业务接口', '处理请求', 'go-server.adapter', ['server']), '--apply');
   const legacy = path.join(scratch, '旧项目');
   fs.renameSync(root, legacy);
@@ -257,10 +457,10 @@ test('A legacy Workspace with Han in its path can still verify existing members'
 test('Workspace starts empty and accepts many separate projects of different and repeated types', t => {
   const { root, inventory, manifest, harness, cli, member } = fixture(t);
   fs.mkdirSync(root);
-  const preview = harness('create', '--root', root);
+  const preview = harness('create', '--empty-workspace', '--root', root);
   assert.equal(preview.status, 'preview');
   assert.deepEqual(fs.readdirSync(root), []);
-  const created = harness('create', '--root', root, '--apply');
+  const created = harness('create', '--empty-workspace', '--root', root, '--apply');
   assert.equal(created.name, 'Product Workspace');
   assert.deepEqual(manifest().projects, []);
   const packagePath = path.join(root, 'package.json');
@@ -389,7 +589,7 @@ test('Harness previews the approved Logo and dispatches it on confirmed creation
   const master = fs.readFileSync(new URL('../.agents/skills/bifang-ui-identity/assets/defaults/icon.png', import.meta.url));
   const sha256 = createHash('sha256').update(master).digest('hex');
   fs.writeFileSync(path.join(scratch, 'approved.png'), master);
-  harness('create', '--root', root, '--apply');
+  harness('create', '--empty-workspace', '--root', root, '--apply');
   const inputs = [
     ['desktop', 'nsh.adapter', ['macos'], ['nsh.desktop', 'nsh.about'], 'desktop_nsh/assets/logo.png'],
     ['portal', 'react-web.adapter', ['web'], ['react-web.adapter'], 'portal_web/public/logo.png'],
@@ -422,7 +622,7 @@ test('root development scripts dispatch to the registered member directory and p
   skip: process.platform === 'win32',
 }, t => {
   const { scratch, root, harness, manifest, member } = fixture(t);
-  harness('create', '--root', root, '--apply');
+  harness('create', '--empty-workspace', '--root', root, '--apply');
   harness('add', ...member('api', '业务接口', '提供管理业务 API', 'go-server.adapter', ['server']), '--apply');
   harness('add', ...member('desktop', 'NSH 桌面', '用于管理业务', 'nsh.desktop', ['macos']), '--apply');
   const tools = path.join(scratch, 'bin');

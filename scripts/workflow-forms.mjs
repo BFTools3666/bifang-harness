@@ -12,6 +12,9 @@ const chineseName = { id: 'nameZh', label: projectNameQuestion, type: 'string', 
 const englishName = { id: 'nameEn', label: '英文名称', type: 'string', required: true };
 const projectIdField = { id: 'projectId', label: '您希望用什么作为项目标识？', type: 'string', required: true,
   help: '用于项目目录和配置。请使用小写英文字母、数字及下划线，最多 48 个字符，以字母开头。' };
+const workspaceProjectIdHelp = '使用小写英文字母、数字和下划线，以字母开头。预留各端成员后缀，各成员 ID 不超过 48 字符。';
+const adapterPlatformsField = { id: 'adapterPlatforms', label: '各成员的目标平台', type: 'object', required: true,
+  help: '以适配器包 ID 为键，各填对应成员选定的平台数组。' };
 const ownerField = { id: 'owner', label: '这个项目由谁负责？', type: 'string', required: true };
 const requirementField = { id: 'requirements', label: '需求与验收条件', type: 'string', multiline: true, required: false };
 const logoField = { id: 'logoMaster', label: '已确认的 Logo 母版 PNG 路径', type: 'string', required: true };
@@ -25,7 +28,7 @@ const workspaceFields = [workspaceName,
 const rootField = { id: 'root', label: '您希望把项目放在哪个文件夹？', type: 'string', required: true,
   cliOption: '--root', help: '请提供当前项目目录之外的最终保存目录。路径各级目录均不得含中文。' };
 const memberRootField = { ...rootField, label: '您希望把子项目加到哪个工作区？',
-  help: '请提供 Harness 源码工程之外的已有下游 Workspace 目录。路径各级目录均不得含中文，预览会显示子项目的最终保存目录。' };
+  help: '请提供 Harness 源码工程之外的已有下游 Workspace 目录。路径各级目录均不得含中文，创建确认时会显示子项目的最终保存目录。' };
 
 function creationCapability(framework, label, description, conflicts = []) {
   return { value: framework, framework, label, description, pack: framework.split('.')[0], selection: [framework],
@@ -130,7 +133,9 @@ const adapterPacks = plan => [...new Set(plan.steps.filter(step => step.hooks.in
 const creationAdapters = steps => [...steps].filter(step => step.projectEntry && step.hooks.initialize && step.hooks.check);
 const shipTargets = form => form.targets.filter(target => target.workflow === 'ship');
 
-export const formStages = ['workspace', 'add', 'create', 'release', 'package'];
+export const formStages = ['create', 'add', 'workspace', 'release', 'package'];
+export const projectCreationTitle = '创建项目';
+export const workspaceCreationTitle = '创建空 Workspace';
 
 function adaptersRequiringBrandSupport(adapters, active) {
   return adapters.filter(adapter => adapter.creationRules?.requireBrandSupportFor.some(id => active.has(id)));
@@ -157,30 +162,35 @@ async function projectPackageForm(step, plan, root) {
   return { ...form, targets: form.targets.filter(target => enabled.has(target.value)) };
 }
 
-export async function describeForm(stage, plan, { phase, direction, root } = {}) {
+export async function describeForm(stage, plan, { phase, direction, root, members } = {}) {
   const header = {
     schemaVersion: 1,
     stage,
     selection: plan.selected,
     interaction: {
       mode: 'one-question-per-turn',
-      instructions: '按字段顺序每轮只问一个尚未确认且适用的问题，收到明确答复后再继续。复用已确认的值，按本轮答复判断后续字段是否适用。收集完成后提交汇总和相应预览供用户确认。',
+      instructions: '按字段顺序每轮只问一个尚未确认且适用的问题，收到明确答复后再继续。复用已确认的值，按本轮答复判断后续字段是否适用。',
     },
   };
   if (['workspace', 'create', 'add'].includes(stage)) {
-    const previewField = stage === 'add' ? 'workspace' : 'root';
+    header.title = stage === 'workspace' ? workspaceCreationTitle : projectCreationTitle;
+    if (members) header.layout = 'workspace-members';
+    const previewField = stage === 'add' || members ? 'workspace' : 'root';
     header.interaction.instructions += ' 保存位置由用户提供。若路径的任一级目录含中文，请用户提供其他位置。' +
-      (stage === 'add' ? '' : '用户只提供上级目录时，将建议的英文目录名接在该目录下，预览用 --root 传完整的最终路径。') +
-      '预览时展示实际保存目录。' +
-      ` 确认后将预览返回的绝对路径 ${previewField} 作为 --root，沿用其余参数并加 --apply。`;
+      (stage === 'add' ? '' : '用户只提供上级目录时，将建议的英文目录名接在该目录下，用 --root 传完整的最终路径。') +
+      ` 收齐表单后，以「${header.title}」为标题展示完整汇总和实际保存目录。` +
+      ` 用户确认后将命令校验返回的绝对路径 ${previewField} 作为 --root，沿用其余参数并加 --apply。`;
+  } else {
+    header.interaction.instructions += ' 收集完成后提交汇总和相应预览供用户确认。';
   }
   if (stage === 'workspace') {
-    header.interaction.instructions += ' 保留项目展示名，用户只给中文名时主动译为英文。' +
+    header.interaction.instructions += ' 此表单仅用于用户明确要求创建空 Workspace 时。创建具体项目请读取 form create --workspace-members，已有 Workspace 用 form add --workspace-members。' +
+      ' 保留项目展示名，用户只给中文名时主动译为英文。' +
       '询问保存位置时，根据英文名建议小写、以连字符分隔的最终目录名，例如 bifang-test-project。' +
-      '将展示名和英文名分别写入请求的 name 和 nameEn，预览时展示这两个名称。';
+      '将展示名和英文名分别写入请求的 name 和 nameEn，使用 create --empty-workspace 校验请求，确认时展示这两个名称及实际保存目录。';
     return { ...header, fields: [workspaceName, rootField], request: { fields: workspaceFields, option: '--request' } };
   }
-  if (phase) return describeCreationForm(header, plan, phase, direction);
+  if (phase) return describeCreationForm(header, plan, phase, direction, members);
   const forms = (await Promise.all(plan.steps.filter(step => step.packageForm)
     .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
     .filter(form => form.targets.length);
@@ -192,29 +202,35 @@ export async function describeForm(stage, plan, { phase, direction, root } = {})
   return { ...header, fields, packageTargets };
 }
 
-function describeCreationForm(header, plan, phase, direction) {
-  const member = header.stage === 'add';
+function describeCreationForm(header, plan, phase, direction, members) {
+  const adding = header.stage === 'add';
+  const member = adding || members;
   const instructions = (text) => { header.interaction.instructions += ' ' + text; };
   const result = { ...header, phase, fields: [], adapterPacks: [], forms: [] };
   if (phase === 'base') {
     result.fields = [
       { ...chineseName, required: false, alternateField: 'nameEn', help: '中文或英文展示名只需提供一个。' },
-      member ? memberRootField : rootField,
-      { ...projectIdField, required: false, help: '由助手根据英文名拟定。使用小写英文字母、数字和下划线，' +
-        '以字母开头，最多 48 字符。沿用用户已提供的有效标识。' },
+      adding ? memberRootField : members ? { ...rootField, label: '您希望把 Workspace 放在哪个文件夹？' } : rootField,
+      { ...projectIdField, required: false, help: '由助手根据英文名拟定。' +
+        (members ? workspaceProjectIdHelp : projectIdField.help) + '沿用用户已提供的有效标识。' },
       { ...englishName, required: false, help: '已提供一个展示名时，由助手补译缺失的名称供最终核对。' },
       ownerField,
     ];
     instructions('中英文展示名至少取得一项，由助手补译另一项。保留用户提供的名称，' +
       '在询问保存位置前根据英文名拟定项目标识，沿用用户已提供的有效标识。' +
-      (member ? '子项目会使用该标识作为目录名。' : '建议使用项目标识作为最终保存目录名。') +
-      '在最终汇总中核对双语名称和项目标识。下一步读取 --phase capabilities，先让用户选择开发能力，再收集用途和需求。');
+      (members ? '新 Workspace 的目录建议使用英文连字符写法。每个所选端在 Workspace 根分别创建并登记，目录使用项目标识加适配器后缀。'
+        : adding ? '子项目会使用该标识作为目录名。' : '建议使用项目标识作为最终保存目录名。') +
+      '确认保存位置后继续询问负责人。在最终汇总中核对双语名称和项目标识。' +
+      '基础信息收齐后读取 --phase capabilities，先让用户选择开发能力，再收集用途和需求。');
   } else if (phase === 'capabilities') {
-    result.fields = [capabilityField];
+    result.fields = [members ? { ...capabilityField, options: capabilityField.options.map(({ conflicts, ...option }) => option) }
+      : capabilityField];
     instructions('把所有可选项用编号和用途说明作为同一个多选问题展示，复用用户已明确选择的能力。' +
       '问询工具不支持多选时，直接在对话中列出全部选项，请用户回复一个或多个编号。' +
-      '按 conflicts 检查组合。需要同时创建 Tauri 和 NSH 时，可以在同一 Workspace 下分别创建两个子项目。' +
-      '将所选项的 pack 去重后重复传入 packs sync --pack，再使用返回的 cache 路径和去重后的全部 selection 加载 Skill 和详细表单。');
+      (members ? '每项能力独立登记为一个 Workspace 成员。按成员分别加载 Skill，可在同一 Workspace 同时创建 Tauri 和 NSH。'
+        : '按 conflicts 检查组合。需要同时创建 Tauri 和 NSH 时，可以在同一 Workspace 下分别创建两个子项目。') +
+      '将所选项的 pack 去重后重复传入 packs sync --pack，再使用返回的 cache 路径。' +
+      (members ? '合并各成员的 selection 读取详细表单。' : '使用去重后的全部 selection 加载 Skill 和详细表单。'));
   } else if (phase === 'direction') {
     result.fields = [directionField];
     instructions('用户可以确认一个或多个方向。用 --phase framework 查看方案，每个方向重复传入一次 --direction。');
@@ -238,7 +254,7 @@ function describeCreationForm(header, plan, phase, direction) {
       result.forms = adapters.map(({ id, pack, title, source, creationForm }) => ({
         capability: id, pack, ...(creationForm ?? { title, source, fields: [] }),
       }));
-      result.fields = [...(member ? [purposeField] : []), requirementField];
+      result.fields = [...(member ? [members ? { ...purposeField, label: '项目用途' } : purposeField] : []), requirementField];
       if (brandRequired || active.has('ui.brand-support')) result.fields.push(brand);
       const targets = adapters.flatMap(adapter => (adapter.creationRules?.requirePlatformsFor ?? [])
         .filter(id => active.has(id)));
@@ -246,19 +262,25 @@ function describeCreationForm(header, plan, phase, direction) {
       instructions('先用 load 读取所选 Skill。依次填写所选各端的表单，先确认决定适用性的选项，再问对应的平台、参数和需求。' +
         '选择 NSH 时复用已确认的目标，从 NSH 表单确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
         '复用已提供的用途和需求。需澄清时结合所选端提问，需求与验收条件可跳过。' +
-        '将各端所选平台合并去重。填写完整后读取 --phase logo。');
+        (members ? '分别记录每个适配器成员确认的目标平台。' : '将各端所选平台合并去重。') + '填写完整后读取 --phase logo。');
     } else if (phase === 'logo') {
       result.fields = [logoField];
       result.skill = 'ui.identity';
       instructions('详细表单收齐后，用 ui.identity 创建 Logo 或沿用获准使用的母版，确认后记录 logoMaster，再读取 --phase review。');
     } else {
       const command = header.stage;
-      const fields = projectRequestFields(member).map(field => field === brandSupportField ? brand : field);
+      const fields = projectRequestFields(member).map(field => {
+        if (field === brandSupportField) return brand;
+        if (members && field === projectIdField) return { ...field, help: workspaceProjectIdHelp };
+        if (members && field.id === 'targetPlatforms') return adapterPlatformsField;
+        return field;
+      });
       result.request = { fields, option: '--request' };
-      result.review = { command, question: '您确认按以上信息创建项目吗？',
-        options: ['确认创建', '修改信息'] };
+      result.review = { title: projectCreationTitle, command, question: '您确认按以上信息创建项目吗？',
+        options: ['确认创建', '修改信息'], ...(members ? { args: ['--workspace-members'] } : {}) };
       instructions('汇总基础信息、适用的平台、能力、适配参数、需求和已确认的 Logo。整理为 JSON 请求，使用所选能力和保存位置运行 ' +
-        command + ' 预览，展示实际保存位置和 Logo 摘要。确认最新汇总后才应用。');
+        command + (members ? ' --workspace-members' : '') + ' 校验请求，展示实际保存位置和 Logo 摘要。' +
+        (members ? '逐一展示各端成员的绝对路径。' : '') + '确认最新汇总后执行创建，核对实际项目目录和适配器初始化结果。');
     }
   }
   return result;
@@ -283,9 +305,9 @@ export function readWorkspaceRequest(file, defaultName) {
   return { name, nameEn };
 }
 
-export function readCreateRequest(file, plan, member = false) {
+export function readCreateRequest(file, plan, member = false, requestModel) {
   if (!file) throw new Error('需要 --request <已确认的项目 JSON>');
-  const model = readJson(file);
+  const model = requestModel ?? readJson(file);
   assertFields(model, fieldIds(projectRequestFields(member)), file);
   const { projectId, nameZh, nameEn, owner, targetPlatforms, adapterOptions = {} } = model;
   if (typeof projectId !== 'string' || !/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u.test(projectId) || projectId.length > 48) {

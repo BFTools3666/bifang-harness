@@ -13,8 +13,10 @@ import { layerPath, readLayer } from './managed-layer.mjs';
 import { openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
 import { describeForm, formStages, resolveFormPhase } from './workflow-forms.mjs';
-import { addWorkspaceProject, createWorkspace } from './workspace-lifecycle.mjs';
+import { addWorkspaceProject, createWorkspace, createWorkspaceProjects } from './workspace-lifecycle.mjs';
+import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { renderUpgradePlan } from './project-adoption.mjs';
+import { expandCreationPath } from './project-creation-location.mjs';
 import { releaseStages } from './stage-runner.mjs';
 import { monorepoMember, workspaceAt } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
@@ -24,6 +26,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
 const multiple = { type: 'string', multiple: true };
 const choice = { select: multiple, selection: string };
+const workspaceMembers = { 'workspace-members': { type: 'boolean' } };
 const project = { root: string };
 const workspaceScope = { ...project, project: multiple };
 const rolePlan = { ...choice, ...workspaceScope, focus: multiple, role: string };
@@ -35,11 +38,11 @@ const commands = {
   select: { select: multiple, out: string },
   plan: rolePlan,
   load: rolePlan,
-  form: { ...workspaceScope, ...choice, phase: string, direction: multiple },
+  form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string, direction: multiple },
   version: { ...workspaceScope, expect: string, stage: string },
   validate: { 'check-map': { type: 'boolean' } },
-  create: { ...project, ...choice, request: string, apply: { type: 'boolean' } },
-  add: { ...project, ...choice, request: string, apply: { type: 'boolean' } },
+  create: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' }, 'empty-workspace': { type: 'boolean' } },
+  add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
   verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
   test: workspaceScope,
   push: { ...workspaceScope, remote: string, apply: string },
@@ -59,14 +62,16 @@ const help = `用法
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
   node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
-  node scripts/harness.mjs form <workspace|add|create|release|package> [--root <项目根> | --select <id> ... | --selection <文件>]
-  node scripts/harness.mjs form <add|create> --phase <base|capabilities|details|logo|review> [--select <id> ...]
+  node scripts/harness.mjs form <create|add|workspace|release|package> [--root <项目根>] [--select <id> ... | --selection <文件>]
+  node scripts/harness.mjs form <create|add> --phase <base|capabilities|details|logo|review> [--select <id> ...]
+  node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
   node scripts/harness.mjs form <add|create> --phase <direction|framework> [--direction <方向 ID> ...]
   node scripts/harness.mjs version --root <项目根> [--stage beta|release] [--expect <x.y.z>]
   node scripts/harness.mjs validate [--check-map]
-  node scripts/harness.mjs create --root <Workspace> [--request <Workspace JSON>] [--apply]
-  node scripts/harness.mjs add --root <Workspace> --request <子项目 JSON> --select <能力 ID> [--apply]
   node scripts/harness.mjs create --root <单项目根> --request <项目 JSON> --select <能力 ID> [--apply]
+  node scripts/harness.mjs add --root <Workspace> --request <子项目 JSON> --select <能力 ID> [--apply]
+  node scripts/harness.mjs <create|add> --workspace-members --root <Workspace> --request <项目 JSON> --select <能力 ID> ... [--apply]
+  node scripts/harness.mjs create --empty-workspace --root <Workspace> [--request <Workspace JSON>] [--apply]
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
@@ -162,6 +167,23 @@ async function run([command, ...args]) {
     options: { ...commands[command], 'packs-dir': string, 'cache-dir': string },
     allowPositionals: false,
   });
+  if (command === 'create') {
+    const hasSelection = values.select !== undefined || values.selection !== undefined;
+    if (values['empty-workspace'] && hasSelection) throw new Error('--empty-workspace 不能与 --select 或 --selection 同时使用');
+    if (values['empty-workspace'] && values['workspace-members']) throw new Error('--empty-workspace 与 --workspace-members 请选择一种');
+    if (!values['empty-workspace'] && !hasSelection) {
+      throw new Error('创建项目需要选择开发能力。用 form create --workspace-members 继续填写表单，基础信息收齐后读取 --phase capabilities。创建空 Workspace 请使用 --empty-workspace。');
+    }
+  }
+  if (command === 'form' && values['workspace-members'] && (!['create', 'add'].includes(stage) || values.project)) {
+    throw new Error('--workspace-members 仅用于创建或追加项目的表单，请直接指定 Workspace 目录');
+  }
+  if (command === 'form' && values['workspace-members'] && ['direction', 'framework'].includes(values.phase)) {
+    throw new Error('--workspace-members 请用 --phase capabilities 选择开发能力');
+  }
+  if (command === 'add' && values['workspace-members'] && values.select === undefined && values.selection === undefined) {
+    throw new Error('创建项目需要选择开发能力，请继续填写 form add --workspace-members');
+  }
   if ((command === 'create' || command === 'add') && !values.root?.trim()) {
     throw new Error('需要 --root <用户提供的保存目录>');
   }
@@ -225,12 +247,13 @@ async function runMonorepoOperation(command, workspace, targets, values) {
 }
 
 async function runSingle(command, values, stage) {
-  if (command === 'create' && values.selection === undefined && values.select === undefined) {
-    return json(createWorkspace({ values, harnessRoot: root }));
+  const members = values['workspace-members'];
+  if (command === 'create' && values['empty-workspace']) {
+    return json(await createWorkspace({ values, harnessRoot: root }));
   }
   if (command === 'form' && (stage === 'workspace' || ['base', 'capabilities', 'direction', 'framework'].includes(values.phase))) {
     const phase = resolveFormPhase(stage, values);
-    return json(await describeForm(stage, { selected: [], steps: [] }, { phase, direction: values.direction }));
+    return json(await describeForm(stage, { selected: [], steps: [] }, { phase, direction: values.direction, members }));
   }
   if (values.focus && !values.selection && !values.root) throw new Error('--focus 需要 --selection 或 --root');
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
@@ -238,8 +261,11 @@ async function runSingle(command, values, stage) {
       workspaceAt(projectRoot(values.root))) {
     throw new Error('请用 --project 指定本轮 Workspace 成员');
   }
-  const installed = installedLayer(command, values);
-  const projectForm = command === 'form' && values.root !== undefined && ['create', 'release', 'package'].includes(stage);
+  const creationFormRoot = command === 'form' && ['create', 'add'].includes(stage) && values.root !== undefined
+    ? projectRoot(expandCreationPath(values.root), stage === 'create') : undefined;
+  const installed = creationFormRoot === undefined ? installedLayer(command, values)
+    : stage === 'create' ? readLayer(creationFormRoot) : undefined;
+  const projectForm = command === 'form' && values.root !== undefined && ['release', 'package'].includes(stage);
   if ((command === 'version' || projectForm) && !installed) {
     throw new Error('该项目缺少受管选择');
   }
@@ -249,7 +275,7 @@ async function runSingle(command, values, stage) {
   const chosen = values.selection !== undefined ? readSelection(values.selection) : values.select ?? installed?.selection.selected;
   const phase = command === 'form' ? resolveFormPhase(stage, values, chosen) : undefined;
   if (phase === 'base') {
-    return json(await describeForm(stage, { selected: [], steps: [] }, { phase }));
+    return json(await describeForm(stage, { selected: [], steps: [] }, { phase, members }));
   }
   const catalog = commandCatalog(command, values, installed, chosen);
   if (command === 'map') {
@@ -269,7 +295,7 @@ async function runSingle(command, values, stage) {
     return json({ roles: catalog.roles.size, packs: catalog.packs.length, capabilities: catalog.capabilities.size, valid: true });
   }
   const lifecycle = { catalog, chosen, values, harnessRoot: root };
-  if (command === 'create') return json(await createProject({ ...lifecycle, chosen: chosen ?? [] }));
+  if (command === 'create') return json(await (members ? createWorkspaceProjects : createProject)({ ...lifecycle, chosen: chosen ?? [] }));
   if (command === 'add') return json(await addWorkspaceProject({ ...lifecycle, chosen: chosen ?? [] }));
   if (command === 'verify') return json(await (values.snapshot ? verificationSnapshot(lifecycle) : verifyProject(lifecycle)));
   if (command === 'test') return json(await testProject(lifecycle));
@@ -285,10 +311,11 @@ async function runSingle(command, values, stage) {
   }
   if (command === 'release') return json(await prepareRelease(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
-  const plan = planSelection(catalog, chosen ?? [], values.focus);
+  const plan = members ? planWorkspaceMembers(catalog, chosen ?? []) : planSelection(catalog, chosen ?? [], values.focus);
   if (command === 'form') {
-    const formRoot = installed && (values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root));
-    return json(await describeForm(stage, plan, { phase, direction: values.direction, root: formRoot }));
+    const formRoot = installed && (creationFormRoot ??
+      (values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root)));
+    return json(await describeForm(stage, plan, { phase, direction: values.direction, root: formRoot, members }));
   }
   if (command === 'version') {
     const expected = values.expect === undefined ? undefined : verifyReleaseVersion(values.expect);

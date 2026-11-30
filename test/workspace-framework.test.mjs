@@ -287,7 +287,7 @@ test('upgrading a legacy Workspace refreshes its launchers and registers a direc
 test('release binds a framework library fingerprint and ship detects source drift', t => {
   const temporary = fixture(t);
   const workspace = path.join(temporary, 'product_workspace');
-  run(workspace, 'create', '--apply');
+  run(workspace, 'create', '--empty-workspace', '--apply');
   const request = write(temporary, 'web.json', {
     projectId: 'web_product', nameZh: '共享库测试', nameEn: 'Framework fixture',
     owner: 'Fixture', purpose: '覆盖共享库交付', targetPlatforms: ['web'],

@@ -104,23 +104,23 @@ node scripts/harness.mjs upgrade --root /path/to/project
 
 新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展和服务各有自己的子目录、依赖和版本，能力选择以成员的 `.harness/bifang/capabilities.json` 为准。
 
-子项目和 `framework/` 库统一按 `{项目名}-{类型}-{其他附加}` 命名。每套 Workspace 使用自己的下游项目英文名对应的目录名作为前缀。类型取实际宿主或库类型，附加部分用来标明用途。例如，`quick-start` 可以有 `quick-start-tauri-desktop` 和 `framework/quick-start-node-rules`，`billing-suite` 可以有 `billing-suite-go-server-api`。创建表单的 `projectId` 使用对应的 `snake_case` 形式。
+创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri` 或 `_extension`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `bifang-demo`。
 
-新建 Workspace、独立项目或子项目时，名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。再单独收集用户指定的保存位置。每轮只问一个适用且尚未确认的问题。
+用户说「创建项目」时从 `form create --workspace-members` 开始，新建包含所选成员的 Workspace。用户指定已有下游 Workspace，或继续之前已为同一请求创建 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。仅在用户明确要求创建空 Workspace 时使用 `form workspace`。名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。再单独收集用户指定的保存位置。每轮只问一个适用且尚未确认的问题。
 
-三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 或独立项目时，填写已有项目之外的最终目录。如果用户只给了上级目录，把建议的英文目录名接在该目录下，预览完整路径供其确认。独立项目的目录名须与 `projectId` 一致。追加子项目时，填写用户指定的已有下游 Workspace 目录，最终落在其 `<projectId>` 子目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
+三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 时，填写已有项目之外的最终目录。如果用户只给了上级目录，把建议的目录名接在该目录下。追加子项目时，填写用户指定的已有下游 Workspace 根目录。在最终汇总中展示 Workspace 和各端的实际目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
 
-创建空 Workspace 时，用 `form workspace` 确认名称和保存位置。根据英文名建议小写、以连字符分隔的最终目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，再用 `create --root /path/to/bifang-test-project --request /path/to/workspace.json` 预览并核对名称和实际路径。命令行省略展示名时，默认取目录名。
+创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展和 Go 后端服务，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
 
-创建独立项目用 `form create`，在已有 Workspace 内追加子项目用 `form add`。根据英文名拟定标识，沿用用户已提供的有效标识。用户只提供一种语言的展示名时，由助手补译，在最终汇总中核对双语名称和标识。确认身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展和 Go 后端服务，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包、能力 ID 和适用的冲突约束。
+选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，补齐本次创建所用的共同用途、可选的需求与验收条件和各端配置。选了 NSH 时继续选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建。
 
-选择完成后读取所选端的详细表单，再补齐成员用途、可选的需求与验收条件以及各端配置。选了 NSH 时继续选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 在同一项目中互斥，两者都需要时可各建一个 Workspace 成员。
+创建空 Workspace 时，用 `form workspace` 确认名称和保存位置。根据英文名建议小写连字符目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，用 `create --empty-workspace --root /path/to/bifang-test-project --request /path/to/workspace.json` 核对路径，以「创建空 Workspace」为标题展示双语名称和实际路径。确认后沿用其余参数并加 `--apply`。命令行省略展示名时，默认取目录名。
 
 ### 创建一个服务
 
 ```sh
-node scripts/harness.mjs form add
-node scripts/harness.mjs form add --phase capabilities
+node scripts/harness.mjs form add --workspace-members
+node scripts/harness.mjs form add --workspace-members --phase capabilities
 node scripts/harness.mjs packs sync --pack go-server
 ```
 
@@ -128,23 +128,23 @@ node scripts/harness.mjs packs sync --pack go-server
 
 ```sh
 node scripts/harness.mjs load --select go-server.adapter --cache-dir "$pack_cache"
-node scripts/harness.mjs form add --select go-server.adapter --cache-dir "$pack_cache"
-node scripts/harness.mjs form add --phase logo --select go-server.adapter --cache-dir "$pack_cache"
-node scripts/harness.mjs form add --phase review --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --workspace-members --phase details --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --workspace-members --phase logo --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --workspace-members --phase review --select go-server.adapter --cache-dir "$pack_cache"
 ```
 
 按汇总表单生成创建请求。例如，将以下内容保存到项目目标目录之外的 `/path/to/billing_api.json`。平台和适配参数沿用已确认的详细表单答案，`logoMaster` 指向已确认的 PNG 母版。
 
 ```json
 {
-  "projectId": "quick_start_go_server_billing",
+  "projectId": "quick_start_billing",
   "nameZh": "账单服务",
   "nameEn": "Billing API",
   "owner": "Sample Team",
   "purpose": "负责账单和对账业务",
   "requirements": "提供账单查询和对账汇总 API。",
   "frameworks": ["go-server.adapter"],
-  "targetPlatforms": ["server"],
+  "adapterPlatforms": { "go-server": ["server"] },
   "adapterOptions": {
     "go-server": {
       "serverDatabase": "sqlite",
@@ -159,44 +159,64 @@ node scripts/harness.mjs form add --phase review --select go-server.adapter --ca
 }
 ```
 
-运行 `add` 预览并展示完整信息和实际创建路径。用户确认后，把预览返回的 `workspace` 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。创建 Workspace 或独立项目则执行 `create`，应用时使用其预览返回的 `root`。
+运行 `add --workspace-members` 核对请求。以「创建项目」为标题向用户展示完整信息和实际创建路径，包括 `quick_start_billing_server/`。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。执行后核对成员目录、Go 入口和 `workspace.json` 的成员登记。
 
 ```sh
-node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/billing_api.json \
+node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --request /path/to/billing_api.json \
   --select go-server.adapter --cache-dir "$pack_cache"
 ```
 
-### 同时创建桌面、Web 和后端
+### 同时创建 NSH、Web 和后端
 
-在开发能力表单中一次选中 Tauri 桌面应用、React Web 和 Go 后端服务。用同一组能力选择读取详情、准备一个 Logo 并汇总为一份创建请求。
-
-```sh
-node scripts/harness.mjs form create --phase capabilities
-node scripts/harness.mjs packs sync --pack tauri --pack react-web --pack go-server
-```
-
-将返回的 `cache` 路径赋给 `pack_cache`，合并各方案的能力选择。下面是加载 Skill 和读取详情的命令，Logo、汇总和最终预览也沿用这组能力和缓存。
+从基础表单确认名称、位置和负责人。接着在开发能力表单中一次选中 NSH 全端应用、React Web 和 Go 后端服务。用同一组能力选择读取详情、准备一个 Logo 并汇总为一份创建请求。
 
 ```sh
-node scripts/harness.mjs load --cache-dir "$pack_cache" \
-  --select tauri.adapter --select react-web.adapter --select go-server.adapter
-node scripts/harness.mjs form create --cache-dir "$pack_cache" \
-  --select tauri.adapter --select react-web.adapter --select go-server.adapter
+node scripts/harness.mjs form create --workspace-members
+node scripts/harness.mjs form create --workspace-members --phase capabilities
+node scripts/harness.mjs packs sync --pack nsh --pack react-web --pack go-server
 ```
 
-最终请求的 `frameworks` 填写 `["tauri.adapter", "react-web.adapter", "go-server.adapter"]`，`targetPlatforms` 合并各端已确认的平台，例如 `["macos", "web", "server"]`。在 `adapterOptions` 里用包 ID 分别记录各端设置。`frameworks` 须与本次能力选择实际启用的项目适配器一致。已有单框架请求可沿用 `framework`。
+将返回的 `cache` 路径赋给 `pack_cache`。按成员分别加载 Skill，使用完整选择读取详细表单。选定 NSH 目标后，将相应能力补进后续调用。例如，下面的创建命令选择了 NSH 桌面目标。
 
-框架组合遵循候选给出的互斥关系。需要同时包含 Tauri 和 NSH 时，可将它们分别创建为 Workspace 的子项目。NSH 的托盘由其详细表单提供。开机启动可在该表单记录为需求，供后续接入。应用、升级及打包以实际成员目录为运行边界。
+```sh
+node scripts/harness.mjs load --cache-dir "$pack_cache" --select nsh.adapter
+node scripts/harness.mjs load --cache-dir "$pack_cache" --select react-web.adapter
+node scripts/harness.mjs load --cache-dir "$pack_cache" --select go-server.adapter
+node scripts/harness.mjs form create --workspace-members --phase details --cache-dir "$pack_cache" \
+  --select nsh.adapter --select react-web.adapter --select go-server.adapter
+```
+
+`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `bifang_demo`，`frameworks` 填写 `["nsh.adapter", "react-web.adapter", "go-server.adapter"]`。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。填写共同的 `purpose`，在 `adapterOptions` 中按包 ID 分别记录各端设置。Web 若选用本次创建的后端，使用所确认的 Go 服务开发地址。
+
+将创建请求存到目标目录之外，用以下命令核对请求和实际目录。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其他参数并加 `--apply`。
+
+```sh
+node scripts/harness.mjs create --workspace-members --root /path/to/bifang-demo \
+  --request /path/to/bifang_demo.json --cache-dir "$pack_cache" \
+  --select nsh.adapter --select nsh.desktop --select react-web.adapter --select go-server.adapter
+```
+
+创建后，NSH、Go 和 React Web 各自作为根级成员登记。Go 的 `go.mod` 和 React Web 的 `package.json` 位于各自的成员目录根。升级与打包从所选成员进入。
+
+```text
+bifang-demo/
+├── bifang_demo_nsh/
+├── bifang_demo_server/
+├── bifang_demo_web/
+├── framework/
+│   └── bifang_demo_domain/
+└── workspace.json
+```
 
 ### 选择本轮项目
 
 ```sh
 node scripts/harness.mjs scope --root /path/to/quick-start \
-  --project quick_start_go_server_billing --project quick_start_react_web_portal
+  --project quick_start_billing_server --project quick_start_portal_web
 node scripts/harness.mjs load --root /path/to/quick-start --role developer \
-  --project quick_start_go_server_billing --project quick_start_react_web_portal
+  --project quick_start_billing_server --project quick_start_portal_web
 node scripts/harness.mjs test --root /path/to/quick-start \
-  --project quick_start_go_server_billing --project quick_start_react_web_portal
+  --project quick_start_billing_server --project quick_start_portal_web
 ```
 
 涉及共享库时，将实际受影响的消费方列入本轮。用同一组项目 ID 生成 Plan、ADR 和 ChangeLog。记录保存在 Workspace 根 `docs/work_plan/`、`docs/adr/` 和 `docs/changelog/` 下。每个成员的双语发版记录由 `release` 生成。 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md)
@@ -205,17 +225,17 @@ node scripts/harness.mjs test --root /path/to/quick-start \
 
 ```sh
 pnpm run projects
-pnpm run dev quick_start_go_server_billing
+pnpm run dev quick_start_billing_server
 pnpm run debug quick_start_nsh_desktop
 pnpm run dev quick_start_tauri_desktop
-pnpm run test quick_start_go_server_billing
+pnpm run test quick_start_billing_server
 ```
 
 单个子项目有多个开发入口时，通过 `pnpm run projects` 查看入口 ID，再传入 `pnpm run dev <项目 ID> <入口 ID>`。`debug` 沿用该端开发命令并提供 Rust 和 Go 的调试栈输出。各子项目按自身清单准备依赖。并行启动使用各项目的开发端口，例如在支持 POSIX 环境变量赋值的终端运行 `APP_SERVER_PORT=8081 pnpm run dev quick_start_go_server_infra`。
 
 ### framework 业务库
 
-各端把领域模型、业务规则、用例、计算逻辑和对应测试放入 `framework/<库名>/`，应用成员实现界面、HTTP、IPC 及平台接线。单项目使用的业务核心也放在这里。共享库使用自己的清单，多个子项目可直接使用同一版本的源码。
+各端把领域模型、业务规则、用例、计算逻辑和对应测试放入 `framework/<库名>/`，应用成员实现界面、HTTP、IPC 及平台接线。单项目使用的业务核心也放在这里。独立维护的业务库沿用 `{项目名}-{类型}-{其他附加}` 命名，例如 `quick-start-rust-rules`。共享库使用自己的清单，多个子项目可直接使用同一版本的源码。
 
 以声明该依赖的文件所在目录为基准计算相对路径。下面的例子假设清单位于 Workspace 的直接子项目内。
 
@@ -225,22 +245,23 @@ pnpm run test quick_start_go_server_billing
 | `Cargo.toml` | `quick-start-rust-rules = { path = "../framework/quick-start-rust-rules" }` |
 | `go.mod` | `require example.test/quick-start-go-rules v0.0.0` 与 `replace example.test/quick-start-go-rules => ../framework/quick-start-go-rules` |
 
-Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。桌面模板的产品 Core API 引用根 `framework/` 的 Rust 实现和单元测试。
+Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将业务实现和单元测试放入根 `framework/`，NSH 成员内的 Core 只通过相对 Cargo 依赖重新导出这些接口。
 
 ## 下游生命周期
 
 | 命令 | 处理结果 |
 | --- | --- |
-| `form workspace` | 读取 Workspace 的名称和保存目录字段 |
-| `form create [--phase <阶段>] [--select <能力 ID>]` | 读取独立项目的基础、开发能力、详情、Logo 或汇总表单 |
-| `form add [--phase <阶段>] [--select <能力 ID>]` | 读取追加成员的对应表单 |
+| `form workspace` | 读取空 Workspace 的名称和保存目录字段 |
+| `form create --workspace-members [--phase <阶段>] [--select <能力 ID>]` | 读取新建 Workspace 与其成员的基础、开发能力、详情、Logo 或汇总表单 |
+| `form add --workspace-members [--phase <阶段>] [--select <能力 ID>]` | 读取向已有 Workspace 追加根级成员的对应表单 |
 | `scope --root <Workspace> --project <ID>` | 确认本轮一个或多个项目 |
 | `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON>` | 为本轮项目预览工程记录，加 `--apply` 创建 |
 | `form release --root <项目根>` | 读取发布阶段、门禁选择、后续动作及适用的 `ship` 目标 |
 | `form package --root <项目根>` | 读取已选端的打包目标和核对项 |
-| `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取指定发布阶段的实际版本，检查组合项目一致性 |
-| `create --root <外部 Workspace 目录>` | 预览 Workspace。确认后加 `--apply` 创建 |
-| `add --root <外部已有 Workspace> --request <子项目.json> --selection <能力.json>` | 预览新成员。确认后加 `--apply` 创建并登记 |
+| `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本，核对成员内各适配器的版本 |
+| `create --workspace-members --root <外部 Workspace 目录> --request <项目.json> --selection <能力.json>` | 核对 Workspace 与各成员的路径和设置。确认后加 `--apply` 创建 Workspace 并登记成员 |
+| `create --empty-workspace --root <外部 Workspace 目录>` | 核对空 Workspace 的路径。确认后加 `--apply` 创建 |
+| `add --workspace-members --root <外部已有 Workspace> --request <项目.json> --selection <能力.json>` | 核对各根级成员的路径和设置。确认后加 `--apply` 创建并登记成员 |
 | `verify --root <项目根>` | 检查受管层、所选适配器和共享库路径。初始化收尾前可加 `--snapshot` 取得源码摘要 |
 | `finalize --root <Workspace> --project <ID> [--evidence <证据.json>]` | 在根仓库提交所选成员的初始化基线。使用 `--apply <sha256>` 应用，可附已有证据 |
 | `test --root <项目根>` | 执行各适配器单元测试，每条已登记的单元测试命令须报告非空通过结果 |
@@ -249,7 +270,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `release --root <项目根> --request <发布.json>` | 冻结源码、版本、双语更新日志、门禁选择和后续动作，创建本地标签 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选打包或推送。打包由运维调用对应端的能力 |
 
-`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。选择的框架决定 `targetPlatforms`、附加能力及 `adapterOptions`。已有请求文件可继续用于 `add` 或 `create`。创建独立项目时，项目根末段须与 ID 一致。
+`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。已有使用单项目请求的脚本可沿用原 `create` 或 `add` 参数和 `targetPlatforms`。原独立项目调用的 `--root` 末段须与项目 ID 一致。
 
 Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。首次推送分支或变更涉及根级文件时，选择所有登记成员。发布和打包每次选一个成员。Monorepo 的标签和发布渠道使用成员 ID 前缀，例如 `portal/v1.0.0-20261130` 与 `portal/release`。受管层位于成员的 `.harness/bifang/`，从 `SKILLS.md` 打开角色和适用能力。
 
@@ -291,13 +312,17 @@ Markdown 与默认 JSON 使用同一个 Plan 摘要。摘要绑定迁移路径�
 
 可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`go-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。前端使用 Node.js 24 或更新版本，各自持有 `package.json` 和锁文件。服务使用 Go 1.26 或更新版本。
 
+例如，向已有 Workspace 追加 Web 和 Go 时，用 `packs sync --pack react-web --pack go-server` 同步对应能力包，把返回的 `cache` 路径赋给 `pack_cache`。
+
 ```sh
-node scripts/harness.mjs plan --select react-web.adapter --select go-server.adapter
-node scripts/harness.mjs add --root /path/to/product_workspace --request /path/to/sample_app.json \
+node scripts/harness.mjs form add --workspace-members --phase details --cache-dir "$pack_cache" \
+  --select react-web.adapter --select go-server.adapter
+node scripts/harness.mjs add --workspace-members --root /path/to/product_workspace \
+  --request /path/to/sample_app.json --cache-dir "$pack_cache" \
   --select react-web.adapter --select go-server.adapter
 ```
 
-Harness 按请求中的项目 ID 创建目录。扩展在 `targetPlatforms` 选择 `extension` 启用双目标，或列出 `chrome-mv3`、`firefox-mv2` 中需要的目标。
+Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `adapterPlatforms` 的 `plasmo-extension` 数组中选择 `extension` 启用双目标，也可分别填写需要的 `chrome-mv3` 或 `firefox-mv2`。核对请求和实际路径后，沿用 `add` 参数并加 `--apply` 创建。
 
 ```json
 {
@@ -306,17 +331,22 @@ Harness 按请求中的项目 ID 创建目录。扩展在 `targetPlatforms` 选�
   "nameEn": "Sample App",
   "owner": "Sample Team",
   "purpose": "提供由本地服务支持的 Web 应用",
-  "targetPlatforms": ["web", "server"],
+  "frameworks": ["react-web.adapter", "go-server.adapter"],
+  "adapterPlatforms": {
+    "react-web": ["web"],
+    "go-server": ["server"]
+  },
   "adapterOptions": {
     "react-web": { "serverMode": "create" },
     "go-server": { "serverDatabase": "sqlite" }
-  }
+  },
+  "logoMaster": "/path/to/sample-app-logo.png"
 }
 ```
 
 前端服务模式为 `none`、`existing` 或 `create`。同选 Go Server 时默认接入本项目服务，开发地址为 `http://127.0.0.1:8080`，也可显式覆盖。独立前端默认纯本地。联机前端使用 `devBaseUrl`、`testBaseUrl`、`betaBaseUrl` 和 `releaseBaseUrl` 写入对应阶段的公开配置。已有服务的创建请求须提供 `devBaseUrl`，旧字段 `developmentBaseUrl` 仍可读取。更多参数见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
 
-Harness 的 `version`、`release` 和 `ship` 使用同一套版本读取。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。组合项目的所有版本须一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
+Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。旧布局中登记为同一个成员的多个适配器须保持版本一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
 
 新建 Go 成员通过 `node scripts/harness-release.mjs` 预览配置、读取版本和生成发布包。脚本使用 Go 成员的配置规则与构建工具。已有成员的原发布入口可以继续由 Harness 调用。
 
@@ -375,7 +405,7 @@ node scripts/harness.mjs load --role operations --selection /path/to/project/.ha
 
 适配器声明 `projectEntry: true`、`hooks.initialize`、`hooks.check` 和相对 Skill 的 `creationForm`，提供该框架的目标、选项和待确认需求。`check` 核对实际接线，并可返回 `workspace` 和 `unit`，由 Harness 登记启动与单元测试入口。可用 `hooks.detect` 从既有配置识别适配能力，接入时由 Harness 收集扫描证据并调用 `check` 复核。旧能力包沿用原有入口。
 
-创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记必须填写品牌资料的能力。规则在创建预览时校验。
+创建表单可以在同目录提供规则文件，例如在 `creation-form.json` 旁放置 `creation-form-rules.json`。用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，用 `requireBrandSupportFor` 登记必须填写品牌资料的能力。Harness 在核对创建请求时校验这些规则。
 
 版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。可在 `ship` 返回的路由中声明制品路径，或从同一模块导出 `collectArtifacts({ route, stdout, stderr })`，在命令成功后同步返回实际制品路径数组。`ship` 将这些路径写入执行结果的 `artifacts`，供运维收集与 E2E 核对。初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 

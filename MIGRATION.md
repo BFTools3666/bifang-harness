@@ -23,7 +23,7 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 | Plasmo、Chrome MV3、Firefox MV2、扩展存储、兼容审查和 ZIP | [bifang-skills-for-plasmo-extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension) |
 | Go、Gin、基础设施选型、GraphQL、持久化、测试与交付 | [bifang-skills-for-go-server](https://github.com/BFTools3666/bifang-skills-for-go-server) |
 
-三个适配器各自可创建，也可在同一项目组合。需求、根目录策略、受管层和源码发布使用同一套 Harness 流程；宿主模板和构建打包由包内接线负责。旧模板的业务组合按当前项目的领域需求单独接入。源快照与选型范围见各包 README。
+这些适配器可分别创建为同一 Workspace 的根级成员。需求、目录约定、受管层和源码发布使用同一套 Harness 流程。宿主模板和构建打包由包内接线负责。旧模板的业务组合按当前项目的领域需求单独接入。源快照与选型范围见各包 README。
 
 按需初始化、下游工程层升级、源码发布及后续交付已接到 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)。创建按选择组装，已有项目通过 `upgrade --select` 追加 Skill。升级应用后会复核受管清单与接线。已有选择中的 `git.*` 和 `ui.*` ID 可继续读取。此前未选 Git 的项目可通过 `upgrade` 补齐受管 Git Skill。双语更新日志继续使用继承的 schema 2 校验。
 
@@ -32,6 +32,10 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 独立项目用 `upgrade --adopt` 生成接入 Plan，已受管项目用 `upgrade`。独立项目以原路径作为 Workspace 入口，原项目和 Git 随目录下移。核对扫描出的适配器配置、业务库拆分、依赖相对路径及测试后，按确认的摘要应用，在成员的 `.harness/bifang/SKILLS.md` 打开能力入口。已有 Workspace 的成员按所在目录登记或升级。
 
 新建 Workspace 采用根 Git 的 Monorepo，可选择一个或多个成员执行日常变更。存量接入保留已有 Git 布局。创建先读取 Harness 通用表单，再读取框架随包提供的 `creationForm`。Tauri、NSH 等适配器保留实际接线和宿主配置，由 Harness 分发 Logo 和品牌资料，统一维护工程记录、发布元数据及 Git。各端的打包指南和表单随适配器装入下游。
+
+创建空 Workspace 的调用须传入 `create --empty-workspace --root <目录>`。新建含成员的 Workspace 时，用 `form create --workspace-members` 收集所选能力，再将选择与请求传给 `create --workspace-members`。向已有 Workspace 创建根级成员时，使用 `form add --workspace-members` 和 `add --workspace-members`。沿用 `create` 或 `add` 的原参数仍可执行既有单项目请求。
+
+`--workspace-members` 表单通过 `adapterPlatforms` 按包 ID 指定每个成员的平台。此前只传 `targetPlatforms` 的批量请求仍可执行，各成员会使用其中适用于自己的平台。需要为两种支持同一平台的适配器分别指定平台时，改用 `adapterPlatforms`。同时传入两个字段时，`targetPlatforms` 须与 `adapterPlatforms` 中的平台合集一致。
 
 ## 将已有项目选择带入新入口
 
