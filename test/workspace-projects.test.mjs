@@ -101,6 +101,7 @@ test('Workspace creation preserves bilingual names under an English directory', 
 test('Workspace creation preserves files added to a previously empty target before installation', async t => {
   const { scratch, root, inventory } = fixture(t);
   const harnessRoot = path.dirname(path.dirname(engineFile));
+  const catalog = testCatalog();
   const concurrent = path.join(root, 'concurrent.txt');
   fs.mkdirSync(root);
   const removeDirectory = fs.rmdirSync;
@@ -109,7 +110,8 @@ test('Workspace creation preserves files added to a previously empty target befo
     return removeDirectory(directory, ...args);
   };
   try {
-    await assert.rejects(createWorkspace({ values: { root, apply: true }, harnessRoot }));
+    await assert.rejects(createWorkspace({ values: { root, apply: true }, harnessRoot, catalog }),
+      { syscall: 'rmdir', path: root });
   } finally {
     fs.rmdirSync = removeDirectory;
   }

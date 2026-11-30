@@ -86,7 +86,8 @@ export function workspaceFiles(manifest) {
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
     '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。' +
     (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
-    'Plan、ADR 和 ChangeLog 用 Harness `record` 记录，附上本轮项目 ID。\n\n' +
+    'Plan、ADR 和 ChangeLog 用 Harness `record` 记录，附上本轮项目 ID。' +
+    '同 Workspace 共用服务端地址（`dev`/`test`/`beta`/`release`）记录在 `workspace.json` 的 `backend.baseUrls`，只需配置一次，新增端默认直接沿用；更新或同步阶段地址用 Harness `backend --root <Workspace> --stage <阶段> --url <地址> --apply`。\n\n' +
     '用户指定在此 Workspace 创建项目时，读取 Harness 的 `form add --workspace-members --root <Workspace>`，' +
     '复用已确认的名称和保存位置，继续询问负责人。基础信息收齐后用 `--phase capabilities` 展示开发能力，' +
     '收齐所选端的详细表单和 Logo 后，以「创建项目」展示确认信息及实际目录。' +

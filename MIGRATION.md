@@ -11,7 +11,9 @@
 | Rust CLI 的接口、样板、MCP stdio 工具合同 | 暂停加载，源码见 [deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) |
 | Mantine 桌面列表与表格样板、指南和测试 | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) 的 `tauri.list-view` |
 | 跨框架 UI 标准、应用身份、Logo 与图标生成、品牌资料 | Harness 内置的 `ui.*` |
-| Git 本地身份、提交模板与发布操作 | Harness 内置的 `git.*` |
+| Git 本地身份、提交模板、主分支保护与推送建 PR | [bifang-skills-for-git](https://github.com/BFTools3666/bifang-skills-for-git) 提供 `git.commits`、`git.release` |
+| 产品版本与组合项目一致性 | [bifang-skills-for-version](https://github.com/BFTools3666/bifang-skills-for-version) 提供 `version.project` |
+| 源码发布、双语更新日志及后续交付 | [bifang-skills-for-release](https://github.com/BFTools3666/bifang-skills-for-release) 提供 `release.workflow` |
 | Workspace 项目范围、Plan、ADR、ChangeLog 和评审交接 | Harness 内置的 `workflow.workspace`、`workflow.records` 与六个角色 |
 
 Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提交](https://github.com/BFTools3666/bifang-web-extension-harness-template/tree/ba9f7d1be6b33c6f6b80e172f24cd6b3ae8114c1)。
@@ -25,7 +27,9 @@ Web、扩展与 Go 服务来自 [Web / Extension Harness 模板的 ba9f7d1 提�
 
 这些适配器可分别创建为同一 Workspace 的根级成员。需求、目录约定、受管层和源码发布使用同一套 Harness 流程。宿主模板和构建打包由包内接线负责。旧模板的业务组合按当前项目的领域需求单独接入。源快照与选型范围见各包 README。
 
-按需初始化、下游工程层升级、源码发布及后续交付已接到 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)。创建按选择组装，已有项目通过 `upgrade --select` 追加 Skill。升级应用后会复核受管清单与接线。已有选择中的 `git.*` 和 `ui.*` ID 可继续读取。此前未选 Git 的项目可通过 `upgrade` 补齐受管 Git Skill。双语更新日志继续使用继承的 schema 2 校验。
+按需初始化、下游工程层升级、源码发布及后续交付已接到 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)。`git`、`version`、`release` 三个能力包均已登记远端 GitHub 仓库并作为强制内置能力随适配器自动启用，不再保留拆分前的内置兜底与历史兼容层。双语更新日志继续使用 schema 2 校验。
+
+需要升级受管层时，先用 `packs sync --root <项目根>` 同步所选能力包，再用返回的缓存目录运行 `upgrade --root <项目根>` 预览并按确认的摘要应用（本地联调时可传 `--packs-dir <共同父目录>`）。Workspace 成员从 Workspace 根用 `--project <ID>` 指定。
 
 已有选择中的 `react-web.http-service`、`react-web.api-contract`、`react-web.api-documentation`、`react-web.i18n`、`react-web.auth-session`、`react-web.access-control`、`react-web.write-recovery` 和 `react-web.event-stream` 会解析为对应的 `react.*` 能力。已有项目可直接预览 `upgrade`，升级受管层时安装共用 Skill 和本地引用。
 

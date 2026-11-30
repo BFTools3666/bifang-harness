@@ -4,10 +4,12 @@ import { pathToFileURL } from 'node:url';
 import { assertFields, assertIds, readExternalPackIndex, readJson } from './catalog.mjs';
 import { skillResourceFor } from './lifecycle-io.mjs';
 import { verifyReleaseVersion } from './project-version.mjs';
-import { validateReleaseEntry } from './release-notes.mjs';
+import { loadReleaseComponent } from './release-capability.mjs';
 import { readReleaseGates } from './project-gates.mjs';
 import { releaseStages } from './stage-runner.mjs';
 import { describeAdapterCreationForm } from './shared-creation-fields.mjs';
+import { inspectWorkspaceBackend, validateServiceUrls } from './workspace-backend.mjs';
+import { parentWorkspace } from './workspace-layout.mjs';
 import { logoCandidateIds } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
 const projectNameQuestion = '您要创建的项目名称叫什么？';
@@ -101,6 +103,8 @@ function projectRequestFields(member, members = false) {
     { id: 'frameworks', label: '本次创建的框架 ID', type: 'list', required: false },
     { id: 'targetPlatforms', label: '目标平台', type: 'list', required: true },
     { id: 'adapterOptions', label: '各能力包的适配参数', type: 'object', required: false },
+    { id: 'serviceUrls', label: 'Workspace 共用服务地址', type: 'object', required: false,
+      help: '可选，按 dev/test/beta/release 一次配置同工作空间各端共用的服务地址；未提供时自动沿用 Workspace 已有配置或同批已填地址。' },
     logoCandidatesField, logoField, brandSupportField];
 }
 
@@ -129,45 +133,6 @@ export function resolveFormPhase(stage, { phase, direction }, chosen) {
   }
   return current;
 }
-const releaseActions = [
-  { value: 'none', label: '仅完成本地源码发布', fields: [] },
-  { value: 'package', label: '调用已登记的打包入口', fields: ['capability', 'target'] },
-  { value: 'push', label: '推送到已配置且明确选择的远端', fields: ['remote'] },
-];
-const gateDecisionFields = [
-  { id: 'enabled', type: 'boolean', required: true },
-  { id: 'reason', type: 'string', required: false, help: '省略时不要传空字符串。' },
-  { id: 'risk', type: 'string', required: false, help: '省略时不要传空字符串。' },
-];
-const bilingualNoteItemFields = [
-  { id: 'zh-CN', label: '简体中文条目', type: 'string', required: true },
-  { id: 'en-US', label: '英文条目', type: 'string', required: true },
-];
-const releaseFields = [
-  { id: 'branch', label: '源码发布分支', type: 'string', required: true,
-    help: '须为干净的已提交源码分支，且不能与 beta/release 渠道分支同名。' },
-  { id: 'channel', label: '发布阶段', type: 'choice', options: releaseStages, required: true },
-  { id: 'version', label: '项目实际版本', type: 'string', required: true,
-    help: '使用 x.y.z（minor/patch 为 0..99），须先与项目配置及版本镜像对齐。' },
-  { id: 'date', label: '发布日期', type: 'date', required: true, help: '使用 YYYY-MM-DD 格式。' },
-  { id: 'notes', label: '双语更新日志', type: 'object', required: true,
-    help: 'featureOptimizations 与 bugFixes 合计至少 1 条、各自最多 10 条，每条包含 zh-CN 与 en-US。',
-    fields: [
-      { id: 'featureOptimizations', label: '功能与优化', type: 'list', required: false, itemFields: bilingualNoteItemFields },
-      { id: 'bugFixes', label: '问题修复', type: 'list', required: false, itemFields: bilingualNoteItemFields },
-    ] },
-  { id: 'gates', label: '本次发布门禁', type: 'object', required: true,
-    help: 'e2e 与 semanticReview 须分别确认；semanticReview.enabled 为 false 时不要传 evidence 字段。',
-    choices: [
-      { id: 'e2e', label: '端到端验收（E2E）', type: 'object', required: true, fields: gateDecisionFields },
-      { id: 'semanticReview', label: '语义审查', type: 'object', required: true, fields: [...gateDecisionFields,
-        { id: 'evidence', type: 'object', requiredWhen: { enabled: true }, fields: ['file', 'sha256', 'sourceHead', 'summary'],
-          help: 'file 须为绝对路径，sha256 与文件内容一致，sourceHead 须匹配当前源码提交。' }] },
-    ] },
-  { id: 'after', label: '发布后动作', type: 'object', actionField: 'action', actions: releaseActions, required: true,
-    help: '以 action 指定动作值，并按所选动作附带对应的 fields。' },
-];
-
 const fieldIds = fields => fields.map(field => field.id);
 const adapterPacks = plan => [...new Set(plan.steps.filter(step => step.hooks.initialize).map(step => step.pack))];
 const creationAdapters = steps => [...steps].filter(step => step.projectEntry && step.hooks.initialize && step.hooks.check);
@@ -207,7 +172,12 @@ async function projectPackageForm(step, plan, root) {
   return { ...form, targets: form.targets.filter(target => enabled.has(target.value)) };
 }
 
-export async function describeForm(stage, plan, { phase, direction, root, members } = {}) {
+function publicWorkspaceBackend(info) {
+  if (!info || (!info.hasServer && !Object.keys(info.baseUrls).length)) return undefined;
+  return { member: info.member, baseUrls: info.baseUrls, sources: info.sources };
+}
+
+export async function describeForm(stage, plan, { phase, direction, root, workspaceRoot, members, catalog } = {}) {
   const header = {
     schemaVersion: 1,
     stage,
@@ -235,23 +205,29 @@ export async function describeForm(stage, plan, { phase, direction, root, member
       '将展示名和英文名分别写入请求的 name 和 nameEn，使用 create --empty-workspace 校验请求，确认时展示这两个名称及实际保存目录。';
     return { ...header, fields: [workspaceName, rootField], request: { fields: workspaceFields, option: '--request' } };
   }
-  if (phase) return describeCreationForm(header, plan, phase, direction, members);
+  if (phase) return describeCreationForm(header, plan, phase, direction, members, workspaceRoot);
   const forms = (await Promise.all(plan.steps.filter(step => step.packageForm)
     .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
     .filter(form => form.targets.length);
+  const workspace = root ? parentWorkspace(root) : null;
+  const workspaceBackend = publicWorkspaceBackend(workspace ? inspectWorkspaceBackend(workspace.root) : null);
+  if (workspaceBackend) {
+    header.interaction.instructions += ' 同一 Workspace 的服务地址（dev/test/beta/release）只需配置一次；对应阶段已配置时默认直接沿用，不再重复询问，除非用户要求更换。首次配置或更换阶段地址可用 backend --root <Workspace> --stage <阶段> --url <地址> --apply 一次同步到所有接入端。';
+  }
   if (stage === 'package') {
     header.interaction.instructions += ' 先确定本次成员和端包提供的交付目标，再核对共用确认项与该目标的端侧检查。';
-    return { ...header, confirmations: packageConfirmations, forms };
+    return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), confirmations: packageConfirmations, forms };
   }
   const packageTargets = forms.map(form => ({ capability: form.capability, targets: shipTargets(form) }))
     .filter(form => form.targets.length);
-  const fields = releaseFields.map(field => field.id === 'after' && !packageTargets.length
-    ? { ...field, actions: releaseActions.filter(action => action.value !== 'package') } : field);
-  return { ...header, fields, packageTargets };
+  const { describeReleaseFields } = await loadReleaseComponent(catalog, 'scripts/release-forms.mjs');
+  const fields = describeReleaseFields({ releaseStages, hasPackageTargets: packageTargets.length > 0 });
+  return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), fields, packageTargets };
 }
 
-function describeCreationForm(header, plan, phase, direction, members) {
+function describeCreationForm(header, plan, phase, direction, members, workspaceRoot) {
   const adding = header.stage === 'add';
+  const sourceInstructions = '将所选项的 pack 去重后重复传入 packs sync --pack，再使用返回的 cache 路径。';
   const member = adding || members;
   const instructions = (text) => { header.interaction.instructions += ' ' + text; };
   const result = { ...header, phase, fields: [], adapterPacks: [], forms: [] };
@@ -278,7 +254,7 @@ function describeCreationForm(header, plan, phase, direction, members) {
       '问询工具不支持多选时，直接在对话中列出全部选项，请用户回复一个或多个编号。' +
       (members ? '每项能力独立登记为一个 Workspace 成员。按成员分别加载 Skill，互斥约束按单个成员检查。'
         : '按 conflicts 检查组合。互斥框架可以在同一 Workspace 下分别创建两个子项目。') +
-      '将所选项的 pack 去重后重复传入 packs sync --pack，再使用返回的 cache 路径。' +
+      sourceInstructions +
       (members ? '合并各成员的 selection 读取详细表单。' : '使用去重后的全部 selection 加载 Skill 和详细表单。'));
   } else if (phase === 'direction') {
     result.fields = [directionField()];
@@ -291,8 +267,8 @@ function describeCreationForm(header, plan, phase, direction, members) {
     })));
     result.fields = [{ ...frameworkField, options }];
     instructions('每个方向至少确认一个可共建的方案。只有一个方案的方向直接带入。' +
-      '按 conflicts 检查所选框架是否互斥。将所选项的 pack 去重后重复传入 packs sync --pack，' +
-      '再使用返回的 cache 路径和去重后的全部 selection 加载 Skill 和详细表单。');
+      '按 conflicts 检查所选框架是否互斥。' + sourceInstructions +
+      '使用去重后的全部 selection 加载 Skill 和详细表单。');
   } else {
     const adapters = creationAdapters(plan.steps);
     if (!adapters.length) throw new Error('请选择一个有创建入口的框架能力');
@@ -300,7 +276,10 @@ function describeCreationForm(header, plan, phase, direction, members) {
     const usesBrandSupport = adaptersRequiringBrandSupport(adapters, active).length > 0 || active.has('ui.brand-support');
     result.adapterPacks = adapterPacks(plan);
     if (phase === 'details') {
-      result.forms = adapters.map(adapter => describeAdapterCreationForm(adapter, active));
+      const inspectedBackend = workspaceRoot ? inspectWorkspaceBackend(workspaceRoot) : null;
+      const workspaceBackend = publicWorkspaceBackend(inspectedBackend);
+      if (workspaceBackend) result.workspaceBackend = workspaceBackend;
+      result.forms = adapters.map(adapter => describeAdapterCreationForm(adapter, active, inspectedBackend));
       const targets = adapters.flatMap(adapter => (adapter.creationRules?.requirePlatformsFor ?? [])
         .filter(id => active.has(id)));
       if (targets.length) result.requirePlatformsFor = targets;
@@ -308,7 +287,8 @@ function describeCreationForm(header, plan, phase, direction, members) {
         '在所选成员只有一个可用平台时直接填入。保留各端各自的平台和适配参数。' +
         '已确认的能力型表单字段写入 --select，再读取更新后的详情。' +
         '存在待选目标能力（如 NSH 目标）时先确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
-        '各客户端分别确认后端来源。接入本次创建的 Go 后端时开发地址直接使用 http://127.0.0.1:8080，不单独询问；test、beta、release 地址留待后续发布时补全，创建时不询问。按当前成员的 when 和 requiredWhen 判定后续问题。' +
+        '同一 Workspace 的服务端地址（dev、test、beta、release）只需配置一次：只要 Workspace 或同批已有成员配置过，NSH、Tauri、Web、Extension 等其他端及后续新增成员默认直接沿用，不再重复询问，除非用户明确要求更换。' +
+        '接入同 Workspace 或本次创建的 Go 后端时开发地址默认使用已有配置或 http://127.0.0.1:8080，不单独询问；未配置的 test、beta、release 地址留待后续发布时统一配置一次。按当前成员的 when 和 requiredWhen 判定后续问题。' +
         (usesBrandSupport ? '品牌资料默认直接使用内置毕方预设，不单独询问。' : '') +
         '项目用途和需求仅记录用户主动提供的内容，不单独询问。' +
         (members ? '分别记录每个适配器成员确认的目标平台。' : '将各端所选平台合并去重。') + '填写完整后读取 --phase logo。');
@@ -396,7 +376,8 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
   for (const [name, input] of Object.entries(adapterOptions)) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(name + ' 适配参数应为 JSON 对象');
   }
-  const { framework, frameworks, requirements, logoCandidates, logoMaster, brandSupportRoot } = model;
+  const { framework, frameworks, requirements, logoCandidates, logoMaster, brandSupportRoot, serviceUrls } = model;
+  if (serviceUrls !== undefined) validateServiceUrls(serviceUrls);
   const brandAdapters = adaptersRequiringBrandSupport(adapters, active);
   let hasBundledBrand = false;
   for (const adapter of brandAdapters) {
@@ -450,26 +431,15 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
   };
 }
 
-export function readReleaseRequest(file) {
+export async function readReleaseRequest(file, plan, catalog) {
   if (!file) throw new Error('需要 --request <发布 JSON>');
-  const input = readJson(file);
-  assertFields(input, fieldIds(releaseFields), 'release');
-  const { branch, channel, date, notes, after } = input;
-  if (typeof branch !== 'string' || !branch || !releaseStages.includes(channel)) {
-    throw new Error('发布须指定 Git 分支和 release/beta 渠道');
-  }
-  if (releaseStages.includes(branch)) throw new Error('发布分支与渠道分支应使用不同名称');
-  const version = verifyReleaseVersion(input.version);
-  assertFields(notes, ['featureOptimizations', 'bugFixes'], 'notes');
-  const entry = validateReleaseEntry({
-    releaseDate: date, version, featureOptimizations: notes.featureOptimizations ?? [], bugFixes: notes.bugFixes ?? [],
+  const { parseReleaseRequest } = await loadReleaseComponent(catalog, 'scripts/release-forms.mjs');
+  return parseReleaseRequest(readJson(file), {
+    assertFields,
+    readReleaseGates,
+    releaseStages,
+    verifyReleaseVersion: value => verifyReleaseVersion(value, plan),
   });
-  const action = releaseActions.find(item => item.value === after?.action);
-  if (!action) throw new Error('after.action 请选择 none、package 或 push');
-  assertFields(after, ['action', ...action.fields], 'after');
-  for (const key of action.fields) if (typeof after[key] !== 'string' || !after[key]) throw new Error('after 缺少 ' + key);
-  return { branch, channel, version, date: entry.releaseDate, entry, gates: readReleaseGates(input.gates),
-    after: { action: action.value, ...Object.fromEntries(action.fields.map(key => [key, after[key]])) } };
 }
 
 export function requireShipTarget(capability, target, plan) {

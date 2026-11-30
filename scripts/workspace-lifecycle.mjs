@@ -1,9 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
+import { initializeGitWorkspace, initializeGitWorkspaceFromCatalog } from './git-capability.mjs';
 import { jsonBytes, ordinaryPath, writeTree } from './lifecycle-io.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
 import { acceptsWorkspaceGo } from './shared-creation-fields.mjs';
+import { inspectWorkspaceBackend, resolveBatchBackendOptions } from './workspace-backend.mjs';
 import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
 import { describeWorkspaceProject } from './workspace-project.mjs';
 import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
@@ -11,10 +13,9 @@ import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspac
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
-import { initializeWorkspaceRepository } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
-async function installNewWorkspace(root, values, manifest, populate) {
+async function installNewWorkspace(root, values, manifest, { populate, plan, catalog } = {}) {
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
   try {
     const stagedRoot = path.join(stage, 'workspace');
@@ -22,7 +23,8 @@ async function installNewWorkspace(root, values, manifest, populate) {
     fs.mkdirSync(path.join(stagedRoot, frameworkDirectory));
     const members = populate ? await populate(stagedRoot) : [];
     writeTree(stagedRoot, workspaceFiles(withFramework({ ...manifest, projects: members })));
-    initializeWorkspaceRepository(stagedRoot);
+    if (plan) await initializeGitWorkspace(plan, stagedRoot);
+    else await initializeGitWorkspaceFromCatalog(catalog, stagedRoot);
     creationRoot(values.root, { expected: root });
     assertOutsideProject(root);
     emptyTarget(root);
@@ -46,22 +48,22 @@ async function installNewWorkspace(root, values, manifest, populate) {
   }
 }
 
-export async function createWorkspace({ values, harnessRoot }) {
+export async function createWorkspace({ values, harnessRoot, catalog }) {
   const root = creationRoot(values.root);
   assertOutsideProject(root);
-  assertDownstreamLocation(root, { packs: [] }, harnessRoot);
+  assertDownstreamLocation(root, catalog ?? { packs: [] }, harnessRoot);
   emptyTarget(root);
   const names = readWorkspaceRequest(values.request, path.basename(root));
   const manifest = workspaceBlueprint(names);
   const result = { title: workspaceCreationTitle, root, ...names, projects: [], manifest: workspaceManifest,
     repository: manifest.repository, framework: frameworkDirectory, scripts: ['projects', 'dev', 'debug', 'test'] };
   if (!values.apply) return { status: 'preview', ...result };
-  await installNewWorkspace(root, values, manifest);
+  await installNewWorkspace(root, values, manifest, { catalog });
   return { status: 'created', ...result };
 }
 
-function workspaceBlueprint(names) {
-  return { schemaVersion: 1, ...names, repository: 'monorepo', projects: [] };
+function workspaceBlueprint(names, backend) {
+  return { schemaVersion: 1, ...names, repository: 'monorepo', ...(backend ? { backend } : {}), projects: [] };
 }
 
 function mergeWorkspacePlatforms(adapterPlatforms, targetPlatforms, members) {
@@ -93,13 +95,26 @@ async function prepareWorkspaceMembers(input, workspace, command) {
   model.targetPlatforms = mergeWorkspacePlatforms(adapterPlatforms, model.targetPlatforms, plan.members);
   const { identity, platformScopes, logoCandidates, logoMaster } = readCreateRequest(values.request, plan, true, model);
   const logo = prepareLogoSelection(values.request, logoCandidates, logoMaster);
-  const server = plan.members.find(member =>
-    member.adapter.workspaceRole === 'backend' || member.adapter.id === 'go-server.adapter')?.adapter;
+  const existingBackend = command === 'add' ? inspectWorkspaceBackend(workspace) : null;
+  const batchServerMember = plan.members.find(member =>
+    member.adapter.workspaceRole === 'backend' || member.adapter.id === 'go-server.adapter');
+  const batchServer = batchServerMember?.adapter;
+  const existingServer = !batchServer && existingBackend?.hasServer ? catalog.capabilities.get('go-server.adapter') : undefined;
+  const server = batchServer ?? existingServer;
+  const resolvedBackend = resolveBatchBackendOptions({
+    members: plan.members,
+    adapterOptions: model.adapterOptions,
+    serviceUrls: model.serviceUrls,
+    existingBackend,
+    batchServer,
+    serverMemberId: batchServerMember ? identity.projectId + '_' + batchServerMember.suffix : undefined,
+  });
+  const resolvedOptions = resolvedBackend.adapterOptions;
   const platformsFor = adapter => adapterPlatforms?.[adapter.pack] ?? platformScopes.get(adapter.pack) ?? identity.targetPlatforms;
   const backendClients = plan.members.map(member => member.adapter)
     .filter(adapter => {
       if (!acceptsWorkspaceGo(adapter)) return false;
-      const mode = identity.adapterOptions[adapter.pack]?.serverMode;
+      const mode = resolvedOptions[adapter.pack]?.serverMode;
       return mode === 'create' || (mode === undefined && Boolean(server) &&
         Boolean(adapter.creationForm?.sharedFields?.backend?.preferWorkspaceGo));
     })
@@ -107,7 +122,7 @@ async function prepareWorkspaceMembers(input, workspace, command) {
   const entries = await Promise.all(plan.members.map(async ({ adapter, selected, steps, suffix }) => {
     const projectId = identity.projectId + '_' + suffix;
     if (projectId.length > 48) throw new Error(suffix + ' 成员的 ID 超过 48 字符，请缩短项目 ID：' + identity.projectId);
-    const option = model.adapterOptions?.[adapter.pack];
+    const option = resolvedOptions[adapter.pack];
     if (option?.serverMode === 'create' && !server && acceptsWorkspaceGo(adapter)) {
       throw new Error(adapter.id + ' 选用同次创建 Go 服务时需要同时选择 go-server.adapter');
     }
@@ -115,6 +130,7 @@ async function prepareWorkspaceMembers(input, workspace, command) {
       targetPlatforms: platformsFor(adapter),
       adapterOptions: option ? { [adapter.pack]: option } : {} };
     delete scoped.framework;
+    delete scoped.serviceUrls;
     if (!steps.some(step => step.id === 'ui.brand-support')) delete scoped.brandSupportRoot;
     const isFlat = adapter.workspaceLayout === 'flat' ||
       (adapter.workspaceLayout === undefined && ['server', 'web', 'extension'].includes(suffix));
@@ -124,11 +140,12 @@ async function prepareWorkspaceMembers(input, workspace, command) {
     const prepared = await prepareProject({ ...input, chosen: selected }, workspace, scoped, layout);
     return { prepared, layout };
   }));
-  return { entries, names: { name: identity.nameZh, nameEn: identity.nameEn } };
+  return { entries, names: { name: identity.nameZh, nameEn: identity.nameEn }, backend: resolvedBackend.backend };
 }
 
-function workspaceCreationSummary(workspace, entries) {
+function workspaceCreationSummary(workspace, entries, backend) {
   return { title: projectCreationTitle, workspace, root: workspace, framework: frameworkDirectory,
+    ...(backend ? { backend } : {}),
     projects: entries.map(({ prepared }) => ({ ...prepared.preview, purpose: prepared.purpose })) };
 }
 
@@ -138,12 +155,15 @@ export async function createWorkspaceProjects(input) {
   assertOutsideProject(root);
   assertDownstreamLocation(root, catalog, harnessRoot);
   emptyTarget(root);
-  const { entries, names } = await prepareWorkspaceMembers(input, root, 'create');
-  const result = { ...names, ...workspaceCreationSummary(root, entries) };
+  const { entries, names, backend } = await prepareWorkspaceMembers(input, root, 'create');
+  const result = { ...names, ...workspaceCreationSummary(root, entries, backend) };
   if (!values.apply) return { status: 'preview', ...result };
-  const projects = await installNewWorkspace(root, values, workspaceBlueprint(names), async stagedRoot => {
-    const staged = await scaffoldMembers(entries, stagedRoot, harnessRoot, true);
-    return staged.map(({ member }) => member);
+  const projects = await installNewWorkspace(root, values, workspaceBlueprint(names, backend), {
+    plan: entries[0].prepared.plan,
+    populate: async stagedRoot => {
+      const staged = await scaffoldMembers(entries, stagedRoot, harnessRoot, true);
+      return staged.map(({ member }) => member);
+    },
   });
   return { status: 'created', ...result, projects };
 }
@@ -162,11 +182,11 @@ export async function addWorkspaceProject(input) {
   assertDownstreamLocation(workspace, catalog, harnessRoot, { allowAncestor: true });
   const original = readWorkspace(workspace);
   if (values['workspace-members']) {
-    const { entries } = await prepareWorkspaceMembers(input, workspace, 'add');
+    const { entries, backend } = await prepareWorkspaceMembers(input, workspace, 'add');
     assertVacantEntries(entries, original.manifest);
-    const result = workspaceCreationSummary(workspace, entries);
+    const result = workspaceCreationSummary(workspace, entries, backend);
     if (!values.apply) return { status: 'preview', ...result };
-    const staged = await appendMembers(workspace, values, entries, harnessRoot);
+    const staged = await appendMembers(workspace, values, entries, harnessRoot, backend);
     return { status: 'added', ...result, projects: staged.map(({ member }) => member) };
   }
   const prepared = await prepareProject(input, workspace);
@@ -209,7 +229,7 @@ async function scaffoldMembers(entries, stage, harnessRoot, monorepo) {
   return staged;
 }
 
-async function appendMembers(workspace, values, entries, harnessRoot) {
+async function appendMembers(workspace, values, entries, harnessRoot, backend) {
   const directory = ordinaryPath(workspace, '.harness');
   const lock = ordinaryPath(workspace, workspaceLock);
   try {
@@ -226,7 +246,8 @@ async function appendMembers(workspace, values, entries, harnessRoot) {
     try {
       ensureFramework(stage);
       const staged = await scaffoldMembers(entries, stage, harnessRoot, current.manifest.repository === 'monorepo');
-      const next = withFramework({ ...current.manifest, projects: [...current.manifest.projects, ...staged.map(({ member }) => member)] });
+      const next = withFramework({ ...current.manifest, ...(backend ? { backend } : {}),
+        projects: [...current.manifest.projects, ...staged.map(({ member }) => member)] });
       const stagedManifest = path.join(stage, workspaceManifest);
       fs.writeFileSync(stagedManifest, jsonBytes(next));
       creationRoot(values.root, { existing: true, expected: workspace });

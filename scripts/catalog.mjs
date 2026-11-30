@@ -264,6 +264,7 @@ export function readPackRegistry() {
       throw new Error('无效的远端能力包 ID：' + id);
     }
     assertFields(entry, ['url', 'branch', 'title', 'summary', 'keywords', 'creation'], id);
+    if (entry.url === undefined || entry.branch === undefined) throw new Error('远端能力包须声明仓库和分支：' + id);
     readRepository({ url: entry.url, branch: entry.branch }, id);
   }
   return entries.map(([id, { url, branch }]) => ({ id, url, branch }));
@@ -444,9 +445,15 @@ function skillMetadata(capability, content) {
   return { name, description };
 }
 
-function* skillReferences(markdown, catalog) {
+function* skillReferences(markdown, catalog, capability) {
+  const pack = catalog.packs.find(item => item.id === capability.pack);
   for (const [, url] of markdown.matchAll(/\]\(([^()\s]+)\)/gu)) {
-    const file = sourceReference(url, catalog);
+    let file = sourceReference(url, catalog);
+    if (!file && pack && !/^(?:#|[\\/]|[a-z][a-z0-9+.-]*:)/iu.test(url)) {
+      const candidate = path.resolve(path.dirname(capability.skill), decodeURIComponent(url.split('#', 1)[0]));
+      const relative = path.relative(pack.root, candidate);
+      if (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) file = candidate;
+    }
     if (file) yield [url, file];
   }
 }
@@ -456,7 +463,7 @@ export function readSkill(capability, catalog) {
   const markdown = pinSourceLinks(content, catalog?.packSources);
   const resources = new Map();
   if (catalog) {
-    for (const [url, file] of skillReferences(markdown, catalog)) if (fs.existsSync(file)) resources.set(url, file);
+    for (const [url, file] of skillReferences(markdown, catalog, capability)) if (fs.existsSync(file)) resources.set(url, file);
   }
   return { ...skillMetadata(capability, content), content: markdown,
     ...(resources.size ? { resources: [...resources].map(([url, file]) => ({ url, file })) } : {}) };
@@ -485,27 +492,25 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
       ...(aliases.length ? { aliases } : {}), ...Object.fromEntries(relationFields.map(field => [field, entry[field]])),
       ...(entry.source ? { source: entry.source } : {}) } });
   }
-  if (includeUnsynced) {
-    for (const entry of externalIndex) {
-      if (installedIds.has(entry.id) || (pack !== undefined && entry.id !== pack)) continue;
-      if (phase !== undefined && phase !== 'implement' && entry.creation) continue;
-      const fields = [entry.id, entry.title, ...(entry.creation ? [entry.creation.adapter, entry.creation.label] : []),
-        ...entry.keywords].map(value => value.normalize('NFKC').toLowerCase());
-      const detail = (entry.summary + ' ' + (entry.creation?.description ?? '')).normalize('NFKC').toLowerCase();
-      if (!terms.every(term => fields.some(value => value.includes(term)) || detail.includes(term))) continue;
-      const score = terms.reduce((sum, term) => sum + (fields.includes(term) ? 2 :
-        fields.some(value => value.includes(term)) ? 1 : 0), 0);
-      matches.push({ score, item: {
-        id: entry.creation?.adapter ?? entry.id,
-        title: entry.creation?.label ?? entry.title,
-        pack: entry.id,
-        description: entry.summary,
-        keywords: entry.keywords,
-        synced: false,
-        syncCommand: 'node scripts/harness.mjs packs sync --pack ' + entry.id,
-        source: { url: entry.url, branch: entry.branch },
-      } });
-    }
+  for (const entry of externalIndex) {
+    if (installedIds.has(entry.id) || (pack !== undefined && entry.id !== pack)) continue;
+    if (phase !== undefined && phase !== 'implement' && entry.creation) continue;
+    const fields = [entry.id, entry.title, ...(entry.creation ? [entry.creation.adapter, entry.creation.label] : []),
+      ...entry.keywords].map(value => value.normalize('NFKC').toLowerCase());
+    const detail = (entry.summary + ' ' + (entry.creation?.description ?? '')).normalize('NFKC').toLowerCase();
+    if (!terms.every(term => fields.some(value => value.includes(term)) || detail.includes(term))) continue;
+    const score = terms.reduce((sum, term) => sum + (fields.includes(term) ? 2 :
+      fields.some(value => value.includes(term)) ? 1 : 0), 0);
+    matches.push({ score, item: {
+      id: entry.creation?.adapter ?? entry.id,
+      title: entry.creation?.label ?? entry.title,
+      pack: entry.id,
+      description: entry.summary,
+      keywords: entry.keywords,
+      synced: false,
+      syncCommand: 'node scripts/harness.mjs packs sync --pack ' + entry.id,
+      source: { url: entry.url, branch: entry.branch },
+    } });
   }
   return matches.sort((a, b) => b.score - a.score || a.item.id.localeCompare(b.item.id)).map(({ item }) => item);
 }
@@ -522,8 +527,8 @@ export function validateCatalog(catalog) {
   const names = new Set();
   const registered = new Set();
   function checkReferences(owner, content) {
-    for (const [url, file] of skillReferences(content, catalog)) {
-      if (!fs.existsSync(file)) throw new Error(owner + ' 引用了缺失的 Git 文件：' + url);
+    for (const [url, file] of skillReferences(content, catalog, owner)) {
+      if (!fs.existsSync(file)) throw new Error(owner.id + ' 引用了缺失的文件：' + url);
     }
   }
   for (const entry of [...catalog.roles.values(), ...catalog.capabilities.values()]) {
@@ -531,13 +536,13 @@ export function validateCatalog(catalog) {
     if (names.has(name)) throw new Error(`Skill 名称重复：${name}`);
     names.add(name);
     registered.add(entry.skill);
-    checkReferences(entry.id, content);
+    checkReferences(entry, content);
   }
   for (const capability of catalog.capabilities.values()) {
     if (capability.downstreamSkill !== capability.skill) {
       const content = fs.readFileSync(capability.downstreamSkill, 'utf8');
       skillMetadata(capability, content);
-      checkReferences(capability.id, content);
+      checkReferences({ ...capability, skill: capability.downstreamSkill }, content);
     }
     if (capability.hooks.ship && !capability.packageForm) throw new Error(capability.id + ' 缺少打包指引表单');
     if (capability.creationForm) {
@@ -608,10 +613,10 @@ export function renderMap(catalog, harnessRoot) {
   const lines = [
     '# 能力地图',
     '',
-    '本页由 `node scripts/harness.mjs map --format markdown` 生成。',
-    '新建项目选定方案后，用 `packs sync --pack <包 ID>` 同步所选能力包，多个包重复传入 `--pack`。查看全部能力时用 `packs sync`，按主题用 `discover --query <检索词>`。',
-    'Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提供具体实现、验证和打包。',
-    '项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
+    '本页由 `node scripts/harness.mjs map' + (catalog.packs.some(pack => !pack.repository) ? ' --packs-dir ..' : '') + ' --format markdown` 生成。',
+    '使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。',
+    'Harness 提供角色和工程流程。独立能力包提供 Git、版本管理、发布交付、框架实现、验证和打包。',
+    '项目适配器默认带入 `release.workflow`、`git.commits`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
     '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。',
     '',
     '## 角色',

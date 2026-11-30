@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertFields, readJson } from './catalog.mjs';
+import { gitDriver, workspaceGitDriver } from './git-capability.mjs';
 import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, readEntry, sha256 } from './lifecycle-io.mjs';
 import { checkInstalledSkills, layerPath, readLayer } from './managed-layer.mjs';
 import { checkProject, readCreation } from './project-lifecycle.mjs';
 import { planSelection } from './selection.mjs';
 import { stageEnvironment } from './stage-runner.mjs';
-import { git } from '../.agents/skills/bifang-git-release/scripts/repository.mjs';
 import { dependencyReferences, inspectFramework, isDependencyDeclaration } from './workspace-framework.mjs';
 import { checkProjectFramework, monorepoMember, workspaceFiles } from './workspace-layout.mjs';
 import { readWorkspace, resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
@@ -15,20 +15,20 @@ import { readWorkspace, resolveWorkspaceProjects, validateWorkspace, workspaceMa
 const verificationPath = '.harness/verification.json';
 const creationPath = '.harness/creation.json';
 
-function state(catalog, root) {
+async function state(catalog, root) {
   readCreation(root);
   const layer = readLayer(root);
   if (!layer) throw new Error('需要通过创建复核的受管层');
-  const driver = git({ root, initialization: true, env: stageEnvironment('dev') });
+  const plan = planSelection(catalog, layer.selection.selected);
+  const driver = await gitDriver(plan, { root, initialization: true, env: stageEnvironment('dev') });
   const paths = driver.files();
   const sourceSha256 = digest(fileRecords(new Map(paths.map(name => [name, readEntry(ordinaryPath(root, name))]))));
-  const plan = planSelection(catalog, layer.selection.selected);
   return { driver, layer, paths, sourceSha256, plan };
 }
 
 export async function verificationSnapshot({ catalog, values }) {
   const root = projectRoot(values.root);
-  const prepared = state(catalog, root);
+  const prepared = await state(catalog, root);
   return { root, stage: 'dev', sourceSha256: prepared.sourceSha256, inventorySha256: prepared.layer.sha256,
     checks: await checkProject(root, prepared.plan) };
 }
@@ -61,14 +61,14 @@ function evidenceFiles(supplied, expected) {
 
 export async function finalizeProject({ catalog, values }) {
   const root = projectRoot(values.root);
-  const prepared = state(catalog, root);
+  const prepared = await state(catalog, root);
   const checks = values.evidence ? evidenceFiles(readJson(values.evidence), prepared) : [];
   await checkProject(root, prepared.plan);
   const record = { schemaVersion: 1, stage: 'dev', sourceSha256: prepared.sourceSha256,
     inventorySha256: prepared.layer.sha256, evidence: values.evidence ? 'recorded' : 'deferred', checks };
   const expected = digest(record);
   if (values.apply === undefined) return { status: 'preview', root, sha256: expected, ...record };
-  if (values.apply !== expected || state(catalog, root).sourceSha256 !== prepared.sourceSha256) {
+  if (values.apply !== expected || (await state(catalog, root)).sourceSha256 !== prepared.sourceSha256) {
     throw new Error('收尾摘要不匹配，请重新预览');
   }
   const file = ordinaryPath(root, verificationPath);
@@ -84,9 +84,21 @@ export async function finalizeProject({ catalog, values }) {
   }
 }
 
+function isAdditiveBackendChange(previous, next) {
+  if (!next) return !previous;
+  if (!previous) return true;
+  if (previous.member !== undefined && previous.member !== next.member) return false;
+  const prevUrls = previous.baseUrls ?? {};
+  const nextUrls = next.baseUrls ?? {};
+  for (const [stage, url] of Object.entries(prevUrls)) {
+    if (nextUrls[stage] !== url) return false;
+  }
+  return true;
+}
+
 function checkManifestScope(manifest, committed, selected) {
-  const { projects: next, ...nextRoot } = manifest;
-  const { projects: previous, ...previousRoot } = committed;
+  const { projects: next, backend: nextBackend, ...nextRoot } = manifest;
+  const { projects: previous, backend: previousBackend, ...previousRoot } = committed;
   const outsideScope = project => !selected.has(project.id);
   const before = previous.filter(outsideScope);
   const after = next.filter(outsideScope);
@@ -95,7 +107,8 @@ function checkManifestScope(manifest, committed, selected) {
       ...after.filter((project, index) => !isDeepStrictEqual(project, before[index]))].map(project => project.id));
     throw new Error('workspace.json 包含未选项目的改动，请先单独提交或同选受影响项目 ' + [...changed].join('、'));
   }
-  if (next.some(outsideScope) && !isDeepStrictEqual(previousRoot, nextRoot)) {
+  if (next.some(outsideScope) &&
+      (!isDeepStrictEqual(previousRoot, nextRoot) || !isAdditiveBackendChange(previousBackend, nextBackend))) {
     throw new Error('workspace.json 包含 Workspace 根级改动，请先单独提交或选择全部项目');
   }
 }
@@ -133,11 +146,15 @@ function checkLibraryScope(root, driver, head, unselected, libraries) {
   }
 }
 
-function workspaceBaselineState(root, targets, driver) {
+function workspaceBaselineMembers(root, targets) {
   if (!Array.isArray(targets)) throw new Error('Workspace 基线需要已指定的项目');
   const { manifest } = readWorkspace(root);
   if (manifest.repository !== 'monorepo') throw new Error('Workspace Git 基线需要 Monorepo 清单');
   const members = resolveWorkspaceProjects(root, targets.map(target => target.id));
+  return { manifest, members };
+}
+
+function workspaceBaselineState(root, { manifest, members }, driver) {
   const position = driver.inspectBaseline();
   const committed = position.head && driver.oid(position.head + ':' + workspaceManifest)
     ? validateWorkspace(JSON.parse(driver.readCommitted(position.head, workspaceManifest))) : null;
@@ -191,8 +208,16 @@ function workspaceBaselineState(root, targets, driver) {
 }
 
 async function prepareWorkspace(root, targets, catalogFor) {
-  const driver = git({ root, env: stageEnvironment('dev') });
-  const scope = workspaceBaselineState(root, targets, driver);
+  const input = workspaceBaselineMembers(root, targets);
+  const contexts = await Promise.all(input.members.map(async member => {
+    const layer = readLayer(member.root);
+    if (!layer) throw new Error('需要通过创建或接入复核的受管层：' + member.id);
+    const catalog = await catalogFor(member.root);
+    return [member.id, { catalog, layer, plan: planSelection(catalog, layer.selection.selected) }];
+  }));
+  const driver = await workspaceGitDriver(contexts.map(([, { plan }]) => plan), { root, env: stageEnvironment('dev') });
+  const scope = workspaceBaselineState(root, input, driver);
+  const contextByMember = new Map(contexts);
   const projects = [];
   for (const member of scope.initializing) {
     const creation = fs.lstatSync(ordinaryPath(member.root, creationPath), { throwIfNoEntry: false });
@@ -202,10 +227,7 @@ async function prepareWorkspace(root, targets, catalogFor) {
       }
       readCreation(member.root);
     }
-    const layer = readLayer(member.root);
-    if (!layer) throw new Error('需要通过创建或接入复核的受管层：' + member.id);
-    const catalog = await catalogFor(member.root);
-    const plan = planSelection(catalog, layer.selection.selected);
+    const { catalog, layer, plan } = contextByMember.get(member.id);
     if (!creation) {
       checkInstalledSkills(member.root, layer, plan, catalog.roles);
       const prefix = member.directory + '/' + layerPath + '/';
@@ -256,7 +278,7 @@ export async function finalizeWorkspace({ root: input, targets, catalogFor, valu
   if (values.apply === undefined) return preview;
   if (values.apply !== expected) throw new Error('Workspace 收尾摘要不匹配，请重新预览');
   return driver.withLock(() => {
-    const current = workspaceBaselineState(root, targets, driver);
+    const current = workspaceBaselineState(root, workspaceBaselineMembers(root, targets), driver);
     if (current.sourceSha256 !== sourceSha256 || !isDeepStrictEqual(current.position, position) ||
         !isDeepStrictEqual(current.members, scope.members) || !isDeepStrictEqual(current.affectedProjects, affectedProjects)) {
       throw new Error('Workspace 源码或项目范围发生变化，请重新预览');

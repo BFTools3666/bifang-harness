@@ -1,9 +1,9 @@
 # 能力地图
 
 本页由 `node scripts/harness.mjs map --format markdown` 生成。
-新建项目选定方案后，用 `packs sync --pack <包 ID>` 同步所选能力包，多个包重复传入 `--pack`。查看全部能力时用 `packs sync`，按主题用 `discover --query <检索词>`。
-Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提供具体实现、验证和打包。
-项目适配器默认带入 Harness 的 `git.commits`、`git.release` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
+使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。
+Harness 提供角色和工程流程。独立能力包提供 Git、版本管理、发布交付、框架实现、验证和打包。
+项目适配器默认带入 `release.workflow`、`git.commits`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
 “前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。
 
 ## 角色
@@ -19,12 +19,12 @@ Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提�
 | `tester` | [测试人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-tester/SKILL.md) |
 | `operations` | [运维人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-operations/SKILL.md) |
 
-## [Git 工程流程](https://github.com/BFTools3666/bifang-harness)
+## [Git 工程流程](https://github.com/BFTools3666/bifang-skills-for-git)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `git.commits` | [Git 提交模板与消息验证](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/desktop-configure-git-commits/SKILL.md) | 准备 | — | — | — | — |
-| `git.release` | [Git 源码发布与渠道引用](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-git-release/SKILL.md) | 交付 | `git.commits`、`workflow.forms`、`workflow.stages`、`workflow.version` | — | — | — |
+| `git.commits` | [Git 提交模板与消息验证](https://github.com/BFTools3666/bifang-skills-for-git/blob/main/.agents/skills/desktop-configure-git-commits/SKILL.md) | 准备 | — | — | — | — |
+| `git.release` | [Git 源码发布与渠道引用](https://github.com/BFTools3666/bifang-skills-for-git/blob/main/.agents/skills/bifang-git-release/SKILL.md) | 交付 | `git.commits`、`workflow.forms`、`workflow.stages`、`version.project` | — | — | — |
 
 ## [Go Server](https://github.com/BFTools3666/bifang-skills-for-go-server)
 
@@ -97,6 +97,12 @@ Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提�
 | `react-web.list-view` | [React Web 列表与表格](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-list-view/SKILL.md) | 实施 | `react-web.adapter`、`react.api-contract`、`ui.foundation` | — | — | — |
 | `react-web.build` | [构建 Vite Web 静态制品](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/references/package-form.json) | 交付 | `react-web.adapter` | — | — | — |
 
+## [产品发布与交付流程](https://github.com/BFTools3666/bifang-skills-for-release)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `release.workflow` | [候选发布、正式发布与交付](https://github.com/BFTools3666/bifang-skills-for-release/blob/main/.agents/skills/bifang-release-workflow/SKILL.md) | 交付 | `git.release`、`version.project`、`workflow.forms`、`workflow.stages` | — | — | — |
+
 ## [共用 Rust 标准](https://github.com/BFTools3666/bifang-skills-for-rust)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
@@ -146,7 +152,13 @@ Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提�
 | `ui.identity` | [共用 Logo、应用身份与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md) | 准备 | — | — | — | — |
 | `ui.brand-support` | [双语品牌与本地支持页资产](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-brand-support/SKILL.md) | 准备 | — | — | — | — |
 
-## [Harness Workspace、记录、表单、阶段与版本规则](https://github.com/BFTools3666/bifang-harness)
+## [项目版本管理](https://github.com/BFTools3666/bifang-skills-for-version)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `version.project` | [项目版本与镜像一致性](https://github.com/BFTools3666/bifang-skills-for-version/blob/main/.agents/skills/bifang-workflow-version/SKILL.md) | 准备 | — | — | — | — |
+
+## [Harness Workspace、记录、表单与阶段规则](https://github.com/BFTools3666/bifang-harness)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -154,4 +166,3 @@ Harness 提供角色和工程治理能力。各独立 Git 仓库的框架包提�
 | `workflow.forms` | [创建、发布和打包表单](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) | 准备 | — | — | — | — |
 | `workflow.workspace` | [Workspace 创建、既有项目接入与下游升级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-workspace/SKILL.md) | 准备 | `workflow.forms` | — | — | — |
 | `workflow.stages` | [开发、测试与发布门禁](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/SKILL.md) | 准备 | — | — | — | — |
-| `workflow.version` | [项目版本与镜像一致性](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-version/SKILL.md) | 准备 | — | — | — | — |

@@ -5,7 +5,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { assertFields, readCatalog, readJson, validateCatalog } from './catalog.mjs';
 import { digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
-import { orderCapabilities } from './selection.mjs';
+import { canonicalCapabilityId, orderCapabilities, projectDefaultsFor } from './selection.mjs';
 
 const runGit = promisify(execFile);
 const oid = /^[a-f0-9]{40}$/u;
@@ -30,7 +30,9 @@ function checkedPackIds(registry, ids) {
   if (new Set(ids).size !== ids.length) throw new Error('请勿重复指定能力包 ID');
   const approved = new Set(registry.map(source => source.id));
   for (const id of ids) {
-    if (!approved.has(id)) throw new Error('未登记的能力包：' + id);
+    if (!approved.has(id)) {
+      throw new Error('未登记的能力包：' + id);
+    }
   }
   return [...ids].sort();
 }
@@ -117,7 +119,12 @@ export function openPackCatalog(cache, registry, pins) {
     throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>'
       : '已登记的能力包缓存缺失，请运行 packs sync');
   }
-  return readCatalog(directory, sources);
+  const catalog = readCatalog(directory, sources);
+  if (pins === undefined && scope) {
+    const missing = missingDependencies(catalog, new Map(registry.map(source => [source.id, source])));
+    if (missing.length) throw new Error('定向能力包缺少依赖：' + missing.join('、') + '，请运行 packs sync');
+  }
+  return catalog;
 }
 
 export async function packStatus(cache, registry, pins) {
@@ -260,8 +267,9 @@ function missingDependencies(catalog, registry) {
   for (const entry of catalog.capabilities.values()) {
     const packageTargets = entry.packageForm?.targets ?? [];
     for (const id of [...entry.requires, ...entry.includes, ...entry.requiresSelection,
+      ...(entry.projectEntry ? projectDefaultsFor(catalog) : []),
       ...packageTargets.flatMap(target => target.requires ?? [])]) {
-      const pack = id.split('.')[0];
+      const pack = canonicalCapabilityId(catalog, id).split('.')[0];
       if (!loaded.has(pack) && registry.has(pack)) missing.add(pack);
     }
   }

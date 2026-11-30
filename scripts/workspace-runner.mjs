@@ -12,6 +12,36 @@ const executable = /^[a-z0-9][a-z0-9._-]*$/iu;
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const safePart = part => text(part) && part !== '.' && part !== '..' && !/[\\/:*?"<>|\u0000-\u001f]/u.test(part);
 const reservedDirectories = new Set(['framework', '.git', '.harness', 'agents.md', 'package.json', workspaceManifest]);
+const backendStages = new Set(['dev', 'test', 'beta', 'release']);
+const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+function validateWorkspaceBackend(backend, ids) {
+  if (backend === undefined) return;
+  if (!backend || typeof backend !== 'object' || Array.isArray(backend)) {
+    throw new Error(workspaceManifest + ' 的 backend 应为对象');
+  }
+  for (const key of Object.keys(backend)) {
+    if (!['member', 'baseUrls'].includes(key)) throw new Error(workspaceManifest + ' 的 backend 包含未知字段：' + key);
+  }
+  if (backend.member !== undefined && (typeof backend.member !== 'string' || !ids.has(backend.member))) {
+    throw new Error(workspaceManifest + ' 的 backend.member 应指向已登记子项目：' + backend.member);
+  }
+  if (backend.baseUrls !== undefined) {
+    if (!backend.baseUrls || typeof backend.baseUrls !== 'object' || Array.isArray(backend.baseUrls)) {
+      throw new Error(workspaceManifest + ' 的 backend.baseUrls 应为对象');
+    }
+    for (const [stage, value] of Object.entries(backend.baseUrls)) {
+      if (!backendStages.has(stage)) throw new Error(workspaceManifest + ' 的 backend.baseUrls 包含未知阶段：' + stage);
+      const valid = typeof value === 'string' && /^https?:\/\//iu.test(value) && !/[\s\u0000-\u001f\u007f"'#?*\\]/u.test(value);
+      const url = valid && URL.canParse(value) ? new URL(value) : null;
+      const host = url?.hostname.replace(/\.+$/u, '');
+      if (!url || url.username || url.password || !/^(?:[a-z0-9.-]+|\[[a-f0-9:]+\])$/iu.test(host) || url.port === '0' ||
+          ((stage === 'beta' || stage === 'release') && url.protocol !== 'https:' && !loopbackHosts.has(host))) {
+        throw new Error(workspaceManifest + ' 的 backend.baseUrls.' + stage + ' 地址无效');
+      }
+    }
+  }
+}
 
 function projectDirectory(value) {
   return typeof value === 'string' && value.length <= 48 && projectId.test(value);
@@ -50,6 +80,7 @@ export function validateWorkspace(manifest) {
       entries.add(entry.id);
     }
   }
+  validateWorkspaceBackend(manifest.backend, ids);
   return manifest;
 }
 

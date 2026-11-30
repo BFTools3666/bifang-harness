@@ -64,7 +64,7 @@ function fixture(t, id, ...chosen) {
 
 function standalonePacks(scratch, ...ids) {
   const directory = path.join(scratch, 'packs');
-  for (const id of ids) {
+  for (const id of ['git', 'release', 'version', ...ids]) {
     const folder = 'bifang-skills-for-' + id;
     const source = packRoot(id);
     fs.cpSync(source, path.join(directory, folder), {
@@ -100,7 +100,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
     assert.deepEqual(result.initialized.map(item => item.member), [id]);
     assert.equal(engine(root, 'verify', ...packs).evidence[0].capability, adapter);
     const { active } = JSON.parse(fs.readFileSync(path.join(root, managed, 'inventory.json')));
-    for (const id of ['workflow.forms', 'workflow.version', 'git.commits', 'git.release', 'ui.identity']) {
+    for (const id of ['workflow.forms', 'version.project', 'git.commits', 'git.release', 'release.workflow', 'ui.identity']) {
       assert.ok(active.includes(id));
     }
     for (const entry of ['WORKFLOWS.md', 'skills/bifang-workflow-forms/SKILL.md']) {

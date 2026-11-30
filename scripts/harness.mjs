@@ -4,7 +4,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
-import { orderCapabilities, planSelection, readSelection } from './selection.mjs';
+import { canonicalCapabilityId, orderCapabilities, planSelection, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
 import { prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
@@ -21,6 +21,7 @@ import { releaseStages } from './stage-runner.mjs';
 import { monorepoMember, workspaceAt } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 import { writeWorkspaceRecord } from './workspace-records.mjs';
+import { syncWorkspaceBackend } from './workspace-backend.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
@@ -32,6 +33,7 @@ const workspaceScope = { ...project, project: multiple };
 const rolePlan = { ...choice, ...workspaceScope, focus: multiple, role: string };
 const commands = {
   scope: workspaceScope,
+  backend: { ...workspaceScope, stage: string, url: string, apply: { type: 'boolean' } },
   record: { ...workspaceScope, request: string, timestamp: string, apply: { type: 'boolean' } },
   map: { format: string },
   discover: { ...workspaceScope, query: string, pack: string, phase: string },
@@ -45,7 +47,7 @@ const commands = {
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
   verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
   test: workspaceScope,
-  push: { ...workspaceScope, remote: string, apply: string },
+  push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string, apply: string },
   finalize: { ...workspaceScope, evidence: string, 'fallback-username': string, apply: string },
   upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
   release: { ...workspaceScope, request: string, apply: string },
@@ -53,6 +55,7 @@ const commands = {
 };
 const help = `用法
   node scripts/harness.mjs scope --root <Workspace> --project <ID> [--project <ID> ...]
+  node scripts/harness.mjs backend --root <Workspace> [--stage <dev|test|beta|release> --url <URL>] [--project <ID> ...] [--apply]
   node scripts/harness.mjs record <plan|adr|changelog> --root <Workspace> --project <ID> [--project <ID> ...] --request <JSON> [--timestamp <YYYYMMDDHHmmss>] [--apply]
   node scripts/harness.mjs packs status [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs sync [--pack <包 ID> ...] [--root <项目根>] [--project <ID> ...]
@@ -72,7 +75,7 @@ const help = `用法
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
-  node scripts/harness.mjs push --root <项目根> --remote <远端名> [--apply <摘要>]
+  node scripts/harness.mjs push --root <项目根> --remote <远端名> [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--apply <摘要>]
   node scripts/harness.mjs upgrade --root <下游项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--deselect <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
@@ -181,17 +184,18 @@ function standaloneCatalog(command, values, chosen, stage) {
   const catalog = readCatalog();
   const builtIn = new Set(catalog.packs.map(pack => pack.id));
   const requested = searchPack === undefined
-    ? [...(chosen ?? []), ...(values.focus ?? [])].map(id => id.split('.')[0])
+    ? [...(chosen ?? []), ...(values.focus ?? [])].map(id => canonicalCapabilityId(catalog, id).split('.')[0])
     : [searchPack];
   return requested.every(id => builtIn.has(id)) ? catalog : undefined;
 }
 
 function commandCatalog(command, values, installed, chosen, stage) {
-  if (values['packs-dir'] !== undefined) return readCatalog(values['packs-dir']);
+  const localPacks = values['packs-dir'];
   const cache = packCache(values['cache-dir']);
-  const local = standaloneCatalog(command, values, chosen, stage);
-  if (local) return local;
-  return openPackCatalog(cache, readPackRegistry(), installed?.packSources);
+  return localPacks !== undefined
+    ? readCatalog(localPacks)
+    : standaloneCatalog(command, values, chosen, stage) ??
+      openPackCatalog(cache, readPackRegistry(), installed?.packSources);
 }
 
 async function run([command, ...args]) {
@@ -230,6 +234,9 @@ async function run([command, ...args]) {
   }
   if (values.selection !== undefined && values.select !== undefined) {
     throw new Error('--selection 与 --select 请选择一种');
+  }
+  if (command === 'backend') {
+    return json(syncWorkspaceBackend({ root: values.root, stage: values.stage, url: values.url, projects: values.project, apply: values.apply }));
   }
   if (command === 'scope' || command === 'record' || values.project) {
     const workspace = projectRoot(values.root);
@@ -287,7 +294,8 @@ async function runMonorepoOperation(command, workspace, targets, values) {
 async function runSingle(command, values, stage) {
   const members = values['workspace-members'];
   if (command === 'create' && values['empty-workspace']) {
-    return json(await createWorkspace({ values, harnessRoot: root }));
+    const catalog = values.apply ? commandCatalog(command, values, undefined, ['git.release'], stage) : undefined;
+    return json(await createWorkspace({ values, harnessRoot: root, catalog }));
   }
   if (command === 'form' && ['create', 'add'].includes(stage) && values.root !== undefined) {
     const expanded = expandCreationPath(values.root);
@@ -376,10 +384,11 @@ async function runSingle(command, values, stage) {
   if (command === 'form') {
     const formRoot = installed && (creationFormRoot ??
       (values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root)));
-    return json(await describeForm(stage, plan, { phase, direction: values.direction, root: formRoot, members }));
+    const workspaceRoot = stage === 'add' && creationFormRoot && workspaceAt(creationFormRoot) ? creationFormRoot : undefined;
+    return json(await describeForm(stage, plan, { phase, direction: values.direction, root: formRoot, workspaceRoot, members, catalog }));
   }
   if (command === 'version') {
-    const expected = values.expect === undefined ? undefined : verifyReleaseVersion(values.expect);
+    const expected = values.expect === undefined ? undefined : await verifyReleaseVersion(values.expect, plan);
     const projectDirectory = projectRoot(values.root);
     const stage = values.stage ?? 'release';
     if (!releaseStages.includes(stage)) throw new Error('version --stage 请选择 beta 或 release');

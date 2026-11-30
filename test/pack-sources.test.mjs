@@ -6,10 +6,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readPackRegistry } from '../scripts/catalog.mjs';
+import { digest, fileRecords, readEntry, walk } from '../scripts/lifecycle-io.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
-const engine = fileURLToPath(new URL('../scripts/harness.mjs', import.meta.url));
-const registry = readPackRegistry();
+const harnessRoot = fileURLToPath(new URL('../', import.meta.url));
+const governance = ['git', 'release', 'version'];
+const governanceRemotes = governance.map(id => ({ id, url: 'https://github.com/fixture/bifang-skills-for-' + id, branch: 'main' }));
+const fixtureRegistry = [...readPackRegistry().filter(source => !governance.includes(source.id)), ...governanceRemotes];
 const aliases = ['http-service', 'api-contract', 'api-documentation', 'i18n', 'auth-session',
   'access-control', 'write-recovery', 'event-stream'];
 
@@ -25,6 +28,14 @@ function fixture(t) {
   const config = path.join(scratch, 'gitconfig');
   const cache = path.join(scratch, 'cache');
   const marker = path.join(scratch, 'hook-ran');
+  const harnessCopy = path.join(scratch, 'harness');
+  for (const name of ['scripts', '.agents', 'AGENTS.md', 'CAPABILITIES.md', 'README.md', 'WORKFLOWS.md']) {
+    fs.cpSync(path.join(harnessRoot, name), path.join(harnessCopy, name), { recursive: true });
+  }
+  const engine = path.join(harnessCopy, 'scripts/harness.mjs');
+  const catalog = JSON.parse(fs.readFileSync(path.join(harnessCopy, 'scripts/catalog.json'), 'utf8'));
+  for (const { id, ...repository } of governanceRemotes) Object.assign(catalog.externalPacks[id], repository);
+  write(harnessCopy, 'scripts/catalog.json', JSON.stringify(catalog));
   const env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' };
 
   function run(bin, args, settings = {}) {
@@ -58,24 +69,34 @@ function fixture(t) {
       "import path from 'node:path';\n" +
       "fs.writeFileSync(" + JSON.stringify(marker) + ", 'hook imported');\n" +
       "export function initialize({root}) { fs.writeFileSync(path.join(root, 'product.txt'), 'product'); }\n" +
+      "export function version() { return '0.1.0'; }\n" +
       "export function check() { return {status: " + JSON.stringify(version) + "}; }\n");
   }
 
   const initial = new Map();
-  for (const { id, url, branch } of registry) {
+  for (const { id, url, branch } of fixtureRegistry) {
     const directory = worktree({ id });
     git('init', '--quiet', '--initial-branch=' + branch, directory);
     git('config', '--file', config, '--add', 'url.' + pathToFileURL(directory).href + '.insteadOf', url);
+    if (governance.includes(id)) {
+      const parent = process.env.BIFANG_TEST_PACKS_DIR ?? path.join(harnessRoot, '..');
+      const source = path.resolve(parent, 'bifang-skills-for-' + id);
+      fs.cpSync(path.join(source, '.agents'), path.join(directory, '.agents'), { recursive: true });
+      const manifest = JSON.parse(fs.readFileSync(path.join(source, 'pack.json'), 'utf8'));
+      write(directory, 'pack.json', JSON.stringify({ ...manifest, repository: { url, branch } }));
+      initial.set(id, commit(directory));
+      continue;
+    }
     const entries = id === 'react' ? aliases : [id === 'go-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
     const capabilities = entries.map(name => {
       const slug = id + '-' + name;
       const skill = '.agents/skills/' + slug + '/SKILL.md';
-      const rustUrl = registry.find(repo => repo.id === 'rust').url + '/blob/main/.agents/skills/rust-core/SKILL.md';
+      const rustUrl = fixtureRegistry.find(repo => repo.id === 'rust').url + '/blob/main/.agents/skills/rust-core/SKILL.md';
       const reference = id === 'go-server' ? '\n[Shared Rust Core](' + rustUrl + ')\n' : '';
       write(directory, skill, '---\nname: ' + slug + '\ndescription: Use ' + slug + ' for this fixture.\n---\n# Skill\n' + reference);
       return { id: id + '.' + name, title: slug, phase: id === 'rust' ? 'prepare' : 'implement', skill,
         ...(id === 'go-server' ? { projectEntry: true, keywords: ['SQLite'], requires: ['rust.core'],
-          hooks: { initialize: 'workspace.mjs', check: 'workspace.mjs' } } : {}) };
+          hooks: { initialize: 'workspace.mjs', check: 'workspace.mjs', version: 'workspace.mjs' } } : {}) };
     });
     write(directory, 'pack.json', JSON.stringify({ schemaVersion: 1, id, title: id, repository: { url, branch }, capabilities }));
     if (id === 'go-server') goHook(directory, 'initial');
@@ -94,7 +115,7 @@ test('registered Git sources sync atomically and projects keep using their adopt
   }));
   assert.match(engineRun(['map']).stderr, /packs sync/u);
   assert.ok(harness('packs', 'status').packs.every(pack => pack.status === 'missing'));
-  assert.equal(harness('packs', 'sync').sources.length, registry.length);
+  assert.equal(harness('packs', 'sync').sources.length, fixtureRegistry.length);
   assert.ok(!fs.existsSync(marker), 'catalog validation must not run pack hooks');
   assert.ok(harness('packs', 'status').packs.every(pack => pack.status === 'current'));
   const matches = harness('discover', '--query', 'sqlite', '--pack', 'go-server').matches;
@@ -166,11 +187,11 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   const scoped = harness('packs', 'sync', '--pack', 'go-server');
   assert.equal(scoped.status, 'synced');
   assert.notEqual(scoped.cache, cache);
-  assert.deepEqual(scoped.sources.map(source => [source.id, source.commit]),
-    [['go-server', initial.get('go-server')], ['rust', initial.get('rust')]]);
+  const scopedIds = ['git', 'go-server', 'release', 'rust', 'version'];
+  assert.deepEqual(scoped.sources.map(source => [source.id, source.commit]), scopedIds.map(id => [id, initial.get(id)]));
   assert.equal(fs.readFileSync(fullLock, 'utf8'), full);
   const useScope = ['--cache-dir', scoped.cache];
-  assert.deepEqual(harness('packs', 'status', ...useScope).packs.map(pack => pack.id), ['go-server', 'rust']);
+  assert.deepEqual(harness('packs', 'status', ...useScope).packs.map(pack => pack.id).sort(), scopedIds);
   const offline = { env: { ...env, GIT_ALLOW_PROTOCOL: '' } };
   const load = ['load', '--select', 'go-server.adapter', ...useScope];
   const loaded = engineRun(load, offline);
@@ -199,4 +220,61 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   assert.equal(engineRun(load, offline).stdout, loaded.stdout);
   assert.equal(fs.readFileSync(fullLock, 'utf8'), full);
   assert.deepEqual(fs.readdirSync(path.join(cache, 'snapshots')).filter(name => name.startsWith('.incoming-')), []);
+});
+
+test('a pre-extraction inventory requires upgrade to adopt all three governance pins', t => {
+  const { scratch, env, harness, engineRun } = fixture(t);
+  const scoped = harness('packs', 'sync', '--pack', 'go-server');
+  const useScope = ['--cache-dir', scoped.cache];
+  const root = path.join(scratch, 'legacy_project');
+  const request = path.join(scratch, 'request.json');
+  write(scratch, 'request.json', JSON.stringify({
+    projectId: 'legacy_project', nameZh: '旧工程层', nameEn: 'Legacy Layer', owner: 'Tester', targetPlatforms: ['server'],
+    ...createLogoFixture(scratch),
+  }));
+  harness('create', '--root', root, '--request', request, '--select', 'go-server.adapter', '--apply', ...useScope);
+
+  const layer = path.join(root, '.harness/bifang');
+  const inventoryFile = path.join(layer, 'inventory.json');
+  const { sha256, ...legacy } = JSON.parse(fs.readFileSync(inventoryFile, 'utf8'));
+  legacy.packSources = legacy.packSources.filter(source => !governance.includes(source.id));
+  legacy.active = legacy.active.filter(id => id !== 'release.workflow')
+    .map(id => id === 'version.project' ? 'workflow.version' : id);
+  const map = path.join(layer, 'SKILLS.md');
+  fs.writeFileSync(map, fs.readFileSync(map, 'utf8')
+    .replace(/^\| `release\.workflow` \|[^\n]*\n/mu, '')
+    .replace('| `version.project` |', '| `workflow.version` |'));
+  fs.rmSync(path.join(layer, 'skills/bifang-release-workflow'), { recursive: true });
+  fs.rmSync(path.join(layer, 'skills/bifang-workflow-version/scripts'), { recursive: true });
+  legacy.files = fileRecords(new Map([...walk(layer)].filter(([name]) => name !== 'inventory.json')
+    .map(([name, file]) => [name, readEntry(file)])));
+  const legacySha = digest(legacy);
+  write(layer, 'inventory.json', JSON.stringify({ ...legacy, sha256: legacySha }));
+  assert.notEqual(legacySha, sha256);
+
+  const legacyCache = ['--cache-dir', path.join(scratch, 'legacy-cache')];
+  assert.deepEqual(harness('packs', 'restore', '--root', root, ...legacyCache).sources, legacy.packSources);
+  const offline = { env: { ...env, GIT_ALLOW_PROTOCOL: '' } };
+  const load = engineRun(['load', '--root', root, ...legacyCache], offline);
+  assert.notEqual(load.status, 0);
+  assert.match(load.stderr, /需要缺失的能力 git\.release/u);
+  assert.equal(JSON.parse(fs.readFileSync(inventoryFile)).sha256, legacySha);
+
+  const synced = harness('packs', 'sync', '--root', root, ...legacyCache);
+  assert.deepEqual(synced.sources.map(source => source.id), ['git', 'go-server', 'release', 'rust', 'version']);
+  const syncArgs = ['--cache-dir', synced.cache];
+  const upgrade = harness('upgrade', '--root', root, ...syncArgs);
+  assert.equal(JSON.parse(fs.readFileSync(inventoryFile)).sha256, legacySha);
+  const applied = harness('upgrade', '--root', root, '--apply', upgrade.sha256, ...syncArgs);
+  assert.equal(applied.status, 'applied');
+  const migrated = JSON.parse(fs.readFileSync(path.join(applied.root, '.harness/bifang/inventory.json')));
+  assert.deepEqual(migrated.packSources, synced.sources);
+  assert.ok(migrated.active.includes('version.project'));
+  assert.ok(migrated.active.includes('release.workflow'));
+  assert.ok(!migrated.active.includes('workflow.version'));
+  const verify = engineRun(['verify', '--root', applied.root, ...syncArgs], offline);
+  assert.equal(verify.status, 0, verify.stderr);
+  const version = engineRun(['version', '--root', applied.root, '--expect', '0.1.0', ...syncArgs], offline);
+  assert.equal(version.status, 0, version.stderr);
+  assert.equal(JSON.parse(version.stdout).version, '0.1.0');
 });

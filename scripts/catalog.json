@@ -4,6 +4,13 @@
     "branch": "main"
   },
   "externalPacks": {
+    "git": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-git",
+      "branch": "main",
+      "title": "Git 工程流程",
+      "summary": "Git 仓库初始化、提交身份与模板、基线、非空主分支保护、推送创建 PR 和远端引用复核。",
+      "keywords": ["Git 管理", "git.commits", "git.release", "仓库身份", "提交模板", "PR", "发布分支", "标签"]
+    },
     "go-server": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-go-server",
       "branch": "main",
@@ -82,6 +89,13 @@
         "directions": [{ "direction": "web", "label": "React Web", "selection": "react-web.adapter" }]
       }
     },
+    "release": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-release",
+      "branch": "main",
+      "title": "源码发布与交付工作流",
+      "summary": "由开发人员调用并联动发布动作，决定目标分支与打 tag 策略、核对门禁并执行源码发布与交付。",
+      "keywords": ["发布流程", "release.workflow", "beta", "release", "ship", "目标分支", "标签", "更新日志", "运维交接"]
+    },
     "rust": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust",
       "branch": "main",
@@ -105,6 +119,13 @@
         "conflicts": ["nsh.adapter"],
         "directions": [{ "direction": "desktop", "label": "Tauri", "selection": "tauri.adapter" }]
       }
+    },
+    "version": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-version",
+      "branch": "main",
+      "title": "项目版本管理",
+      "summary": "读取产品版本、核对版本镜像和组合项目中的适配器版本。",
+      "keywords": ["版本管理", "version.project", "产品版本", "版本镜像", "发布版本"]
     }
   },
   "roles": [
@@ -140,28 +161,6 @@
     }
   ],
   "builtInPacks": [
-    {
-      "schemaVersion": 1,
-      "id": "git",
-      "title": "Git 工程流程",
-      "capabilities": [
-        {
-          "id": "git.commits",
-          "title": "Git 提交模板与消息验证",
-          "keywords": ["Git 管理", "仓库身份", "基线提交", "提交模板"],
-          "phase": "prepare",
-          "skill": ".agents/skills/desktop-configure-git-commits/SKILL.md"
-        },
-        {
-          "id": "git.release",
-          "title": "Git 源码发布与渠道引用",
-          "keywords": ["Git 管理", "发布分支", "标签", "远端推送"],
-          "phase": "deliver",
-          "skill": ".agents/skills/bifang-git-release/SKILL.md",
-          "requires": ["git.commits", "workflow.forms", "workflow.stages", "workflow.version"]
-        }
-      ]
-    },
     {
       "schemaVersion": 1,
       "id": "ui",
@@ -201,7 +200,7 @@
     {
       "schemaVersion": 1,
       "id": "workflow",
-      "title": "Harness Workspace、记录、表单、阶段与版本规则",
+      "title": "Harness Workspace、记录、表单与阶段规则",
       "capabilities": [
         {
           "id": "workflow.records",
@@ -231,13 +230,6 @@
           "phase": "prepare",
           "keywords": ["dev test beta release", "BIFANG_STAGE", "E2E", "语义审查", "推送前单元测试"],
           "skill": ".agents/skills/bifang-workflow-stages/SKILL.md"
-        },
-        {
-          "id": "workflow.version",
-          "title": "项目版本与镜像一致性",
-          "phase": "prepare",
-          "keywords": ["版本管理", "版本镜像", "产品版本", "发布版本"],
-          "skill": ".agents/skills/bifang-workflow-version/SKILL.md"
         }
       ]
     }

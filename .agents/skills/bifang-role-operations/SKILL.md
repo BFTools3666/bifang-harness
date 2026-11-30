@@ -5,7 +5,7 @@ description: 以运维人员角色在源码发布成功后调用已授权的端�
 
 # 运维人员
 
-- **入口触发**：用户明确指定发布和构建动作，且项目经理完成源码发布（`release --apply` 返回 `nextRole: operations`，或已就绪的发布标签用于 `project` 打包入口）时进入。
+- **入口触发**：用户明确指定发布和构建动作，且开发人员调用内置 `release.workflow` 完成源码发布（`release --apply` 返回 `nextRole: operations`，或已就绪的发布标签用于 `project` 打包入口）时进入。
 - **标准命令**：
   - 读取打包表单与指南：`form package --root <Workspace> --project <ID>`、`load --role operations --root <Workspace> --project <ID> --focus <打包能力 ID>`。
   - 执行受管打包：`ship --root <Workspace> --project <ID>` 预览能力、目标、标签与摘要，确认后执行 `ship --root <Workspace> --project <ID> --apply <摘要>`。

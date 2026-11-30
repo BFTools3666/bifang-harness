@@ -15,7 +15,9 @@ function fixture(t) {
   const request = path.join(scratch, 'request.json');
   const logo = createLogoFixture(scratch);
   function execute(command, args, cwd = scratch) {
-    return spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    return spawnSync(command, args, {
+      cwd, env: { ...process.env, BIFANG_PR_CLI: '' }, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+    });
   }
   function success(result) {
     assert.equal(result.status, 0, result.stderr || result.error?.message);
@@ -203,20 +205,32 @@ test('Workspace push gates affected members and ships independent product refs f
   const { scratch, root, cli, cliAt, run, runAt, git, add, request, write } = fixture(t);
   add('billing_api');
   add('audit_api');
+  const billingInventory = 'billing_api/.harness/bifang/inventory.json';
+  const billingSelectionSha = JSON.parse(fs.readFileSync(path.join(root, billingInventory), 'utf8')).sha256;
   const selected = ['--project', 'billing_api', '--project', 'audit_api'];
   const baseline = run('finalize', ...selected);
   run('finalize', ...selected, '--apply', baseline.sha256);
-  git('init', '--bare', '--template=', path.join(scratch, 'remote.git'));
+  git('init', '--bare', '--initial-branch=main', '--template=', path.join(scratch, 'remote.git'));
   git('remote', 'add', 'fixture', path.join(scratch, 'remote.git'));
   const push = ['push', '--remote', 'fixture'];
   assert.match(cli(...push, '--project', 'billing_api').stderr, /同时选择：audit_api/u);
   const first = run(...push, ...selected);
   assert.deepEqual(run(...push, ...selected, '--apply', first.sha256).verification.map(item => item.id), ['billing_api', 'audit_api']);
+  assert.match(cli(...push, ...selected).stderr, /禁止直接向 main 推送/u);
+  const workBranch = 'work/billing';
+  git('switch', '-c', workBranch);
+  git('push', 'fixture', 'HEAD:refs/heads/' + workBranch);
   write('billing_api/new.txt', 'Member source\n');
   git('add', '--', 'billing_api/new.txt');
   git('commit', '-m', 'feat: 更新账单');
   const memberPush = run(...push, '--project', 'billing_api');
-  assert.equal(run(...push, '--project', 'billing_api', '--apply', memberPush.sha256).verification[0].unit.results[0].passed, 1);
+  const pushedMember = run(...push, '--project', 'billing_api', '--apply', memberPush.sha256);
+  assert.equal(pushedMember.verification[0].unit.results[0].passed, 1);
+  assert.equal(pushedMember.pullRequest.status, 'manual-required');
+  assert.equal(pushedMember.pullRequest.base, 'main');
+  assert.equal(pushedMember.pullRequest.head, workBranch);
+  git('switch', 'main');
+  git('merge', '--ff-only', workBranch);
 
   const data = { version: '0.1.0', branch: 'main', date: '2026-11-30', channel: 'release',
     notes: { featureOptimizations: [{ 'zh-CN': '增加查询', 'en-US': 'Added queries' }] },
@@ -227,6 +241,7 @@ test('Workspace push gates affected members and ships independent product refs f
     const preview = run(...args);
     const released = run(...args, '--apply', preview.sha256);
     assert.equal(released.release.tag, id + '/v0.1.0-20261130');
+    if (id === 'billing_api') assert.equal(released.release.selectionSha256, billingSelectionSha);
     assert.equal(released.head, git('rev-parse', released.release.tag));
     assert.deepEqual(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n'),
       [id + '/.harness/release-context.json', id + '/release-notes.json']);
@@ -250,6 +265,9 @@ test('Workspace push gates affected members and ships independent product refs f
   assert.equal(checkoutGit('rev-parse', '--is-shallow-repository'), 'true');
   assert.equal(checkoutGit('rev-parse', '--abbrev-ref', 'HEAD'), 'HEAD');
   assert.equal(checkoutGit('rev-parse', 'HEAD'), billingHead);
+  const taggedInventory = path.join(checkout, billingInventory);
+  const originalInventory = fs.readFileSync(taggedInventory);
+  assert.equal(JSON.parse(originalInventory).sha256, billingSelectionSha);
   const untracked = path.join(checkout, 'billing_api/after-tag.txt');
   fs.writeFileSync(untracked, 'Unreviewed source change\n');
   const dirty = cliAt(checkout, 'ship', '--project', 'billing_api');
@@ -260,6 +278,7 @@ test('Workspace push gates affected members and ships independent product refs f
   assert.equal(detached.releaseHead, billingHead);
   const shipped = runAt(checkout, 'ship', '--project', 'billing_api', '--apply', detached.sha256);
   assert.equal(shipped.status, 'refs-verified');
+  assert.deepEqual(fs.readFileSync(taggedInventory), originalInventory);
   assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/billing_api/release', billingRef]);
   assert.equal(git('ls-remote', 'fixture', 'refs/heads/billing_api/release').split('\t')[0], billingHead);
   assert.equal(git('rev-parse', 'main'), mainHead);
@@ -271,7 +290,8 @@ test('Workspace push gates affected members and ships independent product refs f
   assert.notEqual(wrongTag.status, 0);
   assert.match(wrongTag.stderr, /发布.*(?:标签|引用)/u);
   assert.equal(checkoutGit('rev-parse', 'HEAD'), billingHead);
-  assert.equal(git('ls-remote', 'fixture', 'refs/heads/main').split('\t')[0], memberPush.head);
+  assert.equal(git('ls-remote', 'fixture', 'refs/heads/main').split('\t')[0], first.head);
+  assert.equal(git('ls-remote', 'fixture', 'refs/heads/' + workBranch).split('\t')[0], memberPush.head);
   assert.equal(git('status', '--porcelain'), '');
   assert.ok(fs.existsSync(path.join(root, 'audit_api/release-notes.json')));
 });

@@ -1,5 +1,5 @@
 import { assertIds } from './catalog.mjs';
-import { orderCapabilities, planSelection } from './selection.mjs';
+import { canonicalCapabilityId, orderCapabilities, planSelection, projectDefaultsFor } from './selection.mjs';
 
 // 仅用于兼容未升级 pack.json 的旧版远端缓存。
 const legacyMemberSuffixes = new Map([
@@ -16,8 +16,7 @@ function memberSuffixFor(adapter) {
 
 export function planWorkspaceMembers(catalog, chosen = []) {
   assertIds(chosen, '能力选择');
-  const sharedPacks = new Set(catalog.packs.filter(pack => pack.builtIn).map(pack => pack.id));
-  const selected = [...new Set(chosen.map(id => catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id))];
+  const selected = [...new Set(chosen.map(id => canonicalCapabilityId(catalog, id)))];
   const choices = selected.map(id => {
     const capability = catalog.capabilities.get(id);
     if (!capability) throw new Error(`未知能力 ${id}，请查看能力地图`);
@@ -36,6 +35,8 @@ export function planWorkspaceMembers(catalog, chosen = []) {
   }
   if (!adapters.size) throw new Error('请选择一个有创建入口的框架能力');
 
+  const sharedPacks = new Set(catalog.packs.filter(pack => pack.builtIn).map(pack => pack.id));
+  for (const step of orderCapabilities(catalog, projectDefaultsFor(catalog))) sharedPacks.add(step.pack);
   const assigned = new Set();
   const members = [...adapters.values()].map(adapter => {
     const relevantPacks = new Set(choices.filter(({ capability }) => capability.pack === adapter.pack)

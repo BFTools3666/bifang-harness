@@ -1,6 +1,16 @@
 import { assertFields, assertIds, phases, readJson } from './catalog.mjs';
 
 const phaseOrder = new Map(phases.map((phase, index) => [phase, index]));
+export const releaseWorkflowId = 'release.workflow';
+const projectDefaultCapabilities = ['git.release', 'ui.identity', 'version.project', releaseWorkflowId];
+
+export function projectDefaultsFor() {
+  return projectDefaultCapabilities;
+}
+
+export function canonicalCapabilityId(catalog, id) {
+  return catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id;
+}
 
 export function readSelection(file) {
   const value = readJson(file);
@@ -12,7 +22,10 @@ export function readSelection(file) {
 
 function getCapability(catalog, id, owner) {
   const item = catalog.capabilities.get(id);
-  if (!item) throw new Error(owner ? `${owner} 需要缺失的能力 ${id}` : `未知能力 ${id}，请查看能力地图`);
+  if (!item) {
+    const message = owner ? `${owner} 需要缺失的能力 ${id}` : `未知能力 ${id}，请查看能力地图`;
+    throw new Error(message);
+  }
   return item;
 }
 
@@ -51,8 +64,10 @@ function activate(catalog, roots, selected, includeProjectDefaults = false) {
   for (const id of active) {
     const item = getCapability(catalog, id);
     if (includeProjectDefaults && item.projectEntry) {
-      active.add('git.release');
-      active.add('ui.identity');
+      for (const dependency of projectDefaultsFor(catalog)) {
+        getCapability(catalog, dependency, id);
+        active.add(dependency);
+      }
     }
     for (const dependency of item.requiresSelection) {
       if (!selected.has(dependency)) throw new Error(`${id} 要求显式同选 ${dependency}`);
@@ -74,7 +89,7 @@ function activate(catalog, roots, selected, includeProjectDefaults = false) {
 export function planSelection(catalog, selectedIds, focus = []) {
   assertIds(selectedIds, '能力选择');
   assertIds(focus, '本次关注能力');
-  const canonicalId = id => catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id;
+  const canonicalId = id => canonicalCapabilityId(catalog, id);
   const selected = new Set(selectedIds.map(canonicalId));
   const focused = [...new Set(focus.map(canonicalId))];
   const active = activate(catalog, selected, selected, true);

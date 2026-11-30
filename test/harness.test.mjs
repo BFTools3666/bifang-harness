@@ -7,7 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/catalog.mjs';
-import { engineArgs, engineFile as engine, resource, testCatalog } from './workspace.mjs';
+import { engineArgs, engineFile as engine, packRoot, resource, testCatalog } from './workspace.mjs';
 import { requireShipTarget } from '../scripts/workflow-forms.mjs';
 import { acceptsWorkspaceGo, describeAdapterCreationForm } from '../scripts/shared-creation-fields.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
@@ -53,7 +53,8 @@ test('published map matches all discoverable capability entries', () => {
   assert.deepEqual(map.roles.map(role => role.id), roleIds);
   assert.ok(map.capabilities.some(item => item.id === 'nsh.develop'));
   assert.ok(map.capabilities.some(item => item.id === 'nsh.design'));
-  assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['git', 'ui', 'workflow']);
+  assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['ui', 'workflow']);
+  for (const id of ['git', 'release', 'version']) assert.equal(map.packs.find(pack => pack.id === id).builtIn, false);
   assert.ok(!map.capabilities.some(item => /^(cli|mantine|mcp)\./u.test(item.id)));
   assert.ok(!map.packs.some(pack => pack.id === 'mantine'));
   const markdown = output(engine, ['map', '--format', 'markdown']);
@@ -298,8 +299,11 @@ test('legacy project direction and framework forms remain available with explici
 
 test('Harness derives release and package choices from the selected adapter', t => {
   const cache = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
-  const search = harness('discover', '--pack', 'workflow', '--query', '版本管理', ...cache);
-  assert.deepEqual(search.matches.map(item => item.id), ['workflow.version']);
+  const search = harness('discover', '--pack', 'version', '--query', '版本管理', ...cache);
+  assert.deepEqual(search.matches.map(({ id, synced, syncCommand }) => [id, synced, syncCommand]),
+    [['version', false, 'node scripts/harness.mjs packs sync --pack version']]);
+  assert.deepEqual(harness('discover', '--pack', 'version', '--query', '版本管理').matches.map(item => item.id),
+    ['version.project']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'Harness 升级', ...cache).matches.map(item => item.id),
     ['workflow.workspace']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', '创建项目', ...cache).matches.map(item => item.id),
@@ -307,7 +311,9 @@ test('Harness derives release and package choices from the selected adapter', t 
   const args = ['--select', 'tauri.adapter'];
   assert.deepEqual(harness('form', 'create', ...args).adapterPacks, ['tauri']);
   const release = harness('form', 'release', ...args);
-  assert.deepEqual(release.fields.map(field => field.id), ['branch', 'channel', 'version', 'date', 'notes', 'gates', 'after']);
+  assert.deepEqual(release.fields.map(field => field.id),
+    ['branch', 'channel', 'targetBranch', 'tag', 'version', 'date', 'notes', 'gates', 'after']);
+  for (const id of ['targetBranch', 'tag']) assert.equal(release.fields.find(field => field.id === id).required, false);
   assert.deepEqual(release.fields.find(field => field.id === 'gates').choices.map(choice => choice.id), ['e2e', 'semanticReview']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'BIFANG_STAGE', ...cache).matches.map(item => item.id),
     ['workflow.stages']);
@@ -667,19 +673,31 @@ test('selected desktop, web and server capabilities can create one combined proj
   assert.equal(result.initialized.find(entry => entry.capability === 'react-web.adapter').serverMode, 'create');
 });
 
-test('Git and the shared UI load from the Harness without external packs', t => {
+test('Git, version and release load from independent directories without an adapter', t => {
   const root = temporary(t);
-  for (const id of ['cli', 'mantine', 'mcp', 'git', 'ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
+  for (const id of ['cli', 'mantine', 'mcp', 'ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
+  for (const id of ['git', 'release', 'version']) fs.cpSync(packRoot(id), path.join(root, 'bifang-skills-for-' + id), {
+    recursive: true,
+    filter: file => path.basename(file) !== '.git',
+  });
   const args = ['--packs-dir', root, '--select', 'git.release', '--select', 'ui.foundation'];
   const plan = harness('plan', ...args);
-  assert.deepEqual(ids(plan), ['git.commits', 'workflow.forms', 'workflow.stages', 'workflow.version', 'ui.foundation', 'git.release']);
+  assert.deepEqual(ids(plan), ['git.commits', 'workflow.forms', 'workflow.stages', 'version.project', 'ui.foundation', 'git.release']);
+  assert.deepEqual(harness('plan', '--packs-dir', root, '--select', 'version.project').selected, ['version.project']);
+  assert.deepEqual(ids(harness('load', '--packs-dir', root, '--select', 'version.project')), ['version.project']);
   const loaded = harness('load', ...args);
   assert.deepEqual(ids(loaded), ids(plan));
+  const git = loaded.steps.find(step => step.id === 'git.commits');
+  assert.ok(git.resources.some(item => item.file === path.join(path.dirname(git.skill), 'references/commit-convention.md')));
   for (const step of loaded.steps) {
     assert.equal(step.content, fs.readFileSync(step.skill, 'utf8'));
     assert.equal(step.name, path.basename(path.dirname(step.skill)));
   }
-  for (const id of ['cli.adapter', 'cli.package', 'mcp.adapter']) {
+  const release = harness('load', '--packs-dir', root, '--select', 'release.workflow').steps.at(-1);
+  assert.equal(release.id, 'release.workflow');
+  assert.deepEqual(release.resources.map(item => item.url).sort(),
+    ['scripts/release-forms.mjs', 'scripts/release-notes.mjs', 'scripts/release-workflow.mjs']);
+  for (const id of ['workflow.version', 'cli.adapter', 'cli.package', 'mcp.adapter']) {
     const excluded = invoke(engine, ['plan', '--packs-dir', root, '--select', id]);
     assert.notEqual(excluded.status, 0);
     assert.ok(excluded.stderr.includes('未知能力 ' + id));
@@ -757,7 +775,7 @@ test('saved NSH selection works from a different cwd and focus preserves require
   assert.ok(ids(web).includes('nsh.design') && ids(web).includes('nsh.web'));
   assert.ok(!ids(web).includes('nsh.desktop') && !ids(web).includes('nsh.deep-link') && !ids(web).includes('git.release'));
   assert.deepEqual(ids(harness('load', '--selection', file, '--focus', 'git.release')),
-    ['git.commits', 'workflow.forms', 'workflow.stages', 'workflow.version', 'git.release']);
+    ['git.commits', 'workflow.forms', 'workflow.stages', 'version.project', 'git.release']);
   const deepLink = ids(harness('plan', '--selection', file, '--focus', 'nsh.deep-link'));
   assert.ok(deepLink.indexOf('nsh.desktop') < deepLink.indexOf('nsh.single-instance'));
   assert.ok(deepLink.indexOf('nsh.single-instance') < deepLink.indexOf('nsh.deep-link'));
@@ -837,31 +855,38 @@ test('shipping capability validation requires a locally retained form with uniqu
   assert.match(validate().stderr, /应为可随 Skill 装入下游/u);
 });
 
-test('owned Skill references use Git URLs with materialized targets', () => {
+test('owned Skill references use materialized remote or local pack targets', () => {
   const catalog = testCatalog();
   const invalid = [];
-  function check(file) {
+  function check(file, root) {
     const markdown = fs.readFileSync(file, 'utf8');
     for (const [, link] of markdown.matchAll(/(?<!!)\[[^\]\n]+\]\(([^()\s]+)\)/gu)) {
       if (link.startsWith('#')) continue;
-      const target = sourceReference(link, catalog);
-      if ((target && !fs.existsSync(target)) || !/^[a-zA-Z][\w+.-]*:/u.test(link)) {
+      if (!/^[a-zA-Z][\w+.-]*:/u.test(link)) {
+        const relativeLink = decodeURIComponent(link.split('#', 1)[0]);
+        const local = path.resolve(path.dirname(file), relativeLink);
+        const relative = path.relative(root, local);
+        if (!path.isAbsolute(relativeLink) && relative !== '..' && !relative.startsWith('..' + path.sep) &&
+            !path.isAbsolute(relative) && fs.existsSync(local)) continue;
         invalid.push(`${path.relative(workspace, file)} → ${link}`);
+        continue;
       }
+      const target = sourceReference(link, catalog);
+      if (target && !fs.existsSync(target)) invalid.push(`${path.relative(workspace, file)} → ${link}`);
     }
   }
-  function inspect(directory) {
+  function inspect(directory, root) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
-      if (entry.isDirectory() && !['vendor', 'assets'].includes(entry.name)) inspect(file);
-      if (entry.isFile() && entry.name.endsWith('.md')) check(file);
+      if (entry.isDirectory() && !['vendor', 'assets'].includes(entry.name)) inspect(file, root);
+      if (entry.isFile() && entry.name.endsWith('.md')) check(file, root);
     }
   }
   for (const root of new Set(catalog.packs.map(pack => pack.root))) {
-    check(path.join(root, 'README.md'));
-    inspect(path.join(root, '.agents', 'skills'));
+    check(path.join(root, 'README.md'), root);
+    inspect(path.join(root, '.agents', 'skills'), root);
   }
-  for (const file of ['AGENTS.md', 'CAPABILITIES.md', 'MIGRATION.md', 'WORKFLOWS.md']) check(path.join(harnessRoot, file));
+  for (const file of ['AGENTS.md', 'CAPABILITIES.md', 'MIGRATION.md', 'WORKFLOWS.md']) check(path.join(harnessRoot, file), harnessRoot);
   assert.deepEqual(invalid, []);
 });
 
