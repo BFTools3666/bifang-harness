@@ -15,9 +15,9 @@ export function createWorkspace({ values, harnessRoot }) {
   assertOutsideProject(root);
   assertDownstreamLocation(root, { packs: [] }, harnessRoot);
   emptyTarget(root);
-  const { name } = readWorkspaceRequest(values.request, path.basename(root));
-  const manifest = withFramework({ schemaVersion: 1, name, repository: 'monorepo', projects: [] });
-  const result = { root, name, projects: [], manifest: workspaceManifest,
+  const names = readWorkspaceRequest(values.request, path.basename(root));
+  const manifest = withFramework({ schemaVersion: 1, ...names, repository: 'monorepo', projects: [] });
+  const result = { root, ...names, projects: [], manifest: workspaceManifest,
     repository: manifest.repository, framework: frameworkDirectory, scripts: ['projects', 'dev', 'debug', 'test'] };
   if (!values.apply) return { status: 'preview', ...result };
 

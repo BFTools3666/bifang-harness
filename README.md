@@ -102,11 +102,11 @@ node scripts/harness.mjs upgrade --root /path/to/project
 
 新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展和服务各有自己的子目录、依赖和版本，能力选择以成员的 `.harness/bifang/capabilities.json` 为准。
 
-子项目和 `framework/` 库统一按 `{项目名}-{类型}-{其他附加}` 命名。每套 Workspace 使用自己的下游项目名作为前缀。类型取实际宿主或库类型，附加部分用来标明用途。例如，`quick-start` 可以有 `quick-start-tauri-desktop` 和 `framework/quick-start-node-rules`，`billing-suite` 可以有 `billing-suite-go-server-api`。创建表单的 `projectId` 使用对应的 `snake_case` 形式。
+子项目和 `framework/` 库统一按 `{项目名}-{类型}-{其他附加}` 命名。每套 Workspace 使用自己的下游项目英文名对应的目录名作为前缀。类型取实际宿主或库类型，附加部分用来标明用途。例如，`quick-start` 可以有 `quick-start-tauri-desktop` 和 `framework/quick-start-node-rules`，`billing-suite` 可以有 `billing-suite-go-server-api`。创建表单的 `projectId` 使用对应的 `snake_case` 形式。
 
-新建 Workspace、独立项目或子项目时，名称尚未确认就先问「您要创建的项目名称叫什么？」。接着单独收集保存目录，复用用户已经明确提供的目录。目录由用户指定且必须在 Harness 源码工程之外。每轮只问一个适用且尚未确认的问题。
+新建 Workspace、独立项目或子项目时，名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。接着单独收集保存位置，复用用户已经明确提供的目录。目录由用户指定且必须在 Harness 源码工程之外。每轮只问一个适用且尚未确认的问题。
 
-三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 或独立项目时，填写最终项目目录，该目录须位于已有项目之外。独立项目的目录名须与 `projectId` 一致。追加子项目时，填写用户指定的已有下游 Workspace 目录，最终落在其 `<projectId>` 子目录。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
+三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 或独立项目时，填写已有项目之外的最终目录。若用户只给了上级目录，把建议的英文目录名接在该目录下，预览完整路径供其确认。独立项目的目录名须与 `projectId` 一致。追加子项目时，填写用户指定的已有下游 Workspace 目录，最终落在其 `<projectId>` 子目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
 
 收齐信息后先预览，向用户展示解析后的实际创建路径。用户确认后，把 `create` 预览返回的 `root` 或 `add` 预览返回的 `workspace` 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。
 
@@ -121,7 +121,9 @@ node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/infr
   --select go-server.adapter
 ```
 
-Workspace 名称默认取目录名，可在创建请求中提供 `{"name":"产品工作区"}`。`form add` 列出通用字段和可选框架，未同步能力包时仍可读取通用字段。选定框架后，同一命令加 `--select` 返回该端的 `forms`。每份追加请求指定自己的 `projectId`、用途和需求，再填写所选端的字段。
+Workspace 根据英文名建议小写、以连字符分隔的目录名。例如，将「毕方测试项目」译为 `Bifang Test Project`，建议在用户选定的位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为请求，再用 `create --root /path/to/bifang-test-project --request /path/to/workspace-request.json` 预览两个名称和实际路径。命令行省略展示名时，默认取目录名。
+
+`form add` 列出通用字段和可选框架，未同步能力包时仍可读取通用字段。选定框架后，同一命令加 `--select` 返回该端的 `forms`。每份追加请求指定自己的 `projectId`、用途和需求，再填写所选端的字段。独立项目和子项目由助手根据英文名拟定 `snake_case` 项目标识，沿用用户已提供的有效标识，在最终汇总中核对双语名称和项目标识。
 
 ```json
 {

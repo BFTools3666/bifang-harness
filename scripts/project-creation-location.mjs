@@ -8,10 +8,19 @@ import { workspaceManifest } from './workspace-runner.mjs';
 
 const projectMarkers = ['.git', workspaceManifest, ...projectRootMarkers, layerPath + '/capabilities.json'];
 
+function assertNoHanInPath(directory) {
+  if (/\p{Script=Han}/u.test(directory)) {
+    throw new Error('保存路径不能包含汉字，请提供不含汉字的保存位置：' + directory);
+  }
+}
+
 export function creationRoot(input, { existing = false, expected } = {}) {
   const tilde = typeof input === 'string' &&
     (input === '~' || input.startsWith('~/') || (path.sep === '\\' && input.startsWith('~\\')));
-  const root = projectRoot(tilde ? path.resolve(os.homedir(), '.' + input.slice(1)) : input, !existing);
+  const expanded = tilde ? path.resolve(os.homedir(), '.' + input.slice(1)) : input;
+  if (typeof expanded === 'string' && expanded.trim()) assertNoHanInPath(path.resolve(expanded));
+  const root = projectRoot(expanded, !existing);
+  assertNoHanInPath(root);
   if (expected !== undefined && root !== expected) throw new Error('保存位置已改变，请重新预览：' + root);
   return root;
 }

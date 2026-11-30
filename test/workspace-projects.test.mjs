@@ -35,6 +35,53 @@ function rejected(result, message) {
   assert.match(result.stderr, message);
 }
 
+test('Workspace creation preserves bilingual names under an English directory', t => {
+  const { scratch, harness } = fixture(t);
+  const root = path.join(scratch, 'bifang-test-project');
+  const request = path.join(scratch, 'workspace-request.json');
+  const name = '毕方测试项目';
+  const nameEn = 'Bifang Test Project';
+  fs.writeFileSync(request, JSON.stringify({ name }));
+  const args = ['--root', root, '--request', request];
+  const legacy = harness('create', ...args);
+  assert.equal(legacy.name, name);
+  assert.ok(!Object.hasOwn(legacy, 'nameEn'));
+
+  fs.writeFileSync(request, JSON.stringify({ name, nameEn }));
+  const preview = harness('create', ...args);
+  assert.equal(preview.root, root);
+  assert.equal(preview.name, name);
+  assert.equal(preview.nameEn, nameEn);
+  assert.ok(!fs.existsSync(root));
+  const created = harness('create', ...args, '--apply');
+  assert.deepEqual(created, { ...preview, status: 'created' });
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
+  assert.equal(manifest.name, name);
+  assert.equal(manifest.nameEn, nameEn);
+});
+
+test('Workspace preview and apply reject Han in supplied and resolved creation paths', t => {
+  const { scratch, cli } = fixture(t);
+  const hanParent = path.join(scratch, '项目目录');
+  const englishParent = path.join(scratch, 'english-directory');
+  fs.mkdirSync(hanParent);
+  fs.mkdirSync(englishParent);
+  const englishAlias = path.join(scratch, 'english-alias');
+  const hanAlias = path.join(scratch, '目录别名');
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(hanParent, englishAlias, linkType);
+  fs.symlinkSync(englishParent, hanAlias, linkType);
+  const targets = [path.join(scratch, '毕方测试项目'), path.join(scratch, '𠀀-project'),
+    path.join(hanParent, 'new-workspace'), path.join(englishAlias, 'new-workspace'), path.join(hanAlias, 'new-workspace')];
+  for (const root of targets) {
+    rejected(cli('create', '--root', root), /不能包含汉字/u);
+    rejected(cli('create', '--root', root, '--apply'), /不能包含汉字/u);
+    assert.ok(!fs.existsSync(root));
+  }
+  assert.deepEqual(fs.readdirSync(hanParent), []);
+  assert.deepEqual(fs.readdirSync(englishParent), []);
+});
+
 test('Workspace preview and creation require a location outside existing projects', t => {
   const { scratch, root, runFrom, cli } = fixture(t);
   const current = path.join(scratch, 'Product');
@@ -123,24 +170,33 @@ test('standalone creation rejects project descendants and accepts an explicit ex
   fs.symlinkSync(source, alias, process.platform === 'win32' ? 'junction' : 'dir');
   const occupied = path.join(source, projectId);
   fs.mkdirSync(occupied);
+  const hanParent = path.join(scratch, '项目目录');
+  fs.mkdirSync(hanParent);
   for (const apply of [[], ['--apply']]) {
     rejected(runFrom(source, 'create', '--root', projectId, ...inputs, ...apply), /现有项目目录之外/u);
     rejected(cli('create', '--root', path.join(alias, projectId), ...inputs, ...apply), /现有项目目录之外/u);
+    rejected(cli('create', '--root', path.join(hanParent, projectId), ...inputs, ...apply), /不能包含汉字/u);
   }
   assert.deepEqual(fs.readdirSync(source), [projectId]);
   assert.deepEqual(fs.readdirSync(occupied), []);
+  assert.deepEqual(fs.readdirSync(hanParent), []);
 
   const target = path.join(scratch, projectId);
   const relativeToHome = path.relative(os.homedir(), target);
   const providedPath = path.isAbsolute(relativeToHome) ? target : '~' + path.sep + relativeToHome;
   const preview = runFrom(source, 'create', '--root', providedPath, ...inputs);
   assert.equal(preview.status, 0, preview.stderr);
-  assert.equal(JSON.parse(preview.stdout).root, target);
+  const { root: previewRoot, identity } = JSON.parse(preview.stdout);
+  assert.equal(previewRoot, target);
+  assert.equal(identity.nameZh, '接口');
+  assert.equal(identity.nameEn, 'New API');
   assert.ok(!fs.existsSync(target));
   const created = runFrom(source, 'create', '--root', providedPath, ...inputs, '--apply');
   assert.equal(created.status, 0, created.stderr);
   assert.equal(JSON.parse(created.stdout).root, target);
-  assert.ok(fs.existsSync(path.join(target, '.harness/creation.json')));
+  const record = JSON.parse(fs.readFileSync(path.join(target, '.harness/creation.json'), 'utf8'));
+  assert.equal(record.project.nameZh, identity.nameZh);
+  assert.equal(record.project.nameEn, identity.nameEn);
 });
 
 test('member creation extends an explicitly selected Workspace and excludes the source Harness', t => {
@@ -175,6 +231,24 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   assert.equal(approved.status, 0, approved.stderr);
   assert.equal(JSON.parse(approved.stdout).root, path.join(root, 'api'));
   assert.ok(fs.existsSync(path.join(root, 'api/.harness/creation.json')));
+});
+
+test('A legacy Workspace with Han in its path can still verify existing members', t => {
+  const { scratch, root, harness, cli, member } = fixture(t);
+  harness('create', '--root', root, '--apply');
+  harness('add', ...member('api', '业务接口', '处理请求', 'go-server.adapter', ['server']), '--apply');
+  const legacy = path.join(scratch, '旧项目');
+  fs.renameSync(root, legacy);
+  const inventory = path.join(legacy, 'workspace.json');
+  const before = fs.readFileSync(inventory);
+  const beforeEntries = fs.readdirSync(legacy).sort();
+  const [, , ...memberInputs] = member('jobs', '任务服务', '调度任务', 'go-server.adapter', ['server']);
+  const args = ['add', '--root', legacy, ...memberInputs];
+  rejected(cli(...args), /不能包含汉字/u);
+  rejected(cli(...args, '--apply'), /不能包含汉字/u);
+  assert.deepEqual(fs.readFileSync(inventory), before);
+  assert.deepEqual(fs.readdirSync(legacy).sort(), beforeEntries);
+  harness('verify', '--root', legacy, '--project', 'api');
 });
 
 test('Workspace starts empty and accepts many separate projects of different and repeated types', t => {

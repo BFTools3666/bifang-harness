@@ -5,10 +5,11 @@ import { readReleaseGates } from './project-gates.mjs';
 import { releaseStages } from './stage-runner.mjs';
 
 const projectNameQuestion = '您要创建的项目名称叫什么？';
+const englishNameField = { id: 'nameEn', label: '英文名称', type: 'string', required: true };
 const identityFields = [
   { id: 'nameZh', label: projectNameQuestion, type: 'string', required: true },
   { id: 'projectId', label: '项目 ID', type: 'string', required: true },
-  { id: 'nameEn', label: '英文名称', type: 'string', required: true },
+  englishNameField,
   { id: 'owner', label: '项目负责人', type: 'string', required: true },
 ];
 const requirementField = { id: 'requirements', label: '需求与验收条件', type: 'string', multiline: true, required: false };
@@ -18,13 +19,16 @@ const projectAssetFields = [
 ];
 const frameworkField = { id: 'framework', label: '项目框架', type: 'choice', required: true };
 const purposeField = { id: 'purpose', label: '子项目用途', type: 'string', required: true };
-const workspaceFields = [{ id: 'name', label: projectNameQuestion, type: 'string', required: false }];
+const workspaceName = { id: 'name', label: projectNameQuestion, type: 'string', required: false,
+  help: '保留用户提供的展示名。若为中文，先译为英文，再据此建议保存目录名。' };
+const workspaceFields = [workspaceName,
+  { ...englishNameField, required: false, help: '由助手补译中文展示名，沿用用户已提供的英文名。' }];
 const createFields = [...identityFields, requirementField, frameworkField, ...projectAssetFields];
 const memberFields = [...identityFields, purposeField, requirementField, frameworkField, ...projectAssetFields];
 const rootField = { id: 'root', label: '您希望把项目放在哪个文件夹？', type: 'string', required: true,
-  cliOption: '--root', help: '请提供当前项目目录之外的最终保存目录。' };
+  cliOption: '--root', help: '请提供当前项目目录之外的最终保存目录。路径各级目录均不得含中文。' };
 const memberRootField = { ...rootField, label: '您希望把子项目加到哪个工作区？',
-  help: '请提供 Harness 源码工程之外的已有下游 Workspace 目录，预览会显示子项目的最终保存目录。' };
+  help: '请提供 Harness 源码工程之外的已有下游 Workspace 目录。路径各级目录均不得含中文，预览会显示子项目的最终保存目录。' };
 const releaseActions = [
   { value: 'none', label: '仅完成本地源码发布', fields: [] },
   { value: 'package', label: '调用已登记的打包入口', fields: ['capability', 'target'] },
@@ -74,11 +78,21 @@ export function describeForm(stage, plan, catalog) {
   };
   if (['workspace', 'create', 'add'].includes(stage)) {
     const previewField = stage === 'add' ? 'workspace' : 'root';
-    header.interaction.instructions += ' 保存位置由用户提供。预览时展示实际保存目录。' +
+    header.interaction.instructions += ' 保存位置由用户提供。若路径的任一级目录含中文，请用户提供其他位置。' +
+      (stage === 'add' ? '' : '用户只提供上级目录时，将建议的英文目录名接在该目录下，预览用 --root 传完整的最终路径。') +
+      '预览时展示实际保存目录。' +
       ` 确认后将预览返回的绝对路径 ${previewField} 作为 --root，沿用其余参数并加 --apply。`;
   }
-  if (stage === 'workspace') return { ...header, fields: [...workspaceFields, rootField] };
+  if (stage === 'workspace') {
+    header.interaction.instructions += ' 保留项目展示名，用户只给中文名时主动译为英文。' +
+      '询问保存位置时，根据英文名建议小写、以连字符分隔的最终目录名，例如 bifang-test-project。' +
+      '将展示名和英文名分别写入请求的 name 和 nameEn，预览时展示这两个名称。';
+    return { ...header, fields: [workspaceName, rootField], request: { fields: workspaceFields, option: '--request' } };
+  }
   if (stage === 'add' || stage === 'create') {
+    header.interaction.instructions += ' 保留用户提供的展示名，主动补译缺失的展示名。' +
+      '询问保存位置前根据英文名拟定 snake_case 项目标识，沿用用户已提供的有效标识。' +
+      '使用该标识作为项目目录名，在最终汇总中核对双语名称和项目标识。';
     const adapters = creationAdapters(plan.steps);
     const frameworks = creationAdapters(catalog?.capabilities.values() ?? adapters)
       .map(({ id, title, source }) => ({ id, title, source }));
@@ -111,7 +125,13 @@ export function readWorkspaceRequest(file, defaultName) {
   if (!file) return { name: textField(defaultName, 'name') };
   const model = readJson(file);
   assertFields(model, fieldIds(workspaceFields), file);
-  return { name: textField(Object.hasOwn(model, 'name') ? model.name : defaultName, 'name') };
+  const name = textField(Object.hasOwn(model, 'name') ? model.name : defaultName, 'name');
+  if (!Object.hasOwn(model, 'nameEn')) return { name };
+  const nameEn = textField(model.nameEn, 'nameEn');
+  if (/\p{Script=Han}/u.test(nameEn) || !/\p{Script=Latin}/u.test(nameEn)) {
+    throw new Error('nameEn 应为英文名称');
+  }
+  return { name, nameEn };
 }
 
 export function readCreateRequest(file, plan, member = false) {

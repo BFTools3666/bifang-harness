@@ -228,7 +228,7 @@ test('every form asks one question per turn and creation requires a user-provide
     harness('form', 'release', ...selected),
     harness('form', 'package', ...selected),
   ];
-  for (const { stage, interaction, fields } of forms) {
+  for (const { stage, interaction, fields, request } of forms) {
     assert.equal(interaction?.mode, 'one-question-per-turn', stage);
     assert.match(interaction.instructions, /每轮只问一个.*收到明确答复后再继续/u, stage);
     if (['workspace', 'add', 'create'].includes(stage)) {
@@ -241,6 +241,16 @@ test('every form asks one question per turn and creation requires a user-provide
       assert.match(interaction.instructions, /保存位置由用户提供.*实际保存目录/u, stage);
       assert.ok(interaction.instructions.includes((stage === 'add' ? 'workspace' : 'root') + ' 作为 --root'), stage);
       assert.match(fields[1].help, stage === 'add' ? /已有下游 Workspace/u : /当前项目目录之外/u, stage);
+      assert.match(fields[1].help, /不得含中文/u, stage);
+      if (stage !== 'add') assert.match(interaction.instructions, /上级目录.*英文目录名.*--root.*最终路径/u, stage);
+    }
+    if (stage === 'workspace') {
+      assert.deepEqual(fields.map(field => field.id), ['name', 'root']);
+      assert.equal(request.option, '--request');
+      assert.deepEqual(request.fields.map(field => field.id), ['name', 'nameEn']);
+      assert.match(interaction.instructions, /主动译为英文.*bifang-test-project/u);
+    } else if (stage === 'add' || stage === 'create') {
+      assert.match(interaction.instructions, /补译.*根据英文名拟定 snake_case 项目标识/u, stage);
     }
   }
 });
