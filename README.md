@@ -3,6 +3,7 @@
 毕方 Harness 是下游 Monorepo 的主入口。Workspace 登记各项目和共享业务库，开发人员可以选择一个或多个成员。Harness 管理角色、协作、通用门禁运行器、表单、工程记录和 Logo，并通过能力地图调用独立能力包。Git、版本管理和发布流程由共用包提供，各框架包维护自己的详细表单、实现、验证、版本读取和打包。
 
 - [工作入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)
+- [源码仓库的 Git 工作方式](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md#源码仓库的-git-工作方式)
 - [角色与流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md)
 - [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)
 - [提取范围与对应关系](https://github.com/BFTools3666/bifang-harness/blob/main/MIGRATION.md)
@@ -32,7 +33,7 @@ Git、版本和发布流程均已拆分并登记为独立远端能力包，属�
 
 | 能力包 | 职责 |
 | --- | --- |
-| [bifang-skills-for-git](https://github.com/BFTools3666/bifang-skills-for-git) | 仓库身份、提交模板、基线、非空远端禁止直推 `main`/`master`、工作分支推送并自动创建描述改动内容的 PR、远端引用复读 |
+| [bifang-skills-for-git](https://github.com/BFTools3666/bifang-skills-for-git) | 仓库身份、提交模板和基线，以及下游项目的主分支保护、工作分支推送建 PR 和远端引用复核 |
 | [bifang-skills-for-version](https://github.com/BFTools3666/bifang-skills-for-version) | 产品版本格式校验、阶段版本读取和跨适配器一致性 |
 | [bifang-skills-for-release](https://github.com/BFTools3666/bifang-skills-for-release) | 由开发人员调用并联动发布动作，决定目标分支与打 tag 策略、维护双语更新日志、门禁顺序与推送或交接运维打包 |
 
@@ -64,7 +65,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 | `workflow.records` | 成员创建/升级自动加载 | 为所选成员生成 Plan、ADR 与 ChangeLog | 实施步骤、决策证据、用户确认和验收结果 |
 | `workflow.stages` | 随适配器自动加载 | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
 | `version.project` | 强制内置自动加载 | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
-| `git.commits`、`git.release` | 强制内置自动加载 | Workspace 根 Git、提交模板、基线、非空主分支保护、工作分支推送创建 PR、发布分支与标签和远端引用复核 | 实际仓库状态、已确认分支和发布后动作 |
+| `git.commits`、`git.release` | 强制内置自动加载 | 下游 Workspace 根 Git、提交模板、基线、非空远端主分支保护、工作分支推送创建 PR、发布分支与标签和远端引用复核 | 实际仓库状态、已确认分支和发布后动作 |
 | `release.workflow` | 强制内置自动加载 | 由开发人员调用，联动发布动作决定目标分支与打 tag，`release`、`ship` 预览与执行，发布上下文、日志及门禁顺序 | 已确认的请求、发布目标、平台入口及制品路径 |
 
 ## 共用 UI
@@ -393,7 +394,7 @@ Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。We
 | `beta` | 候选发布。当次分别确认 E2E 和语义审查。渠道为 `beta`，标签为 `v<x.y.z>-beta.<YYYYMMDD>`。Monorepo 的远端渠道和标签加 `<项目ID>/` 前缀。 |
 | `release` | 正式发布。单独确认本次 E2E 和语义审查。渠道为 `release`，标签为 `v<x.y.z>-<YYYYMMDD>`，可沿用已发 beta 的产品版本。Monorepo 使用同一成员前缀规则。 |
 
-Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和打包进程。普通推送支持 `dev`、`test`、`main` 和其他工作分支。发布检查选定源码分支、渠道和标签，Monorepo 的 `ship` 推送所选成员的渠道与标签。使用框架自身的 `NODE_ENV` 或编译模式时保留其工具语义。
+Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和打包进程。下游推送使用 `dev`、`test` 或其他工作分支。首次推送到空远端时可使用 `main` 或 `master`。发布检查选定源码分支、渠道和标签，Monorepo 的 `ship` 推送所选成员的渠道与标签。使用框架自身的 `NODE_ENV` 或编译模式时保留其工具语义。
 
 新建子项目有 `.harness/stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
 

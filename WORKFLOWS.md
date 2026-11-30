@@ -11,7 +11,7 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 | [产品经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-product-manager/SKILL.md) | 提出、分析并澄清需求。 | 产品规划、范围、优先级和验收标准 |
 | [设计人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/SKILL.md) | 结合当前项目制作可供人审阅的原型，核对适用设计规范。 | 原型、主要流程、关键状态和规范依据 |
 | [项目经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-project-manager/SKILL.md) | 统筹需求、设计、实施和发布准备，把关用户评审并协调返工。 | Plan、适用的接口文档和 ADR、用户确认记录 |
-| [开发人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/SKILL.md) | 按确认的方案调用各端 Skill 完成全栈实现、工作分支推送建 PR，并调用内置发布能力决定提交分支与打 tag。 | 变更、对应 Skill、开发验证、PR/发布标签及待验项 |
+| [开发人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/SKILL.md) | 按确认的方案调用各端 Skill 完成下游项目的全栈实现、工作分支推送建 PR，并调用内置发布能力决定提交分支与打 tag。 | 变更、对应 Skill、开发验证、PR/发布标签及待验项 |
 | [测试人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-tester/SKILL.md) | 运行单元测试，以及本次发布选定的适用检查。 | 测试报告、证据、缺陷和未覆盖范围 |
 | [运维人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-operations/SKILL.md) | 在用户明确指定发布和构建后，按所选端的表单和指南调用打包，收集成功生成的制品。 | 最终位置、制品清单、完整性和适用验证证据 |
 
@@ -45,7 +45,7 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 1. 项目经理与开发人员通过 `scope --root <Workspace> --project <ID>` 确认本轮成员，跨项目变更重复传入 `--project`，共享库变更按实际消费方确定范围；按评审与迭代流程确认本轮 Plan、原型与接口合同。
 2. 开发人员用 `load --root <Workspace> --project <ID> --role developer [--focus <能力 ID>]` 按需加载已确认的 Skill 完成实施，沿用成员正常运行入口与现有用户修改；需要调整能力时由项目经理走对应成员的 `upgrade`。
-3. `dev` 可延后单元测试和宿主验收，交接时写明待验证项。进入 `test` 或下游分支 `push` 前，开发人员须通过 `harness.mjs test` 跑通非空单元测试；推送代码时遵守非空远端禁止直推 `main`/`master` 的规则，由 `push` 将当前工作分支推送至远端并自动创建（或更新）描述本次改动内容的 PR。进入正式验收或发布门禁时交由测试人员执行验收并输出报告。长期决策和已验证的用户可感知变化由项目经理按 `workflow.records` 记录。
+3. `dev` 可延后单元测试和宿主验收，交接时写明待验证项。进入 `test` 或下游分支 `push` 前，开发人员须通过 `harness.mjs test` 跑通非空单元测试。下游项目的非空远端禁止直推 `main`/`master`，由 `push` 将当前工作分支推送至远端并自动创建（或更新）描述本次改动内容的 PR。进入正式验收或发布门禁时交由测试人员执行验收并输出报告。长期决策和已验证的用户可感知变化由项目经理按 `workflow.records` 记录。
 
 ## 专项验证
 
