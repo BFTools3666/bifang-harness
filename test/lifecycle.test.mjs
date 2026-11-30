@@ -97,6 +97,10 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
     for (const id of ['workflow.forms', 'workflow.version', 'git.commits', 'git.release', 'ui.identity']) {
       assert.ok(active.includes(id));
     }
+    for (const entry of ['WORKFLOWS.md', 'skills/bifang-workflow-forms/SKILL.md']) {
+      const guidance = fs.readFileSync(path.join(root, managed, entry), 'utf8');
+      assert.match(guidance, /每轮只问一个/u, entry);
+    }
     assert.equal(active.includes('react.foundation'), Boolean(hostSkill));
     const map = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
     assert.match(map, /skills\/bifang-ui-identity\/SKILL\.md/u);

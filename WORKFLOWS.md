@@ -15,6 +15,10 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 | [测试人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-tester/SKILL.md) | 运行单元测试，以及本次发布选定的适用检查。 | 测试报告、证据、缺陷和未覆盖范围 |
 | [运维人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-operations/SKILL.md) | 在用户明确指定发布和构建后，按所选端的表单和指南调用打包，收集成功生成的制品。 | 最终位置、制品清单、完整性和适用验证证据 |
 
+## 表单问询
+
+创建 Workspace、添加或创建项目、发布和打包时，先复用已确认的输入，按表单顺序和前置条件每轮只问一个尚未回答的适用字段。等待用户有效答复后再进入下一项。当次 E2E 和语义审查各占一项。收齐输入后，将完整请求和对应预览交给用户核对。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
+
 ## 评审与迭代
 
 1. 产品经理交出规划后，设计人员用原型说明实际用法。涉及界面的工作提供可查看或交互的原型。涉及服务或集成的工作可以用流程、调用样例和关键状态供用户审阅。

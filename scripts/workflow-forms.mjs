@@ -58,7 +58,15 @@ function enabledForm(form, plan) {
 }
 
 export function describeForm(stage, plan, catalog) {
-  const header = { schemaVersion: 1, stage, selection: plan.selected };
+  const header = {
+    schemaVersion: 1,
+    stage,
+    selection: plan.selected,
+    interaction: {
+      mode: 'one-question-per-turn',
+      instructions: '按字段顺序每轮只问一个尚未确认且适用的问题，收到明确答复后再继续。复用已确认的值，按本轮答复判断后续字段是否适用。收集完成后提交汇总和相应预览供用户确认。',
+    },
+  };
   if (stage === 'workspace') return { ...header, fields: workspaceFields };
   if (stage === 'add' || stage === 'create') {
     const adapters = creationAdapters(plan.steps);

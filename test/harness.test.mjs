@@ -218,6 +218,22 @@ test('Harness owns form order and derives package choices from the selected adap
   assert.throws(() => requireShipTarget(nshPackage, 'macos', webPlan), /未提供此 ship 目标：macos/u);
 });
 
+test('every form exposes the one-question-per-turn interaction contract', () => {
+  const selected = ['--select', 'tauri.adapter'];
+  const forms = [
+    harness('form', 'workspace'),
+    harness('form', 'add'),
+    harness('form', 'add', ...selected),
+    harness('form', 'create'),
+    harness('form', 'release', ...selected),
+    harness('form', 'package', ...selected),
+  ];
+  for (const { stage, interaction } of forms) {
+    assert.equal(interaction?.mode, 'one-question-per-turn', stage);
+    assert.match(interaction.instructions, /每轮只问一个.*收到明确答复后再继续/u, stage);
+  }
+});
+
 test('framework creation prompts load only after the framework is chosen', t => {
   const basic = harness('form', 'add');
   assert.deepEqual(basic.fields.slice(0, 7).map(field => field.id),

@@ -116,6 +116,8 @@ node scripts/harness.mjs add --root /path/to/quick-start --request /path/to/infr
 
 省略 `--apply` 可查看预览。Workspace 名称默认取目录名，可在创建请求中提供 `{"name":"产品工作区"}`。`form add` 列出通用字段和可选框架，未同步能力包时仍可读取通用字段。选定框架后，同一命令加 `--select` 返回该端的 `forms`。每份追加请求指定自己的 `projectId`、用途和需求，再填写所选端的字段。
 
+通过对话创建项目时，按表单顺序每轮只问一个适用且尚未确认的问题。收到明确答复后继续，全部收集完成后再提供预览供用户确认。
+
 ```json
 {
   "projectId": "quick_start_go_server_billing",
