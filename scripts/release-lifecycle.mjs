@@ -1,5 +1,6 @@
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { buildPackage, loadArtifactCollector } from './package-build.mjs';
+import { collectionDirectory } from './build-artifacts.mjs';
 import { readJson } from './catalog.mjs';
 import { digest, hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath, sha256 } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
@@ -7,6 +8,7 @@ import { checkProject } from './project-lifecycle.mjs';
 import { releaseGateConfiguration, releaseGateResults, testProjectUnits } from './project-gates.mjs';
 import { readProjectVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
+import { createReleaseRecordArchive } from './release-record-archive.mjs';
 import { planSelection } from './selection.mjs';
 import { releaseStages, spawnStage, stageEnvironment } from './stage-runner.mjs';
 import { readReleaseRequest, requireShipTarget } from './workflow-forms.mjs';
@@ -16,7 +18,8 @@ import { frameworkCoreReports } from './workspace-rust-core.mjs';
 import { readWorkspace, resolveWorkspaceProjects } from './workspace-runner.mjs';
 
 function workspaceChannels(manifest) {
-  return manifest.projects.flatMap(member => releaseStages.map(stage => member.id + '/' + stage));
+  // Preserve the protection of branches created by the earlier per-member release workflow.
+  return manifest.projects.flatMap(member => ['beta', 'release'].map(stage => member.id + '/' + stage));
 }
 
 function projectFramework(root) {
@@ -40,6 +43,12 @@ async function releaseGit(state, root, stage) {
   return gitDriver(state.plan, { root: state.workspace?.root ?? root, env: stageEnvironment(stage) });
 }
 
+function assertReleasePush(branch, channel, target) {
+  if (!['main', 'master'].includes(branch) || !releaseStages.includes(channel) || target !== channel) {
+    throw new Error('发布推送必须从 main 或 master 到与渠道同名的 test、beta 或 release 分支');
+  }
+}
+
 async function projectChecks(root, plan, framework, allowWorkflow = false) {
   return frameworkCoreReports(await checkProject(root, plan, allowWorkflow), framework);
 }
@@ -55,15 +64,34 @@ async function resolvePackageRoute(catalog, root, plan, { capability, target, ve
     throw new Error('打包能力不匹配当前项目的适配器');
   }
   const route = await (await hook(delivery, 'ship'))({ root, target, version, stage, plan });
-  return { route, skill: delivery.skill, form: delivery.packageForm?.file };
+  return { route: { ...route, collectionDirectory: collectionDirectory(root, capability, target, stage, version) },
+    skill: delivery.skill, form: delivery.packageForm?.file };
 }
 
-async function loadArtifactCollector(catalog, capability) {
-  const { collectArtifacts } = await import(pathToFileURL(catalog.capabilities.get(capability).hooks.ship).href);
-  if (collectArtifacts !== undefined && typeof collectArtifacts !== 'function') {
-    throw new Error(capability + ' 的 collectArtifacts 应为函数');
-  }
-  return collectArtifacts;
+async function applyPackage({ catalog, root, release, preview, checks, config, driver }) {
+  const verifySource = () => {
+    const now = driver.inspectShip(release.branch, release.channelRef ?? release.channel, release.tag);
+    if (now.head !== preview.releaseHead || now.tagged !== now.head || now.parent !== release.sourceHead) {
+      throw new Error('发布引用发生变化');
+    }
+    verifyFramework(root, release.framework);
+  };
+  return driver.withLock(async () => {
+    verifySource();
+    const unit = testProjectUnits(root, checks, config);
+    verifySource();
+    const result = await buildPackage({
+      catalog, root, route: preview.route,
+      identity: { stage: release.channel, version: release.version, tag: release.tag, releaseHead: preview.releaseHead },
+      verify(artifacts) {
+        verifySource();
+        const verification = releaseGateResults(root, config, release, unit, artifacts);
+        verifySource();
+        return verification;
+      },
+    });
+    return { status: 'package-command-completed', ...preview, ...result, nextRole: 'operations' };
+  });
 }
 
 // Pinned release packs use the original logical context path for filesystem and Git operations.
@@ -72,7 +100,11 @@ export function releaseStateHost(releaseGit) {
   return {
     ordinaryPath: (root, file) => file === context ? projectStatePath(root, 'release-context.json') : ordinaryPath(root, file),
     async releaseGit(state, root, stage) {
-      const driver = await releaseGit(state, root, stage);
+      const git = await releaseGit(state, root, stage);
+      const driver = { ...git, publish(remote, branch, channel, tag, head) {
+        assertReleasePush(branch, stage, channel);
+        return git.publish(remote, branch, channel, tag, head, { includeBranch: false });
+      } };
       if (!state.member) return driver;
       const logical = state.member.directory + '/' + context;
       const actual = path.relative(state.workspace.root, projectStatePath(root, 'release-context.json')).split(path.sep).join('/');
@@ -99,16 +131,58 @@ async function releaseWorkflow(catalog) {
     digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
     readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion,
     readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration, releaseGateResults,
-    spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector,
+    spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector, applyPackage, createReleaseRecordArchive,
   });
 }
 
 export async function prepareRelease(input) {
-  return (await releaseWorkflow(input.catalog)).prepareRelease(input);
+  const workflow = await releaseWorkflow(input.catalog);
+  if (!workflow.archivesRecords) throw new Error('新发布需要支持工程记录归档的 release.workflow，请先预览并应用成员 upgrade');
+  return workflow.prepareRelease(input);
 }
 
-export async function shipRelease(input) {
-  return (await releaseWorkflow(input.catalog)).shipRelease(input);
+export async function shipRelease(input, { packageOnly = false } = {}) {
+  const { catalog, values } = input;
+  const root = projectRoot(values.root);
+  const release = readJson(projectStatePath(root, 'release-context.json'));
+  if (release.after?.action === 'push') assertReleasePush(release.branch, release.channel, release.channelRef ?? release.channel);
+  const workflow = await releaseWorkflow(catalog);
+  if (workflow.buildsWithHarness) return workflow.shipRelease({ ...input, packageOnly });
+  if (values.apply === undefined && !packageOnly) return workflow.shipRelease(input);
+  // A pinned older release pack still owns its tag checks and preview format.
+  if (release.after?.action !== 'package') {
+    if (packageOnly) throw new Error('build 需要已登记的 package 构建动作');
+    return workflow.shipRelease(input);
+  }
+  const { sha256: expected, status, ...preview } = await workflow.shipRelease({ ...input, values: { ...values, apply: undefined } });
+  if (status !== 'preview' || preview.route?.action !== 'package') throw new Error('需要打包预览');
+  if (values.apply === undefined) return { status, sha256: expected, ...preview };
+  if (values.apply !== expected) throw new Error('交付预览摘要不匹配');
+  const state = releaseProject(catalog, root);
+  const checks = await projectChecks(root, state.plan, projectFramework(root));
+  return applyPackage({ catalog, root, release, preview, checks,
+    config: releaseGateConfiguration(root, checks, release), driver: await releaseGit(state, root, release.channel) });
+}
+
+export async function buildProject(input) {
+  const { catalog, values } = input;
+  const root = projectRoot(values.root);
+  if (values.local === undefined) return shipRelease(input, { packageOnly: true });
+
+  const { layer, plan } = releaseProject(catalog, root);
+  const step = plan.steps.find(item => item.id === values.local && item.hooks.build);
+  if (!step) throw new Error('当前项目未启用本地构建能力：' + values.local);
+  checkProjectFramework(root);
+  const spec = await (await hook(step, 'build'))({ root, plan, stage: 'dev' });
+  const route = { ...spec, capability: step.id, collectionDirectory:
+    collectionDirectory(root, step.id, spec.target, 'dev', 'working-tree') };
+  const identity = { stage: 'dev', source: 'working-tree' };
+  const preview = { root, ...identity, inventorySha256: layer.sha256, route };
+  const expected = digest(preview);
+  if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
+  if (values.apply !== expected) throw new Error('本地构建预览摘要不匹配');
+  const result = await buildPackage({ catalog, root, route, identity, action: 'build', verify: () => ({}) });
+  return { status: 'build-completed', ...preview, ...result };
 }
 
 export async function pushProject({ catalog, values, installed }) {
@@ -123,7 +197,7 @@ export async function pushProject({ catalog, values, installed }) {
   const { remote } = values;
   driver.remoteKnown(remote);
   const position = driver.inspectBranch();
-  if (releaseStages.includes(position.branch)) throw new Error('beta 和 release 渠道从 release 与 ship 发布');
+  if (releaseStages.includes(position.branch)) throw new Error('test、beta 和 release 渠道从 release 与 ship 发布');
   driver.assertPushAllowed(remote, position.branch);
   const pullRequest = driver.describePullRequest(remote, {
     branch: position.branch,
@@ -167,14 +241,15 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   const driver = await workspaceGitDriver(states.map(({ plan }) => plan), { root, env: stageEnvironment('test') });
   const position = driver.inspectBranch();
   const channels = [...releaseStages, ...workspaceChannels(manifest)];
-  if (channels.includes(position.branch)) throw new Error('beta 和 release 渠道从 release 与 ship 发布');
+  if (channels.includes(position.branch)) throw new Error('test、beta 和 release 渠道从 release 与 ship 发布');
   const { remote } = values;
   driver.assertPushAllowed(remote, position.branch);
   const remoteHead = driver.remoteBranch(remote, position.branch);
   const changes = driver.branchChanges(remoteHead, position.head);
   const affected = new Set();
   for (const file of changes ?? []) {
-    const member = manifest.projects.find(project => file.startsWith(project.directory + '/') ||
+    const recordOwner = /^docs\/(?:work_plan|adr|changelog)\/([^/]+)\/[^/]+\.md$/u.exec(file)?.[1];
+    const member = manifest.projects.find(project => project.id === recordOwner || file.startsWith(project.directory + '/') ||
       file.startsWith('.harness/projects/' + project.id + '/'));
     if (member) affected.add(member.id);
     else for (const project of manifest.projects) affected.add(project.id);

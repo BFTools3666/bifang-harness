@@ -2,7 +2,7 @@
 
 本页由 `node scripts/harness.mjs map --format markdown` 生成。
 使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。
-Harness 提供角色和工程流程。独立能力包提供 Git、版本管理、发布交付、框架实现、验证和打包。
+各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理和源码发布由对应能力包提供。
 项目适配器默认带入 `release.workflow`、`git.commits`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
 “前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。
 
@@ -101,7 +101,7 @@ Harness 提供角色和工程流程。独立能力包提供 Git、版本管理�
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `release.workflow` | [候选发布、正式发布与交付](https://github.com/BFTools3666/bifang-skills-for-release/blob/main/.agents/skills/bifang-release-workflow/SKILL.md) | 交付 | `git.release`、`version.project`、`workflow.forms`、`workflow.stages` | — | — | — |
+| `release.workflow` | [测试、候选和正式渠道发布与交付](https://github.com/BFTools3666/bifang-skills-for-release/blob/main/.agents/skills/bifang-release-workflow/SKILL.md) | 交付 | `git.release`、`version.project`、`workflow.forms`、`workflow.stages` | — | — | — |
 
 ## [共用 Rust 标准](https://github.com/BFTools3666/bifang-skills-for-rust)
 

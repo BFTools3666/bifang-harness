@@ -85,11 +85,11 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', async t
     const catalog = testCatalog();
     const plan = planSelection(catalog, chosen);
     const ship = await hook(catalog.capabilities.get('nsh.package'), 'ship');
-    for (const [stage, prefix] of [['beta', 'nsh-beta-'], ['release', 'nsh-']]) {
-      const route = await ship({ root, target: host, version: '0.1.0', plan, stage });
-      assert.equal(route.artifact, path.join(root, 'release', prefix + '0.1.0-' + host));
-      assert.equal(route.output, route.artifact);
-      assert.equal(route.args.at(-1), route.artifact);
+    for (const target of [host, 'web']) {
+      const route = await ship({ root, target, version: '0.1.0', plan, stage: 'release' });
+      assert.equal(route.buildOutputEnv, 'BIFANG_BUILD_OUTPUT');
+      assert.equal(route.cwd, root);
+      assert.deepEqual(route.args.slice(-6), ['--target', target, '--app-version', '0.1.0', '--out', '{buildOutput}']);
     }
   }
 

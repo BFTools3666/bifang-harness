@@ -1,6 +1,6 @@
 # bifang-harness
 
-毕方 Harness 是下游 Monorepo 的主入口。Workspace 登记各项目和共享业务库，开发人员可以选择一个或多个成员。Harness 管理角色、协作、通用门禁运行器、表单、工程记录和 Logo，并通过能力地图调用独立能力包。Git、版本管理和发布流程由共用包提供，各框架包维护自己的详细表单、实现、验证、版本读取和打包。
+毕方 Harness 是下游 Monorepo 的主入口。Workspace 登记各项目和共享业务库，开发人员可以选择一个或多个成员。Harness 管理角色、协作、通用门禁运行器、表单、工程记录和 Logo，并通过能力地图调用独立能力包。Git、版本管理和发布流程由共用包提供，各框架包提供平台表单、实现、验证、版本读取和原生打包命令。Harness 统一执行构建、收集制品并生成交付清单。
 
 - [工作入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)
 - [源码仓库的 Git 工作方式](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md#源码仓库的-git-工作方式)
@@ -45,7 +45,7 @@ node scripts/harness.mjs packs sync --pack git --pack version --pack release
 
 ## 角色协作
 
-产品经理提出并澄清需求，设计人员交付可审阅的原型，项目经理把规划、原型和实施材料提交用户确认。确认后由开发人员按各端 Skill 实施，发布阶段由测试人员验收。项目经理根据测试反馈组织修正和复测。用户指定发布与构建时，运维在源码发布后按所选端的表单和指南调用打包，并收集成功生成的制品。分工和交接条件见 [角色与工作流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md)。
+产品经理提出并澄清需求，设计人员交付可审阅的原型，项目经理把规划、原型和实施材料提交用户确认。确认后由开发人员按各端 Skill 实施，发布阶段由测试人员验收。项目经理根据测试反馈组织修正和复测。用户指定发布与构建时，运维在源码发布后通过 Harness `build` 构建所选目标，交回最终制品和清单。分工和交接条件见 [角色与工作流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md)。
 
 ```sh
 node scripts/harness.mjs load --role project-manager
@@ -73,7 +73,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 - 共用 UI 包括主题与控件规范、数据网格，以及关于页与赞助页可复用的双语文案和本地品牌素材。适配器按需加载 `ui.foundation` 和 `ui.brand-support`。
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
 - Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
-- React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 提供 Mantine 列表实现与验证资料。打包入口由选定的端提供。
+- React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 提供 Mantine 列表实现与验证资料。交付时由 Harness 调用所选端的原生打包命令。
 - 独立 Rust CLI 和 stdio MCP 目前暂停加载，[deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) 仅保留其能力包清单与说明，不含 Skill 源码。
 
 ## 查看、选择和加载
@@ -254,7 +254,9 @@ node scripts/harness.mjs test --root /path/to/quick-start \
   --project quick_start_billing_server --project quick_start_portal_web
 ```
 
-涉及共享库时，将实际受影响的消费方列入本轮。用同一组项目 ID 生成 Plan、ADR 和 ChangeLog。记录保存在 Workspace 根 `docs/work_plan/`、`docs/adr/` 和 `docs/changelog/` 下，文件名自动带 `-YYYYMMDDHHmmss` 时间后缀。每个成员的双语发版记录由 `release` 生成。 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md)
+涉及共享库时，将实际受影响的消费方列入本轮。Plan、ADR 和 ChangeLog 分别放在 Workspace 根 `docs/work_plan/`、`docs/adr/` 和 `docs/changelog/` 下。单成员记录进入成员 ID 子目录，跨成员记录进入 `_shared/`。同一需求或 Bug 沿用事项 ID，与其他事项分开记录。
+
+多人并行时，各自在分支新增记录。文件名包含事项 ID、正文 SHA-256 的前 16 位和 14 位时间戳，即使同一秒补充同一事项，两份不同的正文也分别落盘。可通过 `author` 署名，通过 `refs` 引用已有工程记录的 Workspace 根相对路径。修订已确认的记录时新增一份并引用原文，PR 可关联本次记录与验证证据。发布时，`release` 将源码提交中适用于该成员的 Work Plan、ADR 和 ChangeLog 正文汇总为一份 Markdown，存入成员的 `docs/releases/` 并随标签保存。每个成员、每次发布各有一份完整快照。发布预览的 `release.recordsArchive` 给出路径、记录数和 SHA-256。面向用户的双语更新日志仍写入 `release-notes.json`。 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md)
 
 在 Workspace 根查看清单并启动。
 
@@ -290,10 +292,10 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `form create --workspace-members [--phase <阶段>] [--select <能力 ID>]` | 读取新建 Workspace 与其成员的基础、开发能力、详情、Logo 或汇总表单 |
 | `form add --workspace-members [--phase <阶段>] [--select <能力 ID>]` | 读取向已有 Workspace 追加根级成员的对应表单 |
 | `scope --root <Workspace> --project <ID>` | 确认本轮一个或多个项目 |
-| `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>]` | 为本轮项目预览带时间戳后缀的工程记录，加 `--apply` 创建 |
+| `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>]` | 按所选成员与事项预览独立的工程记录，加 `--apply` 创建 |
 | `form release --root <项目根或 Workspace> [--project <ID> ...]` | 选择发布成员，读取本轮共用门禁、成员发布字段及适用的 `ship` 目标 |
 | `form package --root <项目根或 Workspace> [--project <ID> ...]` | 选择构建成员，读取每个所选成员的打包目标和核对项 |
-| `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本，核对成员内各适配器的版本 |
+| `version --root <项目根> [--stage test\|beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本，核对成员内各适配器的版本 |
 | `create --workspace-members --root <外部 Workspace 目录> --request <项目.json> --selection <能力.json>` | 核对 Workspace 与各成员的路径和设置。确认后加 `--apply` 创建 Workspace 并登记成员 |
 | `create --empty-workspace --root <外部 Workspace 目录>` | 核对空 Workspace 的路径。确认后加 `--apply` 创建 |
 | `add --workspace-members --root <外部已有 Workspace> --request <项目.json> --selection <能力.json>` | 核对各根级成员的路径和设置。确认后加 `--apply` 创建并登记成员 |
@@ -304,11 +306,12 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
 | `self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json\|markdown] [--apply <摘要>]` | 检查上游 Harness 与 Skills 更新，有更新时安全快进替换并同步检查和更新现有项目受管层与运行脚本 |
 | `release --root <项目根> --request <发布.json>` | 由开发人员调用，冻结源码、版本、目标分支、双语更新日志、门禁选择和后续动作，按策略创建本地标签 |
-| `ship --root <项目根>` | 从已发布的提交预览并执行该次已选推送（开发人员）或打包（运维人员调用对应端的能力） |
+| `build --root <项目根> [--local <能力 ID>]` | 默认构建该成员发布记录中的打包目标。使用 `--local` 时按已选开发能力构建当前工作树的本机制品 |
+| `ship --root <项目根>` | 从已发布的提交预览并执行该次已选的推送或打包 |
 
-`upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致；向 Workspace 追加成员只用 `add --workspace-members`。
+`upgrade`、`push`、`release`、`build` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致；向 Workspace 追加成员只用 `add --workspace-members`。
 
-Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。首次推送分支或变更涉及根级文件时，选择所有登记成员。发布和构建复用用户指定的成员。明确指定「全部」时选用全部登记成员。用户未指定范围时，发布或打包表单先列出 Workspace 登记成员，由用户一次多选。仅支持单选的界面可让用户在一条回复中给出多个编号、名称或 ID。对所选成员重复传入 `--project <ID>` 读取表单，按各成员的版本、适用目标分别执行 `release` 和后续交付。Monorepo 的标签和发布渠道使用成员 ID 前缀，例如 `portal/v1.0.0-20261130` 与 `portal/release`。从成员状态目录的 `bifang/SKILLS.md` 打开角色和适用能力。
+Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。有可比较的远端分支时，单成员工程记录按目录中的登记成员 ID 识别推送范围。首次推送分支，以及变更涉及 `_shared/` 记录、旧版平铺记录或其他无法归属成员的根级文件时，选择所有登记成员。发布和构建复用用户指定的成员。明确指定「全部」时选用全部登记成员。用户未指定范围时，发布或打包表单先列出 Workspace 登记成员，由用户一次多选。仅支持单选的界面可让用户在一条回复中给出多个编号、名称或 ID。对所选成员重复传入 `--project <ID>` 读取表单，按各成员的版本、适用目标分别执行 `release` 和后续交付。Monorepo 各成员共享 `test`、`beta`、`release` 三个渠道分支，每个成员有独立的默认标签，例如 `portal/v1.0.0-20261130`。从成员状态目录的 `bifang/SKILLS.md` 打开角色和适用能力。
 
 既有 Monorepo 可在 `workspace.json` 的成员条目声明 `"stateDirectory": ".harness/projects/<ID>"`，集中保存该成员的 `bifang/`、`stages.json`、`creation.json`、`verification.json` 和 `release-context.json`。目录里的 ID 取自成员登记，适用于成员目录名与 ID 不同的工程。现有集中目录也会自动识别。迁移时将原成员的整个 `.harness/` 移到对应位置，更新项目脚本及文档引用。每个成员只保留一份状态。独立项目以及采用旧布局的 Workspace 继续使用成员内 `.harness/`，检出旧标签时按该提交的布局读取。
 
@@ -405,9 +408,9 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
 
 前端服务模式为 `none`、`existing` 或 `create`。同一 Workspace 接入同一服务端时，无论 `dev`、`test`、`beta`、`release`，服务地址在 NSH、Tauri、Web、Extension 等各端只需配置一次，记录在 `workspace.json` 的 `backend.baseUrls`；只要配置过一次，同批其他端、后续新增端以及发布/打包流程默认直接沿用，不再重复询问，除非用户明确要求更换。同选或 Workspace 已有后端成员（`workspaceRole: "backend"`）且接入该后端时，开发地址默认沿用已有配置或 `http://127.0.0.1:8080`（无需询问，仍支持显式覆盖）。独立前端默认纯本地。未配置的 `test`、`beta`、`release` 阶段地址延迟在后续发布时通过 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 一次同步到所有接入端（也可在创建请求中通过顶层 `serviceUrls` 或 `testBaseUrl`/`betaBaseUrl`/`releaseBaseUrl` 预设）。首次接入已有服务的创建请求须提供 `devBaseUrl`。接入方式与各阶段地址只由 Harness 统一校验（无凭据、无查询参数或片段的 HTTP(S) 地址，`beta`/`release` 的远端须为 HTTPS）。更多参数见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)。
 
-Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。旧布局中登记为同一个成员的多个适配器须保持版本一致。交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
+Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。旧布局中登记为同一个成员的多个适配器须保持版本一致。本节涉及的交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
 
-新建 Go 成员通过 `node scripts/harness-release.mjs` 预览配置、读取版本和生成发布包。脚本使用 Go 成员的配置规则与构建工具。已有成员的原发布入口可以继续由 Harness 调用。
+Go 能力包通过新建成员的 `node scripts/harness-release.mjs` 读取配置和版本。Harness `build` 调用该脚本或已有成员的原打包入口构建 ZIP，并归档本轮结果。
 
 ### 阶段与门禁
 
@@ -416,25 +419,27 @@ Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。We
 | 阶段 | 门禁和 Git 行为 |
 | --- | --- |
 | `dev` | 启动、调试、接线验证和本地提交。可延后单元测试、E2E 与宿主验收，交接时记录待验证项。 |
-| `test` | 各所选适配器至少有一条单元测试入口，且登记的命令都要通过并报告实际用例。工作分支用 `push` 推送前执行；非空远端禁止直接向 `main`/`master` 推送，推送工作分支后自动创建描述本次改动内容的 PR。 |
-| `beta` | 候选发布。本次所选成员共用一次 E2E 和语义审查选择。渠道为 `beta`，标签为 `v<x.y.z>-beta.<YYYYMMDD>`。Monorepo 的远端渠道和标签加 `<项目ID>/` 前缀。 |
-| `release` | 正式发布。本次所选成员共用一次 E2E 和语义审查选择。渠道为 `release`，标签为 `v<x.y.z>-<YYYYMMDD>`，可沿用已发 beta 的产品版本。Monorepo 使用同一成员前缀规则。 |
+| `test` | 各所选适配器至少有一条单元测试入口，且登记的命令都要通过并报告实际用例。工作分支推送前执行单元测试。发布到 `test` 时执行选定门禁，默认标签为 `v<x.y.z>-test.<YYYYMMDD>`。 |
+| `beta` | 候选发布。本次所选成员共用一次 E2E 和语义审查选择。渠道为 `beta`，标签为 `v<x.y.z>-beta.<YYYYMMDD>`。Monorepo 的默认标签加 `<项目ID>/` 前缀。 |
+| `release` | 正式发布。本次所选成员共用一次 E2E 和语义审查选择。渠道为 `release`，标签为 `v<x.y.z>-<YYYYMMDD>`，可沿用已发 test 或 beta 的产品版本。Monorepo 使用同一成员标签前缀规则。 |
 
-Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和打包进程。下游推送使用 `dev`、`test` 或其他工作分支。首次推送到空远端时可使用 `main` 或 `master`。发布检查选定源码分支、渠道和标签，Monorepo 的 `ship` 推送所选成员的渠道与标签。使用框架自身的 `NODE_ENV` 或编译模式时保留其工具语义。
+Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和打包进程。开发人员通过工作分支提交 PR。发布前将需要的工作合入 `main` 或 `master`，检出该主分支并保持工作区干净。`release --apply` 从当前主分支创建发布提交，将选定的本地渠道分支快进到该提交，同时打标签。发布推送仅更新所选远端的同名渠道分支和本次标签。使用框架自身的 `NODE_ENV` 或编译模式时保留其工具语义。
+
+多人轮流发布同一渠道时，下一位发布者使用的主分支须包含上次渠道提交。如果远端主分支尚未包含它，先通过保留提交历史的 PR 合入该渠道，再更新本地主分支并预览发布。
 
 阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
 
-在 `beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。仅本地发布在打标签前完成验证，远端发布在实际推送前完成验证。本地打包在单元测试完成后构建，E2E 随后核对制品，命令可从 `BIFANG_ARTIFACTS` 读取适配器提供的制品路径数组。
+在 `test.e2e`、`beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。仅本地发布在打标签前完成验证，远端发布在实际推送前完成验证。本地打包在单元测试通过后构建。Harness 复制本轮制品，将副本的绝对路径数组写入 `BIFANG_ARTIFACTS` 供已选 E2E 读取。验收通过后，`build` 返回这些制品的最终归档路径。
 
 ### 验证证据与发布请求
 
 可在 `dev` 收尾附上已有证据。单成员证据 JSON 包含 `sourceSha256` 和 `checks`；多成员使用 `sourceSha256` 与按成员 ID 索引的 `projects`，每个值为该成员的检查列表。检查项使用 `capability`、`kind`、`file`（实际日志的绝对路径）、`sha256` 和 `summary`。选择记录完整初始化证据时，每个适配器各提供一项 `tests` 与 `native`。已有有效 Git 身份会复用，缺失时可以按 Git Skill 传入 `--fallback-username`。
 
-发布 JSON 包含 `branch`、`channel`、`version`、`date`、`notes`、`gates` 和 `after`。使用实际已提交的版本，日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
+发布 JSON 包含 `branch`、`channel`、`version`、`date`、`notes`、`gates` 和 `after`。`branch` 填当前检出的 `main` 或 `master`。`channel` 填 `test`、`beta` 或 `release`，可选的 `targetBranch` 须与其相同。自定义 `tag` 须包含版本，Monorepo 标签还须以本成员的 `<成员 ID>/` 开头。使用实际已提交的版本，日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
 
 表单用一个问题收齐 E2E 和语义审查选择，复用本轮已明确的答案。用户可启用两项、只启用一项，或明确跳过两项。将这次回答分别写入所有所选成员的 `gates.e2e.enabled` 和 `gates.semanticReview.enabled`。每个成员执行已选检查并提供自己的证据。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，发布记录保存摘要与结论。执行结果从发布或交付命令的 `verification` 查看。
 
-Monorepo 发布使用 Workspace 根提交和所选成员的版本与门禁。发布记录中的 `framework` 字段锁定实际引用的共享库相对目录、清单版本和源码摘要，包括传递引用。换机器或在 CI 构建时可直接检出发布标签，然后用 `ship` 复核摘要后交付。按提交 SHA 或发布渠道检出时，确保对应发布标签也已取回且指向当前提交。存量独立仓库按原布局提供成员源码和共享库。
+Monorepo 发布使用 Workspace 根提交和所选成员的版本与门禁。发布记录中的 `framework` 字段锁定实际引用的共享库相对目录、清单版本和源码摘要，包括传递引用。换机器或在 CI 构建时可直接检出发布标签，需要构建时用 `build` 预览并按摘要执行，需要推送时用 `ship`。按提交 SHA 或发布渠道检出时，确保对应发布标签也已取回且指向当前提交。存量独立仓库按原布局提供成员源码和共享库。新发布需要支持工程记录归档和渠道快进的发布与 Git 能力，旧项目先用 `upgrade` 预览并升级所选成员。
 
 ### 打包指引表单
 
@@ -444,9 +449,42 @@ Monorepo 发布使用 Workspace 根提交和所选成员的版本与门禁。发
 node scripts/harness.mjs load --role operations --root /path/to/workspace --project portal --focus react-web.build
 ```
 
-表单标记为 `ship` 的选项目标可填入发布请求的 `after.target`，打包能力 ID 填入 `after.capability`。能力包仍按实际项目和宿主校验适用性。已登记打包动作的 `release --apply` 成功后返回 `nextRole: operations`。运维预览 `ship`，从结果读取打包指南、表单及命令，按摘要应用。成功生成制品后按所选端的指南及项目规则核对并收集。
+在发布请求中设置 `after.action` 为 `package`，将表单中的能力 ID 和 `ship` 目标分别填入 `after.capability` 和 `after.target`。源码发布成功后，运维用同一成员的 `build` 预览标签、构建命令和归档位置，再凭摘要执行。`build` 和 `ship` 对同一次发布打包使用相同的预览摘要、构建流程和归档。若发布记录指定推送，`build` 会拒绝执行，推送由 `ship` 处理。
 
-表单标记为 `project` 的选项由包内指南指定打包入口。获准发布和构建时，先完成源码发布（`after.action` 为 `none`；若 `stages.json` 启用了依赖 `BIFANG_ARTIFACTS` 的 E2E，应在源码发布并按包内指南生成制品后执行对应制品 E2E，而非在打标签前空跑），再对同一版本按该端指南执行。其宿主、签名和验收要求由对应端维护。
+```sh
+node scripts/harness.mjs build --root /path/to/workspace --project portal
+node scripts/harness.mjs build --root /path/to/workspace --project portal --apply '上一步返回的 sha256'
+```
+
+五个产品端共声明 19 个发布构建目标。项目表单仅展示该成员适用的目标。
+
+| 打包能力 | 项目可选目标与交付物 |
+| --- | --- |
+| `react-web.build` | `web` 的完整 Vite 静态站点目录 |
+| `plasmo-extension.package` | `chrome-mv3`、`firefox-mv2` 对应的扩展 ZIP |
+| `go-server.package` | `darwin`、`linux`、`windows` 分别搭配 `amd64` 或 `arm64` 的服务 ZIP |
+| `tauri.package` | `macos` 的 DMG、`windows` 的 NSIS 安装器、`linux` 的本地试装 deb 与 AppImage |
+| `nsh.package` | `macos`、`windows`、`linux`、`android`、`ios-simulator`、`ios`、`web`。具体原生包或静态目录由选定目标、SDK 和签名配置决定 |
+
+NSH 的 `tui` 用于终端交互验证，目前没有通用打包制品。若旧项目把上表的可构建目标锁定在 `workflow: "project"`，先用 `upgrade` 预览该成员的能力变更，确认并应用后重新读取发布和打包表单，再从新发布记录执行 `build`。历史标签沿用原有受管清单。
+
+### 构建本机 Go 开发制品
+
+已启用可选能力 `go-server.local-build` 的 Go 成员还可从当前工作树构建本机可执行文件。使用 `--local` 时直接预览和构建当前源码，无需发布记录或产品版本。归档目录中阶段为 `dev`、版本位置为 `working-tree`，开发制品清单省略 `tag` 和 `releaseHead`。该命令跳过发布门禁。
+
+```sh
+node scripts/harness.mjs build --local go-server.local-build --root /path/to/workspace --project api
+node scripts/harness.mjs build --local go-server.local-build --root /path/to/workspace --project api --apply '上一步返回的 sha256'
+```
+
+### 构建产物的位置
+
+Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目录位于项目根。每次成功构建分别保存到 `release/artifacts/<成员>/<阶段>/<版本>/<能力>/<目标>/build-<唯一标识>/`。例如，连续两次为同一版本构建 Web 站点，会得到两个独立目录。
+
+- `files/` 保存该轮交付的完整文件或目录，保留原生制品名称。
+- `manifest.json` 记录发布身份、验证结果，以及每项制品的原始路径、归档相对路径、类型、字节数与 SHA-256。单文件采用文件摘要，目录采用包含文件内容和相对路径的树摘要。
+
+`build --apply` 在构建成功后收集制品。发布打包时，Harness 对副本执行已选制品 E2E。命令成功时返回 `artifacts`（最终制品的绝对路径数组）和 `manifest`（清单路径）。交付时使用这两个字段定位本轮结果。
 
 ## 登记能力包
 
@@ -477,11 +515,15 @@ node scripts/harness.mjs load --role operations --root /path/to/workspace --proj
 
 创建表单可用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，Harness 在核对创建请求时校验。需要品牌资料的能力通过 `requires: ["ui.brand-support"]` 声明，省略 `brandSupportRoot` 时默认派发内置 `bifang` 预设，不单独询问。
 
-版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。可在 `ship` 返回的路由中声明制品路径，或从同一模块导出 `collectArtifacts({ route, stdout, stderr })`，在命令成功后同步返回实际制品路径数组。`ship` 将这些路径写入执行结果的 `artifacts`，供运维收集与 E2E 核对。初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
+版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。在 `ship` 路由中声明 `cwd`、`command` 和 `args`。原生工具生成固定路径时，通过 `artifact`、`artifacts` 或既有的 `output` 声明。支持绝对路径或相对 `cwd` 的路径，Harness 会复核已有产物在本次构建中得到更新。需要从输出中识别制品时，可在同一模块导出 `collectArtifacts({ route, stdout, stderr, buildOutput })` 返回本轮实际路径数组。要使用临时输出目录，在路由的 `buildOutputEnv` 指定以 `BIFANG_` 开头的环境变量名，Harness 将本轮目录传给该变量和收集钩子的 `buildOutput`。此时 `args` 中的独立参数 `{buildOutput}` 也会展开为该目录。支持此约定的工具可直接写入每次独立的输出位置。Harness 负责执行命令、复制文件或目录、核对摘要和运行已选制品 E2E。
+
+本机开发制品通过能力的 `hooks.build` 登记。模块导出 `build({ root, plan, stage })`，其中 `stage` 为 `dev`，返回含 `target`、`cwd`、`command` 和 `args` 的构建路由。它沿用上面的原生路径、临时输出和 `collectArtifacts` 契约。Harness 在 `build --local <能力 ID>` 预览及应用时读取成员已启用的能力。
+
+初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 
 适配器可以在 `check` 返回 `workspace`，提供 `technologies` 和 `development`。开发入口声明 `id`、相对子项目根的 `cwd`、可执行文件名 `command` 和参数数组 `args`。Harness 的 Workspace 启动器使用这些入口。已登记的 NSH、Tauri、Go、React Web 和 Plasmo 适配器也可从其生成的开发脚本解析入口。
 
-打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow`（`ship` 或 `project`）和 `guidance`。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于表单筛选和 `ship` 验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的表单目标值数组，供已受管项目的发布和打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用 Harness 表单给出的字段。
+打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow` 和 `guidance`。可交付制品的目标使用 `workflow: "ship"`。表单也可显示 `workflow: "project"` 的项目验收项，例如 NSH 的 TUI 交互验证。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于表单筛选和 `ship` 验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的表单目标值数组，供已受管项目的发布和打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用 Harness 表单给出的字段。
 
 开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序。登记有变化时生成地图后复核。
 

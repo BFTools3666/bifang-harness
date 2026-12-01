@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { canonicalCapabilityId, orderCapabilities, planSelection, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
-import { prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
+import { buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
 import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
@@ -53,6 +53,7 @@ const commands = {
   upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
   'self-update': { root: multiple, project: multiple, format: string, apply: string, continue: { type: 'boolean' } },
   release: { ...workspaceScope, request: string, apply: string },
+  build: { ...workspaceScope, local: string, apply: string },
   ship: { ...workspaceScope, apply: string },
 };
 const help = `用法
@@ -72,7 +73,7 @@ const help = `用法
   node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
   node scripts/harness.mjs form create [--phase <base|capabilities|details|logo|review>] [--select <id> ...]  # 独立项目
   node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
-  node scripts/harness.mjs version --root <项目根> [--stage beta|release] [--expect <x.y.z>]
+  node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--expect <x.y.z>]
   node scripts/harness.mjs validate [--check-map]
   node scripts/harness.mjs <create|add> --workspace-members --root <Workspace> --request <项目 JSON> --select <能力 ID> ... [--apply]
   node scripts/harness.mjs create --empty-workspace --root <Workspace> [--request <Workspace JSON>] [--apply]
@@ -84,6 +85,7 @@ const help = `用法
   node scripts/harness.mjs upgrade --root <下游项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--deselect <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
+  node scripts/harness.mjs build --root <项目根或 Workspace> [--project <ID>] [--local <能力 ID>] [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--apply <摘要>]
 从 Workspace 根运行发布和打包表单时，省略 --project 可查看成员多选题；已确定范围时为每个成员传入 --project <ID>。
 plan、load、discover、test、verify、packs status/sync 和 Monorepo finalize、push 可选择多个成员。
@@ -333,10 +335,10 @@ async function runSingle(command, values, stage, backend) {
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
   const projectForm = command === 'form' && values.root !== undefined && ['release', 'package'].includes(stage);
   if (values.root !== undefined && (projectForm ||
-      ['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'ship'].includes(command))) {
+      ['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'build', 'ship'].includes(command))) {
     const workspace = workspaceAt(projectRoot(values.root));
     if (workspace) {
-      if (command === 'release' || command === 'ship') {
+      if (['release', 'build', 'ship'].includes(command)) {
         const formStage = command === 'release' ? 'release' : 'package';
         throw new Error('请用 --project 指定本轮 Workspace 成员。范围未定时用 form ' + formStage + ' --root <Workspace> 多选项目');
       }
@@ -406,6 +408,7 @@ async function runSingle(command, values, stage, backend) {
     return format === 'markdown' ? renderUpgradePlan(result) : json(result);
   }
   if (command === 'release') return json(await prepareRelease(lifecycle));
+  if (command === 'build') return json(await buildProject(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = members ? planWorkspaceMembers(catalog, chosen ?? []) : planSelection(catalog, chosen ?? [], values.focus);
   if (command === 'form') {
@@ -419,7 +422,7 @@ async function runSingle(command, values, stage, backend) {
     const expected = values.expect === undefined ? undefined : await verifyReleaseVersion(values.expect, plan);
     const projectDirectory = projectRoot(values.root);
     const stage = values.stage ?? 'release';
-    if (!releaseStages.includes(stage)) throw new Error('version --stage 请选择 beta 或 release');
+    if (!releaseStages.includes(stage)) throw new Error('version --stage 请选择 test、beta 或 release');
     const report = await readProjectVersion(projectDirectory, plan, stage);
     if (expected !== undefined && report.version !== expected) {
       throw new Error('项目版本为 ' + report.version + '，与目标版本 ' + expected + ' 不一致');

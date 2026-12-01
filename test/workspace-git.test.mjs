@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -23,8 +24,10 @@ function fixture(t) {
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return result.stdout.trim();
   }
-  const cliAt = (directory, operation, ...args) => execute(process.execPath,
-    [engineFile, ...engineArgs([operation, '--root', directory, ...args])]);
+  const cliAt = (directory, operation, ...args) => {
+    const command = operation === 'record' ? [operation, args.shift()] : [operation];
+    return execute(process.execPath, [engineFile, ...engineArgs([...command, '--root', directory, ...args])]);
+  };
   const cli = (...args) => cliAt(root, ...args);
   const runAt = (...args) => JSON.parse(success(cliAt(...args)));
   const run = (...args) => JSON.parse(success(cli(...args)));
@@ -85,6 +88,59 @@ test('one Workspace baseline commits reviewed members and leaves unrelated stagi
   assert.equal(git('status', '--porcelain'), 'A  unrelated.txt');
   assert.ok(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n')
     .every(file => file.startsWith('third_server/') || file === 'workspace.json'));
+});
+
+test('release freezes the merged engineering records for each promotion of the same version', t => {
+  const { root, cli, run, git, add, request } = fixture(t);
+  add('billing_server');
+  add('audit_server');
+  const baseline = ['finalize', '--project', 'billing_server', '--project', 'audit_server'];
+  run(...baseline, '--apply', run(...baseline).sha256);
+  const member = 'billing_server';
+  const record = (kind, projects, id, title, fields) => {
+    fs.writeFileSync(request, JSON.stringify({ schemaVersion: 1, id, title, date: '2026-12-01', ...fields }));
+    return run('record', kind, ...projects.flatMap(project => ['--project', project]), '--request', request, '--apply').path;
+  };
+  record('plan', [member], 'export', '张三的导出计划', { goal: '导出账单', steps: ['实现导出'], verification: ['检查字段'] });
+  record('adr', [member, 'audit_server'], 'csv', '采用统一列名', { context: '两个服务交换账单', decision: '共享列名', consequences: '兼容旧账单' });
+  record('changelog', ['audit_server'], 'query', '仅审计服务可见', { changes: ['新增查询'] });
+  git('add', '--', 'docs');
+  git('commit', '-m', 'docs: 记录账单导出方案');
+  const data = { branch: 'main', channel: 'test', version: '0.1.0', date: '2026-12-01',
+    notes: { featureOptimizations: [{ 'zh-CN': '支持导出', 'en-US': 'Export billing data' }] },
+    gates: { e2e: { enabled: false }, semanticReview: { enabled: false } }, after: { action: 'none' } };
+  const args = ['release', '--project', member, '--request', request];
+  fs.writeFileSync(request, JSON.stringify(data));
+  const first = run(...args);
+  assert.equal(first.release.recordsArchive.count, 2);
+  assert.ok(!fs.existsSync(path.join(root, member, 'docs/releases')));
+  record('changelog', [member], 'export', '李四修复空账单', { changes: ['空账单保留表头'] });
+  git('add', '--', 'docs');
+  git('commit', '-m', 'fix: 记录空账单兼容行为');
+  fs.writeFileSync(request, JSON.stringify(data));
+  assert.match(cli(...args, '--apply', first.sha256).stderr, /摘要不匹配/u);
+  const archivePaths = new Set();
+  for (const channel of ['test', 'beta', 'release']) {
+    fs.writeFileSync(request, JSON.stringify({ ...data, channel }));
+    const preview = run(...args);
+    const archive = preview.release.recordsArchive;
+    assert.equal(archive.count, 3);
+    const file = member + '/' + archive.path;
+    archivePaths.add(file);
+    assert.ok(!fs.existsSync(path.join(root, file)));
+    const applied = run(...args, '--apply', preview.sha256);
+    assert.equal(git('rev-parse', 'refs/heads/' + channel), applied.head);
+    const blob = spawnSync('git', ['show', applied.release.tag + ':' + file], { cwd: root });
+    assert.equal(blob.status, 0);
+    assert.equal(createHash('sha256').update(blob.stdout).digest('hex'), archive.sha256);
+    const markdown = blob.stdout.toString('utf8');
+    for (const title of ['张三的导出计划', '采用统一列名', '李四修复空账单', '空账单保留表头']) assert.ok(markdown.includes(title));
+    assert.ok(!markdown.includes('仅审计服务可见'));
+    assert.equal(run(...args, '--apply', preview.sha256).head, applied.head);
+    assert.equal(git('status', '--porcelain'), '');
+  }
+  assert.equal(archivePaths.size, 3);
+  for (const file of archivePaths) assert.ok(git('ls-files', '--', file));
 });
 
 test('a fresh autocrlf checkout verifies the original and centralized managed layers', t => {
@@ -238,7 +294,7 @@ test('Workspace baseline keeps out-of-scope manifest edits out of the commit', t
   assert.equal(git('status', '--porcelain'), '');
 });
 
-test('Workspace push gates affected members and ships independent product refs from an exact detached tag', t => {
+test('Workspace push gates affected members and fast-forwards the shared channel and ships member tags from an exact detached tag', t => {
   const { scratch, root, cli, cliAt, run, runAt, git, add, request, write } = fixture(t);
   add('billing_server');
   add('audit_server');
@@ -272,6 +328,8 @@ test('Workspace push gates affected members and ships independent product refs f
   const data = { version: '0.1.0', branch: 'main', date: '2026-11-30', channel: 'release',
     notes: { featureOptimizations: [{ 'zh-CN': '增加查询', 'en-US': 'Added queries' }] },
     gates: { e2e: { enabled: false }, semanticReview: { enabled: false } }, after: { action: 'push', remote: 'fixture' } };
+  fs.writeFileSync(request, JSON.stringify({ ...data, tag: 'v0.1.0-custom' }));
+  assert.match(cli('release', '--project', 'billing_server', '--request', request).stderr, /成员前缀 billing_server/u);
   fs.writeFileSync(request, JSON.stringify(data));
   for (const id of ['billing_server', 'audit_server']) {
     const args = ['release', '--project', id, '--request', request];
@@ -281,13 +339,10 @@ test('Workspace push gates affected members and ships independent product refs f
     if (id === 'billing_server') assert.equal(released.release.selectionSha256, billingSelectionSha);
     assert.equal(released.head, git('rev-parse', released.release.tag));
     assert.deepEqual(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n'),
-      [id + '/.harness/release-context.json', id + '/release-notes.json']);
+      [id + '/.harness/release-context.json', id + '/' + released.release.recordsArchive.path, id + '/release-notes.json']);
     assert.equal(run(...args, '--apply', preview.sha256).head, released.head);
-    if (id === 'audit_server') {
-      const ship = run('ship', '--project', id);
-      const shipped = run('ship', '--project', id, '--apply', ship.sha256);
-      assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/' + id + '/release', 'refs/tags/' + released.release.tag]);
-    }
+    assert.equal(released.release.channelRef, 'release');
+    assert.equal(git('rev-parse', 'refs/heads/release'), released.head);
   }
   const billingTag = 'billing_server/v0.1.0-20261130';
   const billingRef = 'refs/tags/' + billingTag;
@@ -295,6 +350,8 @@ test('Workspace push gates affected members and ships independent product refs f
   const mainHead = git('rev-parse', 'main');
   assert.notEqual(mainHead, billingHead);
   assert.equal(git('ls-remote', 'fixture', billingRef), '');
+  // Make the shallow sender's boundary reachable from an advertised ref on the receiver.
+  git('push', 'fixture', billingHead + ':refs/heads/ci/shallow-base');
   const checkout = path.join(scratch, 'release-checkout');
   git('clone', '--depth=1', '--branch', billingTag, '--template=', pathToFileURL(root).href, checkout);
   const checkoutGit = (...args) => git('-C', checkout, ...args);
@@ -316,11 +373,20 @@ test('Workspace push gates affected members and ships independent product refs f
   const shipped = runAt(checkout, 'ship', '--project', 'billing_server', '--apply', detached.sha256);
   assert.equal(shipped.status, 'refs-verified');
   assert.deepEqual(fs.readFileSync(taggedInventory), originalInventory);
-  assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/billing_server/release', billingRef]);
-  assert.equal(git('ls-remote', 'fixture', 'refs/heads/billing_server/release').split('\t')[0], billingHead);
+  assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/release', billingRef]);
+  assert.equal(git('ls-remote', 'fixture', 'refs/heads/release').split('\t')[0], billingHead);
   assert.equal(git('rev-parse', 'main'), mainHead);
   const tagObject = checkoutGit('rev-parse', billingRef);
   assert.equal(git('ls-remote', 'fixture', billingRef).split('\t')[0], tagObject);
+  const auditDelivery = run('ship', '--project', 'audit_server');
+  const auditRefs = run('ship', '--project', 'audit_server', '--apply', auditDelivery.sha256).refs;
+  assert.deepEqual(auditRefs.map(item => item.ref), ['refs/heads/release', 'refs/tags/audit_server/v0.1.0-20261130']);
+  assert.equal(auditRefs[0].actual, mainHead);
+  git('-C', path.join(scratch, 'remote.git'), 'update-ref', '-d', billingRef, tagObject);
+  const rewind = cliAt(checkout, 'ship', '--project', 'billing_server', '--apply', detached.sha256);
+  assert.notEqual(rewind.status, 0);
+  assert.equal(git('ls-remote', 'fixture', billingRef), '');
+  assert.equal(git('ls-remote', 'fixture', 'refs/heads/release').split('\t')[0], mainHead);
   checkoutGit('fetch', '--no-tags', '--depth=1', 'origin', 'main');
   checkoutGit('update-ref', billingRef, mainHead, tagObject);
   const wrongTag = cliAt(checkout, 'ship', '--project', 'billing_server');
@@ -331,6 +397,62 @@ test('Workspace push gates affected members and ships independent product refs f
   assert.equal(git('ls-remote', 'fixture', 'refs/heads/' + workBranch).split('\t')[0], memberPush.head);
   assert.equal(git('status', '--porcelain'), '');
   assert.ok(fs.existsSync(path.join(root, 'audit_server/release-notes.json')));
+});
+
+test('Workspace push scopes member records by path, including deletions and both sides of a move', t => {
+  const { scratch, root, cli, run, git, add, write } = fixture(t);
+  const billing = 'billing_server';
+  const audit = 'audit_server';
+  add(billing);
+  add(audit);
+  const baseline = ['finalize', '--project', billing, '--project', audit];
+  run(...baseline, '--apply', run(...baseline).sha256);
+  const remote = path.join(scratch, 'records.git');
+  git('init', '--bare', '--initial-branch=main', '--template=', remote);
+  git('remote', 'add', 'fixture', remote);
+  git('push', 'fixture', 'main');
+  git('switch', '-c', 'work/records');
+  const push = ['push', '--remote', 'fixture'];
+  const blockedFor = (selected, omitted) => {
+    const result = cli(...push, '--project', selected);
+    assert.notEqual(result.status, 0);
+    assert.ok(result.stderr.includes('请同时选择：' + omitted), result.stderr);
+  };
+  const commit = message => {
+    git('add', '--all');
+    git('commit', '-m', message);
+  };
+  const syncBaseline = () => git('push', 'fixture', 'HEAD:refs/heads/work/records');
+  const plan = 'docs/work_plan/' + billing + '/invoice-export.md';
+  const adr = 'docs/adr/' + billing + '/export-format.md';
+  const change = 'docs/changelog/' + billing + '/export-available.md';
+  write(plan, 'Plan\n');
+  write(adr, 'Decision\n');
+  commit('Add billing records');
+  blockedFor(billing, audit); // A new remote branch retains the full Workspace baseline rule.
+  syncBaseline();
+
+  write(change, 'Change\n');
+  fs.unlinkSync(path.join(root, adr));
+  commit('Record the change and remove the old billing decision');
+  assert.deepEqual(run(...push, '--project', billing).projects.map(project => project.id), [billing]);
+  blockedFor(audit, billing);
+  syncBaseline();
+  const auditDirectory = path.join(root, 'docs/work_plan', audit);
+  fs.mkdirSync(auditDirectory);
+  fs.renameSync(path.join(root, plan), path.join(auditDirectory, 'invoice-export.md'));
+  commit('Transfer the plan from billing to audit');
+  blockedFor(billing, audit);
+  blockedFor(audit, billing);
+  assert.equal(run(...push, '--project', billing, '--project', audit).status, 'preview');
+  syncBaseline();
+
+  for (const record of ['docs/adr/_shared/interface.md', 'docs/changelog/legacy.md', 'docs/adr/unknown/new.md']) {
+    write(record, 'Workspace decision\n');
+    commit('Add ' + record);
+    blockedFor(billing, audit);
+    syncBaseline();
+  }
 });
 
 test('branch push runs registered units for workflow-only and adapter members', t => {
@@ -441,10 +563,10 @@ test('central member state supports verification, upgrade, test and idempotent r
   const preview = run(...args);
   const released = run(...args, '--apply', preview.sha256);
   assert.deepEqual(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n'),
-    [statePath + '/release-context.json', directory + '/release-notes.json']);
+    [statePath + '/release-context.json', directory + '/' + released.release.recordsArchive.path, directory + '/release-notes.json']);
   const checkout = path.join(scratch, 'central-release-checkout');
   git('clone', '--config', 'core.autocrlf=true', '--template=', '--branch', released.release.tag, root, checkout);
-  for (const relative of [statePath + '/release-context.json', directory + '/release-notes.json']) {
+  for (const relative of [statePath + '/release-context.json', directory + '/release-notes.json', directory + '/' + released.release.recordsArchive.path]) {
     const blob = spawnSync('git', ['show', released.head + ':' + relative], { cwd: root });
     assert.equal(blob.status, 0);
     assert.deepEqual(fs.readFileSync(path.join(checkout, relative)), blob.stdout);
@@ -467,4 +589,35 @@ test('central member state supports verification, upgrade, test and idempotent r
   fs.renameSync(state, legacy);
   fs.mkdirSync(state);
   assert.equal(run('verify', ...selected).root, member);
+});
+
+test('a release rolls back partially staged metadata when Git ignores the archive and can retry', t => {
+  const { root, cli, run, git, add, request, write } = fixture(t);
+  const id = 'billing_server';
+  add(id);
+  const selected = ['--project', id];
+  const baseline = run('finalize', ...selected);
+  run('finalize', ...selected, '--apply', baseline.sha256);
+  const refs = git('show-ref', '--head');
+  const contents = file => fs.existsSync(file) ? fs.readFileSync(file) : null;
+  const notesFile = path.join(root, id, 'release-notes.json');
+  const contextFile = path.join(root, id, '.harness/release-context.json');
+  const [notes, context] = [notesFile, contextFile].map(contents);
+  write('.git/info/exclude', '/' + id + '/docs/releases/\n');
+  fs.writeFileSync(request, JSON.stringify({ channel: 'test', branch: 'main', version: '0.1.0', date: '2026-12-01',
+    notes: { bugFixes: [{ 'zh-CN': '修复导出', 'en-US': 'Fix export' }] },
+    gates: { e2e: { enabled: false }, semanticReview: { enabled: false } }, after: { action: 'none' } }));
+  const args = ['release', ...selected, '--request', request];
+  const preview = run(...args);
+  const failed = cli(...args, '--apply', preview.sha256);
+  assert.notEqual(failed.status, 0);
+  assert.match(failed.stderr, /git .*add .* failed/u);
+  assert.equal(git('show-ref', '--head'), refs);
+  assert.equal(git('status', '--porcelain', '--untracked-files=all'), '');
+  assert.deepEqual(contents(notesFile), notes);
+  assert.deepEqual(contents(contextFile), context);
+  assert.ok(!fs.existsSync(path.join(root, id, 'docs/releases')));
+  write('.git/info/exclude', '');
+  assert.equal(run(...args, '--apply', preview.sha256).status, 'released');
+  assert.ok(git('ls-files', '--', id + '/' + preview.release.recordsArchive.path));
 });

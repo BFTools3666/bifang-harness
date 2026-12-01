@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { shipRelease } from '../scripts/release-lifecycle.mjs';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { buildProject, prepareRelease, releaseStateHost, shipRelease } from '../scripts/release-lifecycle.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { engineArgs, engineFile as harness, packRoot, resource, testCatalog } from './workspace.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
@@ -267,6 +267,9 @@ test('a combined release uses each adapter version and operations runs the selec
   const original = fs.readFileSync(manifest);
   fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(original), version: '0.2.0' }));
   failed(root, 'version', /plasmo-extension\.adapter=0\.2\.0、react-web\.adapter=0\.1\.0/u);
+  failed(root, 'release', /需要干净的工作区/u, '--request', release);
+  git('add', '--all');
+  git('commit', '-m', 'test: 记录适配器版本不一致的组合工程');
   failed(root, 'release', /发布版本须一致/u, '--request', release);
   fs.writeFileSync(manifest, original);
   const { file: stageFile, stages } = registerFixtureUnit(root);
@@ -290,6 +293,7 @@ test('a combined release uses each adapter version and operations runs the selec
     'import assert from "node:assert/strict";\nimport fs from "node:fs";\n' +
     'assert.equal(process.env.BIFANG_STAGE, "release");\n' +
     'const [artifact] = JSON.parse(process.env.BIFANG_ARTIFACTS);\n' +
+    'assert.ok(artifact.includes(".pending-"));\n' +
     'assert.equal(fs.readFileSync(artifact, "utf8"), "<h1>Fixture</h1>");\n');
   git('add', '--all');
   git('commit', '-m', 'test: 登记组合夹具验收');
@@ -300,6 +304,7 @@ test('a combined release uses each adapter version and operations runs the selec
   assert.equal(released.status, 'released');
   assert.equal(released.nextRole, 'operations');
   const ship = engine(root, 'ship');
+  assert.deepEqual(engine(root, 'build'), ship);
   assert.equal(ship.route.cwd, path.join(root, 'combined_release_web'));
   assert.deepEqual(ship.route.args, ['run', 'build']);
   assert.equal(ship.route.target, 'web');
@@ -328,14 +333,39 @@ test('a combined release uses each adapter version and operations runs the selec
   fs.writeFileSync(script, packagingScript('Bad package'));
   await assert.rejects(shipRelease({ catalog, values }), /release 阶段命令失败/u);
   fs.writeFileSync(script, packagingScript('<h1>Fixture</h1>'));
-  const shipped = await shipRelease({ catalog, values });
+  const shipped = await buildProject({ catalog, values });
   assert.equal(shipped.status, 'package-command-completed');
   assert.equal(shipped.nextRole, 'operations');
   assert.deepEqual(shipped.verification.e2e, { status: 'passed', commands: 1 });
   assert.equal(shipped.verification.unit.results.length, 2);
-  assert.deepEqual(shipped.artifacts, [artifact]);
+  assert.notEqual(shipped.artifacts[0], artifact);
+  assert.equal(path.dirname(shipped.manifest), path.dirname(path.dirname(shipped.artifacts[0])));
+  const collected = JSON.parse(fs.readFileSync(shipped.manifest));
+  assert.equal(collected.releaseHead, released.head);
+  assert.equal(collected.tag, released.release.tag);
+  assert.equal(collected.artifacts[0].source, artifact);
+  assert.equal(collected.artifacts[0].sha256, createHash('sha256').update('<h1>Fixture</h1>').digest('hex'));
+  assert.deepEqual(collected.verification, shipped.verification);
+  assert.equal(git('status', '--porcelain'), '');
   assert.equal(shipped.output.length, 8000);
   assert.equal(fs.readFileSync(shipped.artifacts[0], 'utf8'), '<h1>Fixture</h1>');
+
+  // An older release pack offers the same validated preview, but owned its build step.
+  const releaseSkill = catalog.capabilities.get('release.workflow');
+  const oldSkill = path.join(scratch, 'old-release');
+  fs.mkdirSync(path.join(oldSkill, 'scripts'), { recursive: true });
+  const workflow = pathToFileURL(path.join(path.dirname(releaseSkill.skill), 'scripts/release-workflow.mjs')).href;
+  fs.writeFileSync(path.join(oldSkill, 'scripts/release-workflow.mjs'),
+    'import { createReleaseWorkflow as current } from ' + JSON.stringify(workflow) + ';\n' +
+    'export function createReleaseWorkflow(host) { const api = current(host); return {\n' +
+    '  shipRelease(input) { if (input.values.apply) throw Error("legacy pack executed the build");\n' +
+    '    return api.shipRelease(input); } }; }\n');
+  releaseSkill.skill = path.join(oldSkill, 'SKILL.md');
+  await assert.rejects(prepareRelease({ catalog, values: { root, request: release } }), /工程记录归档.*upgrade/u);
+  const legacy = await shipRelease({ catalog, values });
+  assert.equal(legacy.status, 'package-command-completed');
+  assert.notEqual(legacy.manifest, shipped.manifest);
+  assert.equal(JSON.parse(fs.readFileSync(legacy.manifest)).artifacts[0].sha256, collected.artifacts[0].sha256);
 });
 
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {
@@ -553,6 +583,18 @@ test('dev may record source-bound evidence when it is supplied for the Git basel
   assert.equal(command(root, 'git', ['status', '--porcelain']), '');
 });
 
+test('a pinned release workflow can publish only its channel and its tag', async () => {
+  const calls = [];
+  const host = releaseStateHost(() => ({ publish: (...args) => calls.push(args) }));
+  const driver = await host.releaseGit({}, '/unused', 'test');
+  driver.publish('origin', 'master', 'test', 'v1.0.0-test', 'head', { includeBranch: true });
+  assert.deepEqual(calls, [['origin', 'master', 'test', 'v1.0.0-test', 'head', { includeBranch: false }]]);
+  for (const [branch, channel] of [['topic', 'test'], ['main', 'master'], ['main', 'member/test'], ['master', 'beta']]) {
+    assert.throws(() => driver.publish('origin', branch, channel, 'v1.0.0-test', 'head'), /必须从 main 或 master/u);
+  }
+  assert.equal(calls.length, 1);
+});
+
 test('release binds notes to a local source commit and independently verifies pushed refs', t => {
   const { root, scratch, createArgs } = fixture(t, 'release_sample', 'tauri.adapter');
   engine(root, 'create', ...createArgs, '--apply');
@@ -599,9 +641,16 @@ test('release binds notes to a local source commit and independently verifies pu
   assert.equal(shipped.nextRole, undefined);
   assert.equal(shipped.verification.unit.results[0].passed, 1);
   assert.deepEqual(shipped.verification.e2e, { status: 'skipped' });
-  assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/main', 'refs/heads/release', 'refs/tags/v0.1.0-20261129']);
+  assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/release', 'refs/tags/v0.1.0-20261129']);
+  assert.equal(git('ls-remote', 'fixture', 'refs/heads/main'), '');
+  assert.equal(git('rev-parse', 'refs/heads/release'), released.head);
   assert.ok(shipped.refs.every(item => item.actual === released.head));
   assert.equal(git('status', '--porcelain'), '');
+  const context = path.join(root, '.harness/release-context.json');
+  for (const obsolete of [{ branch: 'topic' }, { channelRef: 'main' }, { channelRef: 'portal/release' }]) {
+    fs.writeFileSync(context, JSON.stringify({ ...released.release, ...obsolete }));
+    failed(root, 'ship', /必须从 main 或 master 到/u);
+  }
 });
 
 test('dev establishes a local baseline while test and push require nonempty unit passes', t => {
@@ -626,7 +675,7 @@ test('dev establishes a local baseline while test and push require nonempty unit
   git('config', '--local', 'commit.gpgSign', 'false');
   git('init', '--bare', '--template=', path.join(scratch, 'remote.git'));
   git('remote', 'add', 'fixture', path.join(scratch, 'remote.git'));
-  git('switch', '-c', 'test');
+  git('switch', '-c', 'work/unit');
   failed(root, 'test', /单元测试未报告非空通过结果/u);
   const blocked = engine(root, 'push', '--remote', 'fixture');
   failed(root, 'push', /单元测试未报告非空通过结果/u, '--remote', 'fixture', '--apply', blocked.sha256);
@@ -640,10 +689,12 @@ test('dev establishes a local baseline while test and push require nonempty unit
   const push = engine(root, 'push', '--remote', 'fixture');
   assert.equal(push.stage, 'test');
   const pushed = engine(root, 'push', '--remote', 'fixture', '--apply', push.sha256);
-  assert.deepEqual(pushed.refs.map(item => item.ref), ['refs/heads/test']);
-  assert.equal(git('ls-remote', 'fixture'), pushed.head + '\trefs/heads/test');
-  git('switch', '-c', 'beta');
-  failed(root, 'push', /beta 和 release 渠道/u, '--remote', 'fixture');
+  assert.deepEqual(pushed.refs.map(item => item.ref), ['refs/heads/work/unit']);
+  assert.equal(git('ls-remote', 'fixture'), pushed.head + '\trefs/heads/work/unit');
+  for (const channel of ['test', 'beta', 'release']) {
+    git('switch', '-c', channel);
+    failed(root, 'push', /渠道从 release 与 ship 发布/u, '--remote', 'fixture');
+  }
 });
 
 test('local beta requires explicit gate choices and validates semantic evidence against source', t => {
@@ -664,6 +715,18 @@ test('local beta requires explicit gate choices and validates semantic evidence 
   const data = { branch: 'dev', channel: 'beta', version: '0.1.0', date: '2026-11-29',
     notes: { bugFixes: [{ 'zh-CN': '修复示例', 'en-US': 'Fixed the fixture' }] }, after: { action: 'none' } };
   fs.writeFileSync(request, JSON.stringify(data));
+  failed(root, 'release', /main 或 master/u, '--request', request);
+  data.branch = 'master';
+  fs.writeFileSync(request, JSON.stringify({ ...data, gates: skipGates }));
+  failed(root, 'release', /切换到本次已确认的分支/u, '--request', request);
+  git('switch', '--detach', 'HEAD');
+  failed(root, 'release', /切换到 Git 工作分支/u, '--request', request);
+  git('switch', '-c', 'master');
+  for (const targetBranch of ['main', 'qa', 'portal/beta', 'release']) {
+    fs.writeFileSync(request, JSON.stringify({ ...data, targetBranch, gates: skipGates }));
+    failed(root, 'release', /targetBranch/u, '--request', request);
+  }
+  fs.writeFileSync(request, JSON.stringify(data));
   failed(root, 'release', /gates 应为 JSON 对象/u, '--request', request);
   const file = path.join(scratch, 'review.md');
   fs.writeFileSync(file, 'Reviewed changed behavior against the fixture contract.\n');
@@ -675,6 +738,14 @@ test('local beta requires explicit gate choices and validates semantic evidence 
   failed(root, 'release', /语义审查证据未绑定/u, '--request', request);
   evidence.sourceHead = head;
   fs.writeFileSync(request, JSON.stringify({ ...data, gates }));
+  git('switch', '-c', 'beta');
+  git('commit', '--allow-empty', '-m', 'test: 渠道独立提交');
+  const divergent = git('rev-parse', 'HEAD');
+  git('switch', 'master');
+  failed(root, 'release', /渠道分支无法快进/u, '--request', request);
+  assert.equal(git('rev-parse', 'refs/heads/beta'), divergent);
+  assert.equal(git('tag', '--list'), '');
+  git('branch', '-D', 'beta');
   const preview = engine(root, 'release', '--request', request);
   const previous = fs.readFileSync(file);
   fs.appendFileSync(file, '\nEdited\n');
@@ -688,6 +759,12 @@ test('local beta requires explicit gate choices and validates semantic evidence 
   assert.deepEqual(released.verification.semanticReview, { status: 'recorded' });
   assert.equal(released.release.gates.e2e.risk, 'Native UI unverified');
   assert.equal(released.release.gates.semanticReview.evidence.file, undefined);
+  assert.equal(git('rev-parse', 'refs/heads/beta'), released.head);
+  fs.writeFileSync(request, JSON.stringify({ ...data, channel: 'test', targetBranch: 'test', gates: skipGates }));
+  const testPreview = engine(root, 'release', '--request', request);
+  const testRelease = engine(root, 'release', '--request', request, '--apply', testPreview.sha256);
+  assert.equal(testRelease.release.tag, 'v0.1.0-test.20261129');
+  assert.equal(git('rev-parse', 'refs/heads/test'), testRelease.head);
   fs.writeFileSync(request, JSON.stringify({ ...data, channel: 'release', gates: skipGates }));
   const promoted = engine(root, 'release', '--request', request);
   assert.equal(engine(root, 'release', '--request', request, '--apply', promoted.sha256).release.tag, 'v0.1.0-20261129');

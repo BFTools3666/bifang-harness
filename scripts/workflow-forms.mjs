@@ -85,7 +85,7 @@ const shipTargets = form => form.targets.filter(target => target.workflow === 's
 const packageConfirmations = [
   '核对所选成员、本次阶段和产品版本，复用已确认的发布信息。',
   '确认交付目标、适用的系统与架构、构建宿主及可用性。',
-  '确认预期输出位置和安装、部署或分发用途。',
+  '向用户展示 Workspace 或独立项目根 release/artifacts/ 下的归档位置，确认安装、部署或分发用途。',
 ];
 
 export const formStages = ['create', 'add', 'workspace', 'release', 'package'];
@@ -194,11 +194,16 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
     header.interaction.instructions += ' 同一 Workspace 的服务地址（dev/test/beta/release）只需配置一次；对应阶段已配置时默认直接沿用，不再重复询问，除非用户要求更换。首次配置或更换阶段地址可用 backend --root <Workspace> --stage <阶段> --url <地址> --apply 一次同步到所有接入端。';
   }
   if (stage === 'package') {
+    const localBuilds = plan.steps.filter(step => step.hooks.build)
+      .map(({ id, title }) => ({ capability: id, title, stage: 'dev' }));
+    if (localBuilds.length) header.interaction.instructions += ' 使用当前源码编译开发制品时，从 localBuilds 选择能力并运行 build --local <能力 ID>。';
     header.interaction.instructions += ' 根据所选成员核对交付目标和端侧检查。构建入口要求 E2E 或语义审查时，沿用本次已确认的开关，' +
       '对其余适用门禁一次提问，将答复应用于全部所选成员并分别验证。';
-    if (!forms.length) header.interaction.instructions += ' 此成员未登记可选打包目标，请核对成员发布说明和实际项目构建入口。' +
-      '有对应入口时按其流程构建，缺少入口时报告该成员的阻塞原因。';
-    return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), confirmations: packageConfirmations, forms };
+    header.interaction.instructions += ' 源码发布成功后，用 Harness build 预览并按摘要执行构建，从 artifacts 和 manifest 取得最终制品与清单。' +
+      '旧版能力的可构建目标仍标为 project 时，先预览 upgrade 并经确认后升级。仅供运行验证的目标按其指南验收。';
+    if (!forms.length) header.interaction.instructions += ' 此成员未登记可选打包目标，请报告受阻的成员和缺少的受管目标。';
+    return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), confirmations: packageConfirmations, forms,
+      ...(localBuilds.length ? { localBuilds } : {}) };
   }
   const packageTargets = forms.map(form => ({ capability: form.capability, targets: shipTargets(form) }))
     .filter(form => form.targets.length);

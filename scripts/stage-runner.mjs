@@ -5,8 +5,8 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { projectFromStateDirectory, projectStateDirectory, projectStatePath } from './lifecycle-io.mjs';
 
-export const releaseStages = ['beta', 'release'];
-export const stages = ['dev', 'test', ...releaseStages];
+export const releaseStages = ['test', 'beta', 'release'];
+export const stages = ['dev', ...releaseStages];
 export const stageConfigPath = '.harness/stages.json';
 export const stageRunnerName = 'stage-runner.mjs';
 
@@ -19,7 +19,7 @@ export function defaultStageConfiguration(reports) {
     const { cwd, command, args, reporter } = route;
     unit.push({ capability, cwd, command, args, reporter });
   }
-  return { schemaVersion: 1, dev: {}, test: { unit }, beta: { e2e: [] }, release: { e2e: [] } };
+  return { schemaVersion: 1, dev: {}, test: { unit, e2e: [] }, beta: { e2e: [] }, release: { e2e: [] } };
 }
 
 export function stageEnvironment(stage, extra) {
@@ -84,6 +84,7 @@ export function stageConfiguration(root, fallback) {
   if (input?.schemaVersion !== 1) throw new Error('需要版本 1 的 ' + stageConfigPath);
   return {
     unit: commands(input, 'test', 'unit'),
+    test: Object.hasOwn(input.test, 'e2e') ? commands(input, 'test', 'e2e') : [],
     beta: commands(input, 'beta', 'e2e'),
     release: commands(input, 'release', 'e2e'),
   };

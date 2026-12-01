@@ -165,13 +165,13 @@ test('roles load independently and can share the current capability plan', t => 
 
 test('the operations role loads the packaging guide and form from each selected host pack', () => {
   const cases = [
-    ['react-web.adapter', 'react-web.build', 'web'],
-    ['plasmo-extension.adapter', 'plasmo-extension.package', 'firefox-mv2'],
-    ['go-server.adapter', 'go-server.package', 'linux/arm64'],
-    ['tauri.adapter', 'tauri.package', 'windows', 'linux'],
-    ['nsh.web', 'nsh.package', 'macos', 'web'],
+    ['react-web.adapter', 'react-web.build', ['web']],
+    ['plasmo-extension.adapter', 'plasmo-extension.package', ['chrome-mv3', 'firefox-mv2']],
+    ['go-server.adapter', 'go-server.package', ['darwin/amd64', 'darwin/arm64', 'linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64']],
+    ['tauri.adapter', 'tauri.package', ['macos', 'windows', 'linux']],
+    ['nsh.web', 'nsh.package', ['macos', 'windows', 'linux', 'android', 'ios-simulator', 'ios', 'web'], ['tui']],
   ];
-  for (const [adapter, packaging, target, projectTarget] of cases) {
+  for (const [adapter, packaging, buildTargets, projectTargets = []] of cases) {
     const { role, steps } = harness('load', '--role', 'operations', '--select', adapter);
     assert.equal(role.id, 'operations');
     const delivery = steps.filter(step => step.packageForm);
@@ -181,8 +181,9 @@ test('the operations role loads the packaging guide and form from each selected 
     assert.equal(path.dirname(skill), path.dirname(path.dirname(file)));
     assert.deepEqual(form, JSON.parse(fs.readFileSync(file, 'utf8')));
     assert.ok(source.url.endsWith('/references/package-form.json'));
-    assert.ok(form.targets.some(({ value, workflow }) => value === target && workflow === 'ship'));
-    if (projectTarget) assert.ok(form.targets.some(({ value, workflow }) => value === projectTarget && workflow === 'project'));
+    const targetsFor = workflow => form.targets.filter(target => target.workflow === workflow).map(target => target.value);
+    assert.deepEqual(new Set(targetsFor('ship')), new Set(buildTargets));
+    assert.deepEqual(new Set(targetsFor('project')), new Set(projectTargets));
   }
 });
 
@@ -284,20 +285,26 @@ test('Harness derives release and package choices from the selected adapter', t 
   const packageForm = harness('form', 'package', ...args);
   const [form] = packageForm.forms;
   assert.ok(packageForm.confirmations.some(item => item.includes('产品版本')));
-  assert.ok(packageForm.confirmations.some(item => item.includes('输出位置')));
+  assert.ok(packageForm.confirmations.some(item => item.includes('release/artifacts/')));
   assert.equal(form.capability, 'tauri.package');
-  assert.ok(form.targets.some(option => option.value === 'linux' && option.workflow === 'project'));
+  assert.ok(form.targets.some(option => option.value === 'linux' && option.workflow === 'ship'));
   assert.deepEqual(release.packageTargets, [
     { capability: form.capability, targets: form.targets.filter(option => option.workflow === 'ship') },
   ]);
+  const localBuild = harness('form', 'package', '--select', 'go-server.local-build');
+  assert.deepEqual(localBuild.localBuilds.map(({ capability, stage }) => [capability, stage]), [['go-server.local-build', 'dev']]);
+  assert.equal(packageForm.localBuilds, undefined);
   const web = ['--select', 'nsh.web'];
   const webPackage = harness('form', 'package', ...web);
   const [webForm] = webPackage.forms;
   assert.deepEqual(webPackage.confirmations, packageForm.confirmations);
   assert.deepEqual(webForm.targets.map(target => target.value), ['web']);
   const webRelease = harness('form', 'release', ...web);
-  assert.deepEqual(webRelease.packageTargets, []);
-  assert.deepEqual(webRelease.fields.find(field => field.id === 'after').actions.map(action => action.value), ['none', 'push']);
+  assert.deepEqual(webRelease.packageTargets, [{ capability: 'nsh.package', targets: webForm.targets }]);
+  assert.deepEqual(webRelease.fields.find(field => field.id === 'after').actions.map(action => action.value), ['none', 'package', 'push']);
+  const tuiRelease = harness('form', 'release', '--select', 'nsh.tui');
+  assert.deepEqual(tuiRelease.packageTargets, []);
+  assert.deepEqual(tuiRelease.fields.find(field => field.id === 'after').actions.map(action => action.value), ['none', 'push']);
   const webPlan = harness('plan', ...web);
   const nshPackage = webPlan.steps.find(step => step.id === 'nsh.package');
   assert.throws(() => requireShipTarget(nshPackage, 'macos', webPlan), /未提供此 ship 目标：macos/u);

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
-import { byCodeUnit, ordinaryPath, projectRoot } from './lifecycle-io.mjs';
+import { byCodeUnit, ordinaryPath, projectRoot, sha256 } from './lifecycle-io.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 
 const recordTypes = {
@@ -84,9 +84,30 @@ function splitEmbeddedTimestamp(id) {
   return { baseId: match[1], timestamp: match[2] };
 }
 
-function renderRecord(model, type, projects) {
+function linkedPath(from, relative) {
+  return path.posix.relative(from, relative).split('/').map(part =>
+    encodeURIComponent(part).replaceAll('(', '%28').replaceAll(')', '%29')).join('/');
+}
+
+function recordReferences(root, refs) {
+  if (!Array.isArray(refs)) throw new Error('工程记录 refs 须为路径数组');
+  const directories = Object.values(recordTypes).map(type => type.directory);
+  for (const ref of refs) {
+    if (typeof ref !== 'string' || /[\\\u0000-\u001f]/u.test(ref) ||
+        !ref.endsWith('.md') || ref.split('/').some(part => !part || part === '.' || part === '..') ||
+        !directories.some(directory => ref.startsWith(directory + '/'))) {
+      throw new Error('refs 需要 Workspace 内的工程记录路径：' + ref);
+    }
+    if (!fs.lstatSync(ordinaryPath(root, ref), { throwIfNoEntry: false })?.isFile()) {
+      throw new Error('引用的工程记录不存在：' + ref);
+    }
+  }
+  return [...new Set(refs)].sort(byCodeUnit);
+}
+
+function renderRecord(model, type, projects, directory, refs) {
   const fields = { ...type.required, ...type.optional };
-  assertFields(model, ['schemaVersion', 'id', 'title', 'date', 'timestamp', ...Object.keys(fields)], '工程记录');
+  assertFields(model, ['schemaVersion', 'id', 'title', 'date', 'timestamp', 'author', 'refs', ...Object.keys(fields)], '工程记录');
   if (model.schemaVersion !== 1 || typeof model.id !== 'string' || model.id.length > 96 ||
       !/^[a-z0-9]+(?:-[a-z0-9]+)*$/u.test(model.id) || /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/u.test(model.id)) {
     throw new Error('工程记录需要 schemaVersion 1 和可用于文件名的小写短线 ID');
@@ -97,17 +118,24 @@ function renderRecord(model, type, projects) {
       !Number.isFinite(Date.parse(model.date)) || new Date(model.date).toISOString().slice(0, 10) !== model.date) {
     throw new Error('记录的 date 需要有效的 YYYY-MM-DD 日期');
   }
-  const lines = ['# ' + title, '', '日期 ' + model.date, '', '## 项目范围', '',
-    ...projects.map(project => {
-      const directory = encodeURIComponent(project.directory).replaceAll('(', '%28').replaceAll(')', '%29');
-      return '- [' + project.id + '](../../' + directory + '/)';
-    })];
+  const lines = ['# ' + title, '', '日期 ' + model.date];
+  if (Object.hasOwn(model, 'author')) {
+    const author = requireText(model.author, 'author');
+    if (/[\r\n]/u.test(model.author)) throw new Error('记录的 author 需要单行');
+    lines.push('', '作者 ' + author);
+  }
+  lines.push('', '## 项目范围', '', ...projects.map(project =>
+    '- [' + project.id + '](' + linkedPath(directory, project.directory) + '/)'));
+  if (refs.length) {
+    lines.push('', '## 关联记录', '', ...refs.map(ref =>
+      '- [' + path.posix.basename(ref).replace(/[\[\]]/gu, '\\$&') + '](' + linkedPath(directory, ref) + ')'));
+  }
   for (const [field, heading] of Object.entries(fields)) {
     if (Object.hasOwn(type.required, field) || Object.hasOwn(model, field)) {
       lines.push('', '## ' + heading, '', ...recordLines(model[field], field, type.lists.includes(field)));
     }
   }
-  return lines.join('\n') + '\n';
+  return lines.join('\n').replaceAll('\r\n', '\n') + '\n';
 }
 
 function resolveRecordIdentity(model, optionTimestamp) {
@@ -127,27 +155,25 @@ function resolveRecordIdentity(model, optionTimestamp) {
   return { baseId: model.id, pinnedTimestamp: explicitTimestamp };
 }
 
-function latestMatchingRecord(root, directoryRelative, baseId, markdown) {
+function recordMatches(file, markdown) {
+  return fs.readFileSync(file, 'utf8').replaceAll('\r\n', '\n') === markdown;
+}
+
+function latestMatchingRecord(root, directoryRelative, prefix, markdown, timestamp) {
   const directory = ordinaryPath(root, directoryRelative);
   const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (!entry) return null;
   if (!entry.isDirectory()) throw new Error('记录目录应为普通目录：' + directory);
-  const prefix = baseId + '-';
-  const candidates = [];
-  for (const item of fs.readdirSync(directory, { withFileTypes: true })) {
-    if (!item.name.startsWith(prefix) || !item.name.endsWith('.md')) continue;
-    const suffix = item.name.slice(prefix.length, -3);
-    if (!isValidTimestamp(suffix)) continue;
-    candidates.push({ name: item.name, timestamp: suffix });
-  }
-  if (!candidates.length) return null;
-  candidates.sort((a, b) => byCodeUnit(b.timestamp, a.timestamp));
-  const latest = candidates[0];
-  const relative = directoryRelative + '/' + latest.name;
-  const file = ordinaryPath(root, relative);
-  const latestEntry = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (latestEntry?.isFile() && fs.readFileSync(file).equals(Buffer.from(markdown))) {
-    return { timestamp: latest.timestamp, relative, file };
+  const stem = prefix + '-';
+  const names = timestamp ? [stem + timestamp + '.md'] : fs.readdirSync(directory)
+    .filter(name => name.startsWith(stem) && name.endsWith('.md') && isValidTimestamp(name.slice(stem.length, -3)))
+    .sort(byCodeUnit).reverse();
+  for (const name of names) {
+    const relative = directoryRelative + '/' + name;
+    const file = ordinaryPath(root, relative);
+    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && recordMatches(file, markdown)) {
+      return { timestamp: name.slice(stem.length, -3), relative, file };
+    }
   }
   return null;
 }
@@ -155,7 +181,7 @@ function latestMatchingRecord(root, directoryRelative, baseId, markdown) {
 function alreadyWritten(file, markdown) {
   const entry = fs.lstatSync(file, { throwIfNoEntry: false });
   if (!entry) return false;
-  if (!entry.isFile() || !fs.readFileSync(file).equals(Buffer.from(markdown))) {
+  if (!entry.isFile() || !recordMatches(file, markdown)) {
     throw new Error('记录已存在，请审阅现有内容：' + file);
   }
   return true;
@@ -186,14 +212,27 @@ export function writeWorkspaceRecord({ root: input, kind, projects, request, tim
   const members = resolveWorkspaceProjects(root, projects);
   const model = readJson(request);
   const type = recordTypes[kind];
-  const markdown = renderRecord(model, type, members);
+  const scope = members.length === 1 ? members[0].id : '_shared';
+  const directory = type.directory + '/' + scope;
+  const refs = recordReferences(root, Object.hasOwn(model, 'refs') ? model.refs : []);
+  const sorted = [...members].sort((a, b) => byCodeUnit(a.id, b.id));
+  const markdown = renderRecord(model, type, sorted, directory, refs);
   const { baseId, pinnedTimestamp } = resolveRecordIdentity(model, optionTimestamp);
-  const matched = pinnedTimestamp ? null : latestMatchingRecord(root, type.directory, baseId, markdown);
+  const identity = baseId + '-' + sha256(Buffer.from(markdown)).slice(0, 16);
+  const matched = latestMatchingRecord(root, directory, identity, markdown, pinnedTimestamp);
+  const projectsInRequest = members.map(member => member.id);
+  // A retry of an existing flat-layout record should keep the path already linked in PRs.
+  if (!matched && !refs.length && !Object.hasOwn(model, 'author')) {
+    const legacyMarkdown = renderRecord(model, type, members, type.directory, []);
+    const legacy = latestMatchingRecord(root, type.directory, baseId, legacyMarkdown, pinnedTimestamp);
+    if (legacy) return { status: apply ? 'unchanged' : 'preview', root, kind, projects: projectsInRequest,
+      timestamp: legacy.timestamp, path: legacy.relative, markdown: legacyMarkdown };
+  }
   const timestamp = matched?.timestamp ?? pinnedTimestamp ?? formatTimestamp(now ?? new Date());
-  const relative = matched?.relative ?? `${type.directory}/${baseId}-${timestamp}.md`;
+  const relative = matched?.relative ?? `${directory}/${identity}-${timestamp}.md`;
   const file = matched?.file ?? ordinaryPath(root, relative);
   const unchanged = matched ? true : alreadyWritten(file, markdown);
-  const result = { root, kind, projects: members.map(member => member.id), timestamp, path: relative, markdown };
+  const result = { root, kind, projects: projectsInRequest, timestamp, path: relative, markdown };
   if (!apply) return { status: 'preview', ...result };
   return { status: unchanged ? 'unchanged' : createRecord(file, markdown), ...result };
 }

@@ -20,6 +20,7 @@ const releaseAttributes = [
   '/*/.harness/release-context.json -text',
   '/.harness/projects/*/release-context.json -text',
   '/*/release-notes.json -text',
+  '/*/docs/releases/*.md -text',
   '/framework/** -text',
 ].join('\n') + '\n';
 
@@ -98,8 +99,11 @@ export function workspaceFiles(manifest) {
     '例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。\n\n' +
     (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
     '构建时沿用用户指定的成员或「全部」。范围未指定时，用 `form package --root <Workspace>` 列出登记成员，供用户一次多选。' +
-    '发布时一次确认 E2E 和语义审查，本次所选成员共用启用设置。按成员核对发布证据与适用目标，逐个执行发布或构建。\n\n' +
-    'Plan、ADR 和 ChangeLog 用 Harness `record` 记录，附上本轮项目 ID。' +
+    '在工作分支提交 PR，合入后从干净的 `main` 或 `master` 发布到 `test`、`beta` 或 `release`。发布时一次确认 E2E 和语义审查，本次所选成员共用启用设置。逐个成员核对标签、工程记录归档与目标。获准发布并构建时，在源码发布后预览 Harness `build --root <Workspace> --project <ID>`，凭摘要执行 `--apply`。' +
+    '使用已启用的 Go 本机开发能力时，加 `--local go-server.local-build` 从当前工作树构建。Harness 将制品收集至根目录 `release/artifacts/`，路径和清单见返回的 `artifacts` 与 `manifest`。\n\n' +
+    'Plan、ADR 和 ChangeLog 用 Harness `record` 按事项和项目范围新增。单成员记录按成员 ID 归档，跨成员记录位于同类型的 `_shared/`。' +
+    '发布时合为成员 `docs/releases/` 下的一份 Markdown，随标签保存。' +
+    '并行补充或修订时，在各自分支创建记录，用 `refs` 引用已有记录，可用 `author` 署名。PR 描述可链接本次记录与验证。\n\n' +
     '同 Workspace 共用服务端地址（`dev`/`test`/`beta`/`release`）记录在 `workspace.json` 的 `backend.baseUrls`，只需配置一次，新增端默认直接沿用；更新或同步阶段地址用 Harness `backend --root <Workspace> --stage <阶段> --url <地址> --apply`。\n\n' +
     '用户指定在此 Workspace 创建项目时，读取 Harness 的 `form add --workspace-members --root <Workspace>`，' +
     '复用已确认的名称和保存位置，继续询问负责人。基础信息收齐后用 `--phase capabilities` 展示开发能力，' +
