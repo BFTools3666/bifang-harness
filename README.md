@@ -56,7 +56,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 ## Harness 工程规则
 
-含项目适配器（`projectEntry: true`）的计划自动加载 `release.workflow`、`version.project`、`git.release`（含 `git.commits`）、`ui.identity` 以及表单和阶段前置能力，初始化时不询问。Workspace 成员创建和 `upgrade` 自动纳入 `workflow.records`，`workflow.workspace` 在 `upgrade --adopt` 或按需选择时加载。
+含项目适配器（`projectEntry: true`）的计划自动加载 `release.workflow`、`version.project`、`git.release`（含 `git.commits` 和 `git.cleanup`）、`ui.identity` 以及表单和阶段前置能力，初始化时不询问。Workspace 成员创建和 `upgrade` 自动纳入 `workflow.records`，`workflow.workspace` 在 `upgrade --adopt` 或按需选择时加载。
 
 | 能力 | 加载方式 | 能力职责 | 项目与适配器提供 |
 | --- | --- | --- | --- |
@@ -66,7 +66,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 | `workflow.stages` | 随适配器自动加载 | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
 | `workflow.self-update` | 按需加载（「检查更新」触发） | 检查上游 Harness 与 Skills 更新，安全快进替换并同步检查更新现有项目受管层与运行脚本 | 上游仓库、能力包缓存或本地包目录、现有 Workspace/项目路径 |
 | `version.project` | 强制内置自动加载 | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
-| `git.commits`、`git.release` | 强制内置自动加载 | 下游 Workspace 根 Git、提交模板、基线、非空远端主分支保护、工作分支推送创建 PR、发布分支与标签和远端引用复核 | 实际仓库状态、已确认分支和发布后动作 |
+| `git.commits`、`git.release`、`git.cleanup` | 强制内置自动加载 | 下游 Workspace 根 Git、提交模板、基线、非空远端主分支保护、工作分支推送创建 PR、发布分支与标签和远端引用复核 | 实际仓库状态、已确认分支和发布后动作 |
 | `release.workflow` | 强制内置自动加载 | 由开发人员调用，联动发布动作决定目标分支与打 tag，`release`、`ship` 预览与执行，发布上下文、日志及门禁顺序 | 已确认的请求、发布目标、平台入口及制品路径 |
 
 ## 共用 UI
@@ -295,13 +295,15 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>]` | 按所选成员与事项预览独立的工程记录，加 `--apply` 创建 |
 | `form release --root <项目根或 Workspace> [--project <ID> ...]` | 选择发布成员，读取本轮共用门禁、成员发布字段及适用的 `ship` 目标 |
 | `form package --root <项目根或 Workspace> [--project <ID> ...]` | 选择构建成员，读取每个所选成员的打包目标和核对项 |
-| `version --root <项目根> [--stage test\|beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本，核对成员内各适配器的版本 |
+| `version --root <项目根> [--stage test\|beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本。加 `--next` 查看上一标签、合入的变更类别与预计发布版本 |
 | `create --workspace-members --root <外部 Workspace 目录> --request <项目.json> --selection <能力.json>` | 核对 Workspace 与各成员的路径和设置。确认后加 `--apply` 创建 Workspace 并登记成员 |
 | `create --empty-workspace --root <外部 Workspace 目录>` | 核对空 Workspace 的路径。确认后加 `--apply` 创建 |
 | `add --workspace-members --root <外部已有 Workspace> --request <项目.json> --selection <能力.json>` | 核对各根级成员的路径和设置。确认后加 `--apply` 创建并登记成员 |
 | `verify --root <项目根>` | 检查受管层、所选适配器和共享库路径。初始化收尾前可加 `--snapshot` 取得源码摘要 |
 | `finalize --root <Workspace> --project <ID> [--evidence <证据.json>]` | 在根仓库提交所选成员的初始化基线。使用 `--apply <sha256>` 应用，可附已有证据 |
 | `test --root <项目根>` | 执行各适配器单元测试，每条已登记的单元测试命令须报告非空通过结果 |
+| `branch start --root <项目根> --type <类别> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>]` | 预览分类分支，应用后在新分支拉取远端主分支 |
+| `branch clean --root <项目根> [--remote <远端名>]` | 列出已合入主分支的清理候选和保留原因，按预览摘要删除符合条件的本地与远端引用 |
 | `push --root <Workspace> --project <ID> --remote <远端名> [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>]` | 核对非空远端主分支保护与受影响范围，运行单元测试，推送工作分支并自动创建描述本次改动内容的 PR |
 | `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
 | `self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json\|markdown] [--apply <摘要>]` | 检查上游 Harness 与 Skills 更新，有更新时安全快进替换并同步检查和更新现有项目受管层与运行脚本 |
@@ -309,7 +311,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `build --root <项目根> [--local <能力 ID>]` | 默认构建该成员发布记录中的打包目标。使用 `--local` 时按已选开发能力构建当前工作树的本机制品 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选的推送或打包 |
 
-`upgrade`、`push`、`release`、`build` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致；向 Workspace 追加成员只用 `add --workspace-members`。
+`branch start`、`branch clean`、`upgrade`、`push`、`release`、`build` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致；向 Workspace 追加成员只用 `add --workspace-members`。
 
 Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。有可比较的远端分支时，单成员工程记录按目录中的登记成员 ID 识别推送范围。首次推送分支，以及变更涉及 `_shared/` 记录、旧版平铺记录或其他无法归属成员的根级文件时，选择所有登记成员。发布和构建复用用户指定的成员。明确指定「全部」时选用全部登记成员。用户未指定范围时，发布或打包表单先列出 Workspace 登记成员，由用户一次多选。仅支持单选的界面可让用户在一条回复中给出多个编号、名称或 ID。对所选成员重复传入 `--project <ID>` 读取表单，按各成员的版本、适用目标分别执行 `release` 和后续交付。Monorepo 各成员共享 `test`、`beta`、`release` 三个渠道分支，每个成员有独立的默认标签，例如 `portal/v1.0.0-20261130`。从成员状态目录的 `bifang/SKILLS.md` 打开角色和适用能力。
 
@@ -425,6 +427,20 @@ Go 能力包通过新建成员的 `node scripts/harness-release.mjs` 读取配�
 
 Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和打包进程。开发人员通过工作分支提交 PR。发布前将需要的工作合入 `main` 或 `master`，检出该主分支并保持工作区干净。`release --apply` 从当前主分支创建发布提交，将选定的本地渠道分支快进到该提交，同时打标签。发布推送仅更新所选远端的同名渠道分支和本次标签。使用框架自身的 `NODE_ENV` 或编译模式时保留其工具语义。
 
+开发人员在下游开始工作时，按用户请求创建分支。日期取本地日历日，分支中的日期为 `YYYYMMDD`。
+
+| 用户请求 | 分支示例 | 从 1.2.5 发布 |
+| --- | --- | --- |
+| 新增功能 | `feature-20261201-订单导出` | 一个或多个功能合计升到 1.3.0，即使同时包含修复 |
+| 修复 Bug | `fixed-20261201-空订单表头` | 只有修复，或修复与重构并存，升到 1.2.6 |
+| 重构 | `reconstructor-20261201` | 只有重构时保持 1.2.5，跳过发布提交和标签 |
+
+例如，运行 `branch start --root <Workspace> --project <ID> --type feature --summary 订单导出` 取得摘要，再加 `--apply <摘要>` 创建分支。默认远端为 `origin`。首次使用空仓库时先推送主分支基线；随后每次建分支都会从选定远端的主分支起步，并在新分支执行快进拉取。同一天同名分支已有工作时应先查看并复用，或为另一项需求提供准确简述。
+
+用户要求推送时，`push` 推送当前开发分支，在目标仓库创建 PR；继续推送同一事项时更新已有 PR 的标题和说明。用户要求清理时运行 `branch clean`。当前工作树或其他工作树检出的分支、主分支、发布渠道及存在未合入提交或本地与远端不一致的分支会保留。
+
+`version --next` 按成员可达的上一发布版本计算。同批变更最多推进一次，patch 和 minor 均在 99 后向上进位。例如修复使 1.99.99 变为 2.0.0。首发使用项目已有版本。同一候选版本晋级到另一渠道时可沿用已验证的版本。锁定旧能力包的成员需先预览并应用 `upgrade`。
+
 多人轮流发布同一渠道时，下一位发布者使用的主分支须包含上次渠道提交。如果远端主分支尚未包含它，先通过保留提交历史的 PR 合入该渠道，再更新本地主分支并预览发布。
 
 阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
@@ -435,7 +451,7 @@ Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和
 
 可在 `dev` 收尾附上已有证据。单成员证据 JSON 包含 `sourceSha256` 和 `checks`；多成员使用 `sourceSha256` 与按成员 ID 索引的 `projects`，每个值为该成员的检查列表。检查项使用 `capability`、`kind`、`file`（实际日志的绝对路径）、`sha256` 和 `summary`。选择记录完整初始化证据时，每个适配器各提供一项 `tests` 与 `native`。已有有效 Git 身份会复用，缺失时可以按 Git Skill 传入 `--fallback-username`。
 
-发布 JSON 包含 `branch`、`channel`、`version`、`date`、`notes`、`gates` 和 `after`。`branch` 填当前检出的 `main` 或 `master`。`channel` 填 `test`、`beta` 或 `release`，可选的 `targetBranch` 须与其相同。自定义 `tag` 须包含版本，Monorepo 标签还须以本成员的 `<成员 ID>/` 开头。使用实际已提交的版本，日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
+发布 JSON 包含 `branch`、`channel`、`date`、`notes`、`gates` 和 `after`。`branch` 填当前检出的 `main` 或 `master`。`channel` 填 `test`、`beta` 或 `release`，可选的 `targetBranch` 须与其相同。自定义 `tag` 须包含版本，Monorepo 标签还须以本成员的 `<成员 ID>/` 开头。`version` 默认由发布流程计算，显式填写时须等于预计版本。应用发布时，项目版本源和镜像与发布记录一起提交。日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
 
 表单用一个问题收齐 E2E 和语义审查选择，复用本轮已明确的答案。用户可启用两项、只启用一项，或明确跳过两项。将这次回答分别写入所有所选成员的 `gates.e2e.enabled` 和 `gates.semanticReview.enabled`。每个成员执行已选检查并提供自己的证据。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，发布记录保存摘要与结论。执行结果从发布或交付命令的 `verification` 查看。
 

@@ -8,8 +8,8 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-git",
       "branch": "main",
       "title": "Git 工程流程",
-      "summary": "Git 仓库初始化、提交身份与模板、基线、非空主分支保护、推送创建 PR 和远端引用复核。",
-      "keywords": ["Git 管理", "git.commits", "git.release", "仓库身份", "提交模板", "PR", "发布分支", "标签"]
+      "summary": "Git 仓库初始化、需求分类建分支、同步主分支、推送建 PR、清理已合并分支和远端引用复核。",
+      "keywords": ["Git 管理", "git.commits", "git.release", "git.cleanup", "清理分支", "新需求", "Bug 修复", "重构", "仓库身份", "提交模板", "PR", "发布分支", "标签"]
     },
     "go-server": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-go-server",
@@ -101,7 +101,7 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-version",
       "branch": "main",
       "title": "项目版本管理",
-      "summary": "读取产品版本、核对版本镜像和组合项目中的适配器版本。",
+      "summary": "按上次发布以来合入的功能、修复或重构计算产品版本，并核对各适配器版本与镜像。",
       "keywords": ["版本管理", "version.project", "产品版本", "版本镜像", "发布版本"]
     }
   },

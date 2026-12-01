@@ -3,7 +3,7 @@
 本页由 `node scripts/harness.mjs map --format markdown` 生成。
 使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。
 各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理和源码发布由对应能力包提供。
-项目适配器默认带入 `release.workflow`、`git.commits`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
+项目适配器默认带入 `release.workflow`、`git.commits`、`git.cleanup`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
 “前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。
 
 ## 角色
@@ -24,7 +24,8 @@
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
 | `git.commits` | [Git 提交模板与消息验证](https://github.com/BFTools3666/bifang-skills-for-git/blob/main/.agents/skills/desktop-configure-git-commits/SKILL.md) | 准备 | — | — | — | — |
-| `git.release` | [Git 源码发布与渠道引用](https://github.com/BFTools3666/bifang-skills-for-git/blob/main/.agents/skills/bifang-git-release/SKILL.md) | 交付 | `git.commits`、`workflow.forms`、`workflow.stages`、`version.project` | — | — | — |
+| `git.cleanup` | [清理已合并 Git 分支](https://github.com/BFTools3666/bifang-skills-for-git/blob/main/.agents/skills/bifang-git-cleanup/SKILL.md) | 交付 | — | — | — | — |
+| `git.release` | [Git 源码发布与渠道引用](https://github.com/BFTools3666/bifang-skills-for-git/blob/main/.agents/skills/bifang-git-release/SKILL.md) | 交付 | `git.commits`、`git.cleanup`、`workflow.forms`、`workflow.stages`、`version.project` | — | — | — |
 
 ## [Go Server](https://github.com/BFTools3666/bifang-skills-for-go-server)
 

@@ -8,7 +8,7 @@ export const phases = ['prepare', 'implement', 'verify', 'deliver'];
 const packName = /^(?:bifang-skills-for-)([a-z0-9]+(?:-[a-z0-9]+)*)$/u;
 const capabilityId = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 const relationFields = ['requires', 'includes', 'requiresSelection', 'conflicts'];
-const hookNames = ['initialize', 'check', 'detect', 'version', 'ship', 'build', 'inspectBackend', 'renderBackend'];
+const hookNames = ['initialize', 'check', 'detect', 'version', 'renderVersion', 'ship', 'build', 'inspectBackend', 'renderBackend'];
 const entryHooks = ['initialize', 'check', 'detect'];
 const backendHooks = ['inspectBackend', 'renderBackend'];
 const harnessRoot = fs.realpathSync(fileURLToPath(new URL('../', import.meta.url)));
@@ -615,7 +615,7 @@ export function renderMap(catalog, harnessRoot) {
     '本页由 `node scripts/harness.mjs map' + (catalog.packs.some(pack => !pack.repository) ? ' --packs-dir ..' : '') + ' --format markdown` 生成。',
     '使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。',
     '各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理和源码发布由对应能力包提供。',
-    '项目适配器默认带入 `release.workflow`、`git.commits`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
+    '项目适配器默认带入 `release.workflow`、`git.commits`、`git.cleanup`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
     '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。',
     '',
     '## 角色',

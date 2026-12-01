@@ -46,13 +46,13 @@ export function monorepoMember(project) {
   return workspace;
 }
 
-export function checkProjectFramework(project) {
+export function checkProjectFramework(project, versionEdits) {
   const workspace = parentWorkspace(project);
   const workspaceRoot = workspace?.member ? workspace.root : undefined;
   if (workspaceRoot && fs.lstatSync(ordinaryPath(workspaceRoot, workspaceLock), { throwIfNoEntry: false })) {
     throw new Error('Workspace 正在变更或保留恢复现场：' + path.join(workspaceRoot, workspaceLock));
   }
-  const report = requireFrameworkPaths(inspectFramework(project, workspaceRoot, { snapshot: true }));
+  const report = requireFrameworkPaths(inspectFramework(project, workspaceRoot, { snapshot: true, versionEdits }));
   return { workspaceRoot, report };
 }
 
@@ -99,7 +99,7 @@ export function workspaceFiles(manifest) {
     '例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。\n\n' +
     (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
     '构建时沿用用户指定的成员或「全部」。范围未指定时，用 `form package --root <Workspace>` 列出登记成员，供用户一次多选。' +
-    '在工作分支提交 PR，合入后从干净的 `main` 或 `master` 发布到 `test`、`beta` 或 `release`。发布时一次确认 E2E 和语义审查，本次所选成员共用启用设置。逐个成员核对标签、工程记录归档与目标。获准发布并构建时，在源码发布后预览 Harness `build --root <Workspace> --project <ID>`，凭摘要执行 `--apply`。' +
+    '收到新需求、修复或重构任务时用 Harness `branch start` 创建对应分支并同步远端主分支。推送时通过 `push` 创建或更新 PR；用户要求清理时用 `branch clean`。合入后从干净的 `main` 或 `master` 发布到 `test`、`beta` 或 `release`。发布时一次确认 E2E 和语义审查，本次所选成员共用启用设置。逐个成员核对标签、工程记录归档与目标。获准发布并构建时，在源码发布后预览 Harness `build --root <Workspace> --project <ID>`，凭摘要执行 `--apply`。' +
     '使用已启用的 Go 本机开发能力时，加 `--local go-server.local-build` 从当前工作树构建。Harness 将制品收集至根目录 `release/artifacts/`，路径和清单见返回的 `artifacts` 与 `manifest`。\n\n' +
     'Plan、ADR 和 ChangeLog 用 Harness `record` 按事项和项目范围新增。单成员记录按成员 ID 归档，跨成员记录位于同类型的 `_shared/`。' +
     '发布时合为成员 `docs/releases/` 下的一份 Markdown，随标签保存。' +

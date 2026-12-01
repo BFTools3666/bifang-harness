@@ -769,3 +769,59 @@ test('local beta requires explicit gate choices and validates semantic evidence 
   const promoted = engine(root, 'release', '--request', request);
   assert.equal(engine(root, 'release', '--request', request, '--apply', promoted.sha256).release.tag, 'v0.1.0-20261129');
 });
+
+test('version bump is tested before commit, rolls back failed gates, and replays the same release', t => {
+  const { root, scratch, request, createArgs } = fixture(t, 'versioned_web', 'react-web.adapter');
+  const web = JSON.parse(fs.readFileSync(request));
+  web.targetPlatforms = ['web'];
+  web.adapterOptions = { 'react-web': { serverMode: 'none' } };
+  fs.writeFileSync(request, JSON.stringify(web));
+  engine(root, 'create', ...createArgs, '--apply');
+  const git = (...args) => command(root, 'git', args);
+  git('init', '--template=', '--initial-branch=main');
+  git('config', 'user.name', '版本回归');
+  git('config', 'user.email', 'release@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'tag.gpgsign', 'false');
+  git('config', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
+  registerFixtureUnit(root);
+  const blocked = path.join(scratch, 'gate-failed');
+  fs.writeFileSync(path.join(root, '.harness/phase.unit.mjs'), [
+    'import assert from "node:assert/strict";',
+    'import test from "node:test";',
+    'import fs from "node:fs";',
+    'test("units see the new version before commit", () => {',
+    '  assert.equal(JSON.parse(fs.readFileSync("versioned_web_web/package.json")).version, "0.1.1");',
+    '  assert.equal(fs.existsSync(' + JSON.stringify(blocked) + '), false);',
+    '});',
+  ].join('\n'));
+  git('add', '--all'); git('commit', '-m', 'chore: 建立基线');
+  git('tag', 'v0.1.0');
+  fs.writeFileSync(path.join(root, 'bug.txt'), '修正');
+  git('add', 'bug.txt'); git('commit', '-m', 'fix: 修正结果');
+  const source = git('rev-parse', 'HEAD');
+  const releaseRequest = path.join(scratch, 'release.json');
+  fs.writeFileSync(releaseRequest, JSON.stringify({ branch: 'main', channel: 'release', date: '2026-12-01',
+    notes: { bugFixes: [{ 'zh-CN': '修正结果', 'en-US': 'Corrected results' }] }, gates: skipGates, after: { action: 'none' } }));
+  const args = ['--request', releaseRequest];
+  const preview = engine(root, 'release', ...args);
+  assert.equal(preview.versionPlan.expectedVersion, '0.1.1');
+  assert.ok(preview.release.versionFiles.some(item => item.path === 'versioned_web_web/package.json'));
+  const product = () => JSON.parse(fs.readFileSync(path.join(root, 'versioned_web_web/package.json'))).version;
+  assert.equal(product(), '0.1.0');
+  fs.writeFileSync(blocked, '');
+  const result = invoke(scratch, process.execPath, [harness, 'release', '--root', root, ...args, '--apply', preview.sha256]);
+  assert.notEqual(result.status, 0);
+  assert.equal(git('rev-parse', 'HEAD'), source);
+  assert.equal(git('tag', '--list'), 'v0.1.0');
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(product(), '0.1.0');
+  fs.unlinkSync(blocked);
+  const released = engine(root, 'release', ...args, '--apply', preview.sha256);
+  assert.equal(product(), '0.1.1');
+  assert.equal(released.status, 'released');
+  assert.equal(git('rev-parse', 'HEAD^'), source);
+  const replay = engine(root, 'release', ...args, '--apply', preview.sha256);
+  assert.equal(replay.head, released.head);
+  assert.equal(git('status', '--porcelain'), '');
+});

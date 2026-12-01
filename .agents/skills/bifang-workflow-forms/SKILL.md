@@ -30,7 +30,7 @@ description: 读取毕方 Harness 的创建、发布或打包表单，复用已�
 
 - 从 `release.workflow` 读取发布专用流程。在 Workspace 根运行 `form release --root <Workspace>` 或 `form package --root <Workspace>`。用户已指定成员时，每个成员传一个 `--project <ID>`。明确指定「全部」时采用全部登记成员。范围未指定时，展示表单列出的已有成员，等用户一次多选。仅支持单选的界面在对话中接受一条包含多个编号、名称或 ID 的回复。按所选范围重新读取表单。
 - 发布时，把 E2E 和语义审查合成一个问题，请用户一次选定启用的检查（也可明确均跳过）。本次已回答其中一项时，只询问剩余选择。将两个独立的启用值分别写入每个所选成员的发布请求，本轮后续打包沿用这次回答。每个成员按 `workflow.stages` 执行已选检查，语义审查证据绑定该成员的发布源码提交。
-- 独立项目用 `form release --root <项目根>` 读取发布字段和后续动作。发布请求中的来源填实际检出的 `main` 或 `master`，目标分支随选定的 `test`、`beta` 或 `release` 渠道确定。每个项目用 `version --root <项目根> --stage <阶段>` 核对版本，并按所选动作收集对应字段。若表单返回 `workspaceBackend` 且目标阶段服务地址已在当前 Workspace 配置，直接沿用该地址不再重复询问；首次配置或用户要求更换时，用 `backend --root <Workspace> --stage <阶段> --url <地址> --apply` 一次同步到 Workspace 及所有已接入后端的端。
+- 独立项目用 `form release --root <项目根>` 读取发布字段和后续动作。发布请求中的来源填实际检出的 `main` 或 `master`，目标分支随选定的 `test`、`beta` 或 `release` 渠道确定。每个项目用 `version --next --root <项目根> --stage <阶段>` 读取预计版本，发布请求可省略 `version`，并按所选动作收集对应字段。若表单返回 `workspaceBackend` 且目标阶段服务地址已在当前 Workspace 配置，直接沿用该地址不再重复询问；首次配置或用户要求更换时，用 `backend --root <Workspace> --stage <阶段> --url <地址> --apply` 一次同步到 Workspace 及所有已接入后端的端。
 - 用 `form package --root <项目根>` 读取共用确认项和所选端提供的目标及核对项。复用已确认的阶段、版本、成员、目标以及 `workspaceBackend` 中已配置的阶段服务地址。确定目标后，用共用项核对宿主、适用架构、输出位置和交付用途，再按该端检查实际格式、签名、配置与制品。独立打包时，若所选入口涉及 E2E 或语义审查，将适用且尚未确认的开关合成一个问题，本批成员沿用同一组答案。每个所选成员分别把适用的 `ship` 目标写入发布请求。源码发布后，使用 Harness `build` 预览并按摘要执行构建和收集，从 `artifacts` 和 `manifest` 读取最终交付位置。
 - 需要当前工作树的开发制品时，从打包表单的 `localBuilds` 选择已启用的能力，通过 `build --local <能力 ID>` 预览并按摘要应用。
 - 需要发布制品，但表单为空（`forms: []`）或缺少适用的 `ship` 目标时，报告对应成员及缺少的目标。若旧版能力仍将可构建目标标为 `project`，用 `upgrade` 预览成员升级，经用户确认后应用并重读表单。NSH 的 `tui` 供终端交互验证，目前没有通用制品。

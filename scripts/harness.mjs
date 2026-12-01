@@ -11,7 +11,8 @@ import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationW
 import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
-import { readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
+import { readNextVersion, readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
+import { manageDevelopmentBranch } from './git-capability.mjs';
 import { describeBatchForm, describeForm, describeProjectSelection, formStages, resolveFormPhase } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace, createWorkspaceProjects } from './workspace-lifecycle.mjs';
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
@@ -42,7 +43,8 @@ const commands = {
   plan: rolePlan,
   load: rolePlan,
   form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string },
-  version: { ...workspaceScope, expect: string, stage: string },
+  version: { ...workspaceScope, expect: string, stage: string, next: { type: 'boolean' } },
+  branch: { ...workspaceScope, type: string, summary: string, date: string, remote: string, apply: string },
   validate: { 'check-map': { type: 'boolean' } },
   create: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' }, 'empty-workspace': { type: 'boolean' } },
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
@@ -73,7 +75,9 @@ const help = `用法
   node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
   node scripts/harness.mjs form create [--phase <base|capabilities|details|logo|review>] [--select <id> ...]  # 独立项目
   node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
-  node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--expect <x.y.z>]
+  node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
+  node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote origin] [--apply <摘要>]
+  node scripts/harness.mjs branch clean --root <项目根> [--project <ID>] [--remote origin] [--apply <摘要>]
   node scripts/harness.mjs validate [--check-map]
   node scripts/harness.mjs <create|add> --workspace-members --root <Workspace> --request <项目 JSON> --select <能力 ID> ... [--apply]
   node scripts/harness.mjs create --empty-workspace --root <Workspace> [--request <Workspace JSON>] [--apply]
@@ -219,11 +223,13 @@ async function run([command, ...args]) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
-  const stage = ['form', 'record'].includes(command) ? args.shift() : undefined;
+  const stage = ['form', 'record', 'branch'].includes(command) ? args.shift() : undefined;
+  if (command === 'branch' && !['start', 'clean'].includes(stage)) throw new Error('branch 请选择 start 或 clean');
   if (command === 'form' && !formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
   const { values } = parseArgs({
     args,
-    options: { ...commands[command], 'packs-dir': string, 'cache-dir': string },
+    options: { ...(command === 'branch' && stage === 'clean' ? { ...workspaceScope, remote: string, apply: string } : commands[command]),
+      'packs-dir': string, 'cache-dir': string },
     allowPositionals: false,
   });
   if (command === 'create') {
@@ -278,6 +284,10 @@ async function run([command, ...args]) {
     }
     if (manifest.repository === 'monorepo' && isMonorepoOperation(command, values)) {
       return runMonorepoOperation(command, workspace, targets, values);
+    }
+    // Each member of a Monorepo works on the same checkout.
+    if (command === 'branch' && manifest.repository === 'monorepo') {
+      return runSingle(command, { ...values, project: undefined, root: targets[0].root }, stage);
     }
     const memberValues = target => ({ ...values, project: undefined, root: target.root });
     if (targets.length === 1) return runSingle(command, memberValues(targets[0]), stage);
@@ -335,7 +345,7 @@ async function runSingle(command, values, stage, backend) {
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
   const projectForm = command === 'form' && values.root !== undefined && ['release', 'package'].includes(stage);
   if (values.root !== undefined && (projectForm ||
-      ['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'build', 'ship'].includes(command))) {
+      ['plan', 'load', 'discover', 'version', 'branch', 'verify', 'test', 'push', 'finalize', 'release', 'build', 'ship'].includes(command))) {
     const workspace = workspaceAt(projectRoot(values.root));
     if (workspace) {
       if (['release', 'build', 'ship'].includes(command)) {
@@ -352,7 +362,7 @@ async function runSingle(command, values, stage, backend) {
     ? projectRoot(expandCreationPath(values.root), stage === 'create') : undefined;
   const installed = creationFormRoot === undefined ? installedLayer(command, values)
     : stage === 'create' ? readLayer(creationFormRoot) : undefined;
-  if ((command === 'version' || projectForm) && !installed) {
+  if ((command === 'version' || command === 'branch' || projectForm) && !installed) {
     throw new Error('该项目缺少受管选择');
   }
   if (['plan', 'load'].includes(command) && values.root !== undefined && !installed && !values.selection && !values.select) {
@@ -411,6 +421,10 @@ async function runSingle(command, values, stage, backend) {
   if (command === 'build') return json(await buildProject(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = members ? planWorkspaceMembers(catalog, chosen ?? []) : planSelection(catalog, chosen ?? [], values.focus);
+  if (command === 'branch') {
+    const directory = projectRoot(values.root);
+    return json(await manageDevelopmentBranch({ root: monorepoMember(directory)?.root ?? directory, plan, action: stage, values }));
+  }
   if (command === 'form') {
     const formRoot = installed && (creationFormRoot ??
       (values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root)));
@@ -423,9 +437,10 @@ async function runSingle(command, values, stage, backend) {
     const projectDirectory = projectRoot(values.root);
     const stage = values.stage ?? 'release';
     if (!releaseStages.includes(stage)) throw new Error('version --stage 请选择 test、beta 或 release');
-    const report = await readProjectVersion(projectDirectory, plan, stage);
-    if (expected !== undefined && report.version !== expected) {
-      throw new Error('项目版本为 ' + report.version + '，与目标版本 ' + expected + ' 不一致');
+    const report = values.next ? await readNextVersion(projectDirectory, plan, stage) : await readProjectVersion(projectDirectory, plan, stage);
+    const version = values.next ? report.expectedVersion : report.version;
+    if (expected !== undefined && version !== expected) {
+      throw new Error('项目版本为 ' + version + '，与目标版本 ' + expected + ' 不一致');
     }
     return json({ root: projectDirectory, stage, ...report });
   }

@@ -4,7 +4,7 @@
 
 当前 Agent 默认依次承担相应职责，交接时沿用目标项目和已确认的范围、资料及证据。接手进行中的任务时，从最后一个有证据的阶段继续。
 
-Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、通用表单、工程记录、Logo 和跨平台设计，通过能力地图调用独立能力包。共用 Git 包负责仓库操作，共用版本包负责版本校验，Harness 编排对应的命令与门禁。通用问法由 Harness 按成员合成，后端等配置按成员分别确认。各端提供可用能力、平台限制、宿主接线、验证、版本读取及原生打包命令。Harness 统一运行构建、收集制品和生成清单。Rust 与 React 共用包提供跨宿主实现标准。Harness 源码维护和下游项目按各自入口确定验证范围。 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)
+Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、通用表单、工程记录、Logo 和跨平台设计，通过能力地图调用独立能力包。共用 Git 包负责仓库操作，共用版本包负责按合并历史计算版本和校验镜像，Harness 编排对应的命令与门禁。通用问法由 Harness 按成员合成，后端等配置按成员分别确认。各端提供可用能力、平台限制、宿主接线、验证、版本读取及原生打包命令。Harness 统一运行构建、收集制品和生成清单。Rust 与 React 共用包提供跨宿主实现标准。Harness 源码维护和下游项目按各自入口确定验证范围。 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)
 
 | 角色 | 工作 | 交接内容 |
 | --- | --- | --- |
@@ -46,9 +46,11 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 ## 日常变更
 
 1. 项目经理与开发人员通过 `scope --root <Workspace> --project <ID>` 确认本轮成员，跨项目变更重复传入 `--project`，共享库变更按实际消费方确定范围；按评审与迭代流程确认本轮 Plan、原型与接口合同。
-2. 开发人员用 `load --root <Workspace> --project <ID> --role developer [--focus <能力 ID>]` 按需加载已确认的 Skill 完成实施，沿用成员正常运行入口与现有用户修改；需要调整能力时由项目经理走对应成员的 `upgrade`。
+2. 开发人员先把请求归为新需求（`feature`）、Bug 修复（`fixed`）或重构（`reconstructor`），用 `branch start` 建分支并拉取远端主分支。仅咨询时直接答复。用 `load --root <Workspace> --project <ID> --role developer [--focus <能力 ID>]` 按需加载已确认的 Skill 完成实施，沿用成员正常运行入口与现有用户修改；需要调整能力时由项目经理走对应成员的 `upgrade`。
 3. `dev` 可延后单元测试和宿主验收，交接时写明待验证项。进入 `test` 或下游分支 `push` 前，开发人员须通过 `harness.mjs test` 跑通非空单元测试。下游项目的非空远端禁止直推 `main`/`master`，由 `push` 将当前工作分支推送至远端并自动创建（或更新）描述本次改动内容的 PR。进入正式验收或发布门禁时交由测试人员执行验收并输出报告。长期决策和已验证的用户可感知变化由项目经理按 `workflow.records` 记录。
 4. 并行修改同一事项时，各分支分别新增工程记录，在 `refs` 中引用共同依据或要修订的旧记录。PR 描述可链接本次事项的 Plan、适用 ADR、ChangeLog 及验证结果。两项工作涉及同一接口时，评审人同时核对两份记录中的行为约定，必要时验证两项改动组合后的场景。
+
+用户提出清理分支时，开发人员加载 `git.cleanup`，通过 `branch clean` 查看可删除的本地和远端分支及保留原因，按当前预览摘要应用。
 
 ## 专项验证
 
@@ -59,7 +61,7 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 通过 `load --select release.workflow` 进入内置发布与交付 Skill。项目范围、角色及通用阶段门禁由 Harness 提供，**发布流程由开发人员调用**，从已合并的主分支发布到本次选定的渠道并打标签。
 
 1. **开发人员**用 `form release --root <Workspace>` 或 `form package --root <Workspace>` 读取本轮表单，对每个已选成员传入一个 `--project <ID>`。项目经理核对发布范围，将本次共用的门禁选择交给测试人员。测试人员按成员执行单元测试和已选检查，语义审查证据绑定该成员的发布源码提交。开发人员核对各成员的版本和适用打包目标，并为每个成员单独执行后续的 `release` 和对应交付步骤。
-2. 更新版本及镜像后，开发人员通过内置 `version.project`（`version --root <Workspace> --project <ID> --stage <阶段> --expect <版本>`）复核，并在干净的 `main` 或 `master` 上预览 `release`。核对目标渠道（`test`、`beta` 或 `release`）、标签和 `release.recordsArchive` 的成员归档路径、记录数与摘要。应用后，在同一发布提交中保存归档、双语更新日志和发布上下文，快进本地渠道分支并打标签。当 `after.action === "none"` 时，在打标签前完成单元测试和已选 E2E。
+2. 开发人员用 `version --next --root <Workspace> --project <ID> --stage <阶段>` 核对上次标签、变更类别和预计版本，并在干净的 `main` 或 `master` 上预览 `release`。核对目标渠道（`test`、`beta` 或 `release`）、标签和 `release.recordsArchive` 的成员归档路径、记录数与摘要。应用后，在同一发布提交中写入项目版本、镜像、归档、双语更新日志和发布上下文，快进本地渠道分支并打标签。当 `after.action === "none"` 时，在打标签前完成单元测试和已选 E2E。
 3. 当 `after.action === "package"` 时，`release --apply` 返回 `nextRole: operations` 交接运维人员。运维预览 `build` 后按摘要应用。已有流程的 `ship` 对该打包动作使用相同的预览和摘要。Harness 复核标签与共享库，执行单元测试及原生打包命令，收集本轮制品并在副本上运行已选 E2E。运维按端指南检查交付物，从 `artifacts` 与 `manifest` 取得最终路径和清单。当 `after.action === "push"` 时，由开发人员预览并应用 `ship`，在单元测试和已选 E2E 通过后将目标发布分支与标签推送到远端并复读远端引用（远端只接收本次渠道与标签）。可构建目标仍锁定在旧版 `project` 入口时，在源码发布前按预览及确认流程升级对应成员。NSH TUI 仅提供交互验收。
 
 Monorepo 成员使用集中状态目录时，发布提交记录根目录下的 `.harness/projects/<ID>/release-context.json` 及成员的 `release-notes.json`。复核和恢复发布时使用对应标签中该成员的实际布局。

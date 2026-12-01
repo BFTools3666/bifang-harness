@@ -638,7 +638,7 @@ test('Git, version and release load from independent directories without an adap
   });
   const args = ['--packs-dir', root, '--select', 'git.release', '--select', 'ui.foundation'];
   const plan = harness('plan', ...args);
-  assert.deepEqual(ids(plan), ['git.commits', 'workflow.forms', 'workflow.stages', 'version.project', 'ui.foundation', 'git.release']);
+  assert.deepEqual(ids(plan), ['git.commits', 'workflow.forms', 'workflow.stages', 'version.project', 'ui.foundation', 'git.cleanup', 'git.release']);
   assert.deepEqual(harness('plan', '--packs-dir', root, '--select', 'version.project').selected, ['version.project']);
   assert.deepEqual(ids(harness('load', '--packs-dir', root, '--select', 'version.project')), ['version.project']);
   const loaded = harness('load', ...args);
@@ -731,7 +731,7 @@ test('saved NSH selection works from a different cwd and focus preserves require
   assert.ok(ids(web).includes('nsh.design') && ids(web).includes('nsh.web'));
   assert.ok(!ids(web).includes('nsh.desktop') && !ids(web).includes('nsh.deep-link') && !ids(web).includes('git.release'));
   assert.deepEqual(ids(harness('load', '--selection', file, '--focus', 'git.release')),
-    ['git.commits', 'workflow.forms', 'workflow.stages', 'version.project', 'git.release']);
+    ['git.commits', 'workflow.forms', 'workflow.stages', 'version.project', 'git.cleanup', 'git.release']);
   const deepLink = ids(harness('plan', '--selection', file, '--focus', 'nsh.deep-link'));
   assert.ok(deepLink.indexOf('nsh.desktop') < deepLink.indexOf('nsh.single-instance'));
   assert.ok(deepLink.indexOf('nsh.single-instance') < deepLink.indexOf('nsh.deep-link'));

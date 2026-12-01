@@ -6,7 +6,7 @@ import { digest, hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath, s
 import { readLayer } from './managed-layer.mjs';
 import { checkProject } from './project-lifecycle.mjs';
 import { releaseGateConfiguration, releaseGateResults, testProjectUnits } from './project-gates.mjs';
-import { readProjectVersion } from './project-version.mjs';
+import { planVersionEdits, readNextVersion, readProjectVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
 import { createReleaseRecordArchive } from './release-record-archive.mjs';
 import { planSelection } from './selection.mjs';
@@ -22,8 +22,8 @@ function workspaceChannels(manifest) {
   return manifest.projects.flatMap(member => ['beta', 'release'].map(stage => member.id + '/' + stage));
 }
 
-function projectFramework(root) {
-  return checkProjectFramework(root).report;
+function projectFramework(root, versionEdits) {
+  return checkProjectFramework(root, versionEdits && new Map(versionEdits.map(edit => [edit.file, edit.payload.toString('utf8')]))).report;
 }
 
 function verifyFramework(root, expected) {
@@ -129,7 +129,7 @@ async function releaseWorkflow(catalog) {
   if (typeof createReleaseWorkflow !== 'function') throw new Error('release.workflow 缺少发布流程入口');
   return createReleaseWorkflow({
     digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
-    readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion,
+    readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion, readNextVersion, planVersionEdits,
     readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration, releaseGateResults,
     spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector, applyPackage, createReleaseRecordArchive,
   });
@@ -138,6 +138,7 @@ async function releaseWorkflow(catalog) {
 export async function prepareRelease(input) {
   const workflow = await releaseWorkflow(input.catalog);
   if (!workflow.archivesRecords) throw new Error('新发布需要支持工程记录归档的 release.workflow，请先预览并应用成员 upgrade');
+  if (!workflow.derivesVersion) throw new Error('新发布需要支持按变更计算版本的 release.workflow，请先预览并应用成员 upgrade');
   return workflow.prepareRelease(input);
 }
 
@@ -223,7 +224,7 @@ export async function pushProject({ catalog, values, installed }) {
     verifySource();
     const verification = testProjectUnits(root, checks);
     verifySource();
-    const refs = driver.pushBranch(remote, position);
+    const refs = driver.pushBranch(remote, position, pullRequest);
     const pr = driver.createPullRequest(remote, pullRequest);
     return { status: 'refs-verified', ...preview, verification, refs, pullRequest: pr };
   });
@@ -287,7 +288,7 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     const verification = tests.map(({ member, checks }) => ({ id: member.id, unit: testProjectUnits(member.root, checks) }));
     verifySource();
     if (driver.remoteBranch(remote, position.branch) !== remoteHead) throw new Error('远端分支已改变，请重新预览');
-    const refs = driver.pushBranch(remote, position);
+    const refs = driver.pushBranch(remote, position, pullRequest);
     const pr = driver.createPullRequest(remote, pullRequest);
     return { status: 'refs-verified', ...preview, verification, refs, pullRequest: pr };
   });

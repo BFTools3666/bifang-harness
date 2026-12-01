@@ -379,14 +379,15 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
   };
 }
 
-export async function readReleaseRequest(file, plan, catalog) {
-  if (!file) throw new Error('需要 --request <发布 JSON>');
+export async function readReleaseRequest(request, plan, catalog, options = {}) {
+  if (!request) throw new Error('需要 --request <发布 JSON>');
   const { parseReleaseRequest } = await loadReleaseComponent(catalog, 'scripts/release-forms.mjs');
-  return parseReleaseRequest(readJson(file), {
+  return parseReleaseRequest(typeof request === 'string' ? readJson(request) : request, {
     assertFields,
     readReleaseGates,
     releaseStages,
     verifyReleaseVersion: value => verifyReleaseVersion(value, plan),
+    ...options,
   });
 }
 

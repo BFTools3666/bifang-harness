@@ -9,15 +9,23 @@ import { pathToFileURL } from 'node:url';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile } from './workspace.mjs';
 
-function fixture(t) {
+function fixture(t, { pullRequests = false } = {}) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-workspace-git-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, 'workspace');
   const request = path.join(scratch, 'request.json');
   const logo = createLogoFixture(scratch);
+  const prCli = path.join(scratch, 'pr-cli.mjs');
+  const prDirectory = path.join(scratch, 'pull-requests');
+  if (pullRequests) {
+    fs.copyFileSync(new URL('./fixtures/multiuser-pr-cli.mjs.txt', import.meta.url), prCli);
+    fs.chmodSync(prCli, 0o755);
+    fs.mkdirSync(prDirectory);
+  }
   function execute(command, args, cwd = scratch) {
     return spawnSync(command, args, {
-      cwd, env: { ...process.env, BIFANG_PR_CLI: '' }, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
+      cwd, env: { ...process.env, BIFANG_PR_CLI: pullRequests ? prCli : '', BIFANG_TEST_PR_DIRECTORY: prDirectory },
+      encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
     });
   }
   function success(result) {
@@ -295,7 +303,7 @@ test('Workspace baseline keeps out-of-scope manifest edits out of the commit', t
 });
 
 test('Workspace push gates affected members and fast-forwards the shared channel and ships member tags from an exact detached tag', t => {
-  const { scratch, root, cli, cliAt, run, runAt, git, add, request, write } = fixture(t);
+  const { scratch, root, cli, cliAt, run, runAt, git, add, request, write } = fixture(t, { pullRequests: true });
   add('billing_server');
   add('audit_server');
   const billingInventory = 'billing_server/.harness/bifang/inventory.json';
@@ -319,7 +327,7 @@ test('Workspace push gates affected members and fast-forwards the shared channel
   const memberPush = run(...push, '--project', 'billing_server');
   const pushedMember = run(...push, '--project', 'billing_server', '--apply', memberPush.sha256);
   assert.equal(pushedMember.verification[0].unit.results[0].passed, 1);
-  assert.equal(pushedMember.pullRequest.status, 'manual-required');
+  assert.equal(pushedMember.pullRequest.status, 'created');
   assert.equal(pushedMember.pullRequest.base, 'main');
   assert.equal(pushedMember.pullRequest.head, workBranch);
   git('switch', 'main');
