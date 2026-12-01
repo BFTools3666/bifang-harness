@@ -314,6 +314,8 @@ Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运�
 
 NSH 成员可将应用的 `Cargo.toml`、`nsh.json` 和入口放在成员根，业务核心放在 Workspace 根 `framework/` 并由成员以相对路径引用。Rust 工具配置可置于 Workspace 根 `.cargo/`。产品源码、运行入口、版本和 `release-notes.json` 仍由成员维护。
 
+Rust 库移到根 `framework/` 后仍可属于原产品的 Cargo workspace。例如外置 crate 声明 `[package]` 下的 `workspace = "../../my-app"` 和 `version.workspace = true` 时，发布快照从 `my-app/Cargo.toml` 的 `[workspace.package].version` 取值。独立定版的共享库保留自己的清单版本。产品升版时按该成员的规则同步平台版本、构建号和受跟踪的锁文件。
+
 ### 按需安装与升级
 
 对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Tauri、NSH，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原文件、Git 和本地改动整体进入同名子目录。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)，Harness 源码维护走本仓 [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)。
