@@ -566,7 +566,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow` 和 `guidance`。可交付制品的目标使用 `workflow: "ship"`。表单也可显示 `workflow: "project"` 的项目验收项，例如 NSH 的 TUI 交互验证。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于表单筛选和 `ship` 验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的表单目标值数组，供已受管项目的发布和打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用 Harness 表单给出的字段。
 
-开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序。登记有变化时生成地图后复核。
+开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档。发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库。Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析。登记有变化时生成地图后复核。
 
 ```sh
 node scripts/harness.mjs map --packs-dir .. --format markdown > CAPABILITIES.md

@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { findPythonUsage } from './script-policy.mjs';
 import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { canonicalCapabilityId, orderCapabilities, planSelection, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
@@ -399,6 +400,16 @@ async function runSingle(command, values, stage, backend) {
     orderCapabilities(catalog, catalog.capabilities.keys());
     if (values['check-map'] && fs.readFileSync(path.join(root, 'CAPABILITIES.md'), 'utf8') !== renderMap(catalog, root)) {
       throw new Error('CAPABILITIES.md 已过期，请重新生成能力地图');
+    }
+    const sources = [...new Set(catalog.packs.map(pack => pack.root))];
+    const pythonUsage = sources.flatMap(source => [...findPythonUsage(source)]);
+    if (pythonUsage.length > 0) {
+      const locations = pythonUsage.map(({ file, line }) => '  ' + (line ? `${file}:${line}` : file));
+      process.stderr.write([
+        'bifang-harness [警告] 发现 Python 脚本、依赖清单或调用',
+        ...locations,
+        '建议清理不再使用的脚本和依赖。仍在使用的辅助脚本可迁移到 Node.js 标准库，并同步更新调用、安装配置和文档。',
+      ].join('\n') + '\n');
     }
     return json({ roles: catalog.roles.size, packs: catalog.packs.length, capabilities: catalog.capabilities.size, valid: true });
   }

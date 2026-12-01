@@ -6,7 +6,7 @@
 
 本 Harness 源码仓库及 [登记的十个 BFTools3666 Skill 源码仓库](https://github.com/BFTools3666/bifang-harness/blob/main/scripts/catalog.json) 均直接在各自的 `main` 开发和提交。推送获授权时，在 `main` 完成与变更直接相关的检查，使用常规快进推送并复核远端 `main` 的提交。日常维护无需创建工作分支或 PR。
 
-维护 Harness 源码时运行 `node scripts/harness.mjs validate --packs-dir .. --check-map`，并执行直接受影响的测试。
+Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使用 Node.js 标准库。发现 Python 脚本、依赖或调用时，`validate` 会给出非阻断警告和清理建议。维护源码时运行 `node scripts/harness.mjs validate --packs-dir .. --check-map`，并执行直接受影响的测试。
 
 ## 下游项目
 

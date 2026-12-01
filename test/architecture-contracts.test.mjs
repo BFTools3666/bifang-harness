@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
+import { findPythonUsage } from '../scripts/script-policy.mjs';
 import { engineArgs, engineFile as engine, testCatalog } from './workspace.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
@@ -61,7 +62,7 @@ test('capability graph fixes: symmetric conflicts, plasmo storage requires adapt
   assert.ok(!reactStorage.steps.some(step => step.id === 'react.api-contract'));
 });
 
-test('validate rejects asymmetric conflicts and invalid package target values', t => {
+test('validate warns about Python while retaining catalog validation errors', t => {
   const dir = temporary(t);
   const makePack = (id, capability) => {
     const packRoot = path.join(dir, 'bifang-skills-for-' + id);
@@ -75,12 +76,58 @@ test('validate rejects asymmetric conflicts and invalid package target values', 
   };
   makePack('alpha', { conflicts: ['beta.entry'] });
   makePack('beta', {});
+  const helper = path.join(dir, 'bifang-skills-for-beta', '.agents', 'skills', 'beta-entry', 'helper.py');
+  fs.writeFileSync(helper, '');
   const asymmetric = runRaw(['validate', '--packs-dir', dir]);
   assert.equal(asymmetric.status, 1);
   assert.match(asymmetric.stderr, /conflicts 声明不对称/u);
 
   makePack('beta', { conflicts: ['alpha.entry'] });
-  assert.equal(runRaw(['validate', '--packs-dir', dir]).status, 0);
+  const workflow = path.join(dir, 'bifang-skills-for-alpha', '.agents', 'skills', 'alpha-entry', 'workflow.yml');
+  fs.writeFileSync(workflow, 'steps:\n  - uses: actions/' + 'setup-python@v5\n');
+  const warned = runRaw(['validate', '--packs-dir', dir]);
+  assert.equal(warned.status, 0, warned.stderr);
+  assert.equal(JSON.parse(warned.stdout).valid, true);
+  assert.match(warned.stderr, /\[警告\].*Python/u);
+  assert.match(warned.stderr, /建议清理.*迁移到 Node\.js/u);
+  assert.ok(warned.stderr.includes(helper), warned.stderr);
+  assert.ok(warned.stderr.includes(workflow + ':2'), warned.stderr);
+
+  fs.unlinkSync(helper);
+  fs.unlinkSync(workflow);
+  const clean = runRaw(['validate', '--packs-dir', dir]);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(clean.stderr, '');
+  assert.equal(clean.stdout, warned.stdout);
+});
+
+test('script policy catches executable dependencies in scripts, templates, workflows and docs', t => {
+  const dir = temporary(t);
+  const interpreter = 'python3';
+  const legacyHelper = 'tool.py';
+  const snippets = [
+    ['helper', '#!/usr/bin/env -S ' + interpreter + ' -u'],
+    ['helper.cmd', ['py', '-3', legacyHelper].join(' ')],
+    ['helper.mjs', `spawnSync(\n  '${interpreter}', args);`],
+    ['generator.mjs', `fs.writeFileSync(path.join(root, '${legacyHelper}'), source);`],
+    ['package.json', JSON.stringify({ scripts: { test: interpreter + ' tools/check' } })],
+    ['Dockerfile', 'RUN apt-get install -y ' + interpreter],
+    ['workflow.yml', 'steps:\n  - uses: actions/' + 'setup-python@v5'],
+    ['SKILL.md', ['~~~' + interpreter, 'pass', '~~~'].join('\n')],
+    ['README.md', ['~~~sh', interpreter + ' tools/check', '~~~'].join('\n')],
+    ['requirements-dev.txt', ''],
+    ['helper.py.template', ''],
+  ];
+  for (const [name, contents] of snippets) {
+    const file = path.join(dir, name);
+    fs.writeFileSync(file, contents);
+    assert.deepEqual([...findPythonUsage(dir)].map(item => item.file), [file], name);
+    fs.unlinkSync(file);
+  }
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ language: 'Python', scripts: { test: 'node --test' } }));
+  fs.writeFileSync(path.join(dir, 'README.md'), 'Python 项目可按清单名称识别。\n');
+  fs.writeFileSync(path.join(dir, 'scan.mjs'), "const marker = 'pyproject.toml';\n");
+  assert.deepEqual([...findPythonUsage(dir)], []);
 });
 
 test('all five adapters expose hooks.detect and validateOptions catches invalid options at preview time', async t => {
