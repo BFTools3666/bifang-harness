@@ -312,11 +312,15 @@ Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运�
 
 既有 Monorepo 可在 `workspace.json` 的成员条目声明 `"stateDirectory": ".harness/projects/<ID>"`，集中保存该成员的 `bifang/`、`stages.json`、`creation.json`、`verification.json` 和 `release-context.json`。目录里的 ID 取自成员登记，适用于成员目录名与 ID 不同的工程。现有集中目录也会自动识别。迁移时将原成员的整个 `.harness/` 移到对应位置，更新项目脚本及文档引用。每个成员只保留一份状态。独立项目以及采用旧布局的 Workspace 继续使用成员内 `.harness/`，检出旧标签时按该提交的布局读取。
 
-受管层的 `inventory.json` 按文件原始字节校验。新 Monorepo 的根 `.gitattributes` 为以下两种布局禁用 Git 换行转换。迁移既有项目时，将适用规则合入已有属性文件，保留已有规则及历史标签。在 `core.autocrlf=true` 的全新检出中对迁移后的成员运行 `verify`。复验历史标签时使用标签内的受管目录和属性；若该标签缺少保护规则，使用 `git clone -c core.autocrlf=false` 检出原始字节。
+受管清单和发布快照按文件原始字节计算摘要。新 Monorepo 的根 `.gitattributes` 为受管层、发布上下文、成员更新说明和共享库源码禁用 Git 换行转换。迁移既有项目时，将适用规则合入已有属性文件，保留已有规则及历史标签。在 `core.autocrlf=true` 的全新检出中对迁移后的成员运行 `verify`。核对发布标签时，检查发布上下文字节、更新说明摘要和共享库快照。已登记交付动作的成员可用 `ship` 预览复核。若历史标签缺少保护规则，使用 `git clone -c core.autocrlf=false` 按标签原有布局检出。
 
 ```gitattributes
 /*/.harness/bifang/** -text
 /.harness/projects/*/bifang/** -text
+/*/.harness/release-context.json -text
+/.harness/projects/*/release-context.json -text
+/*/release-notes.json -text
+/framework/** -text
 ```
 
 NSH 成员可将应用的 `Cargo.toml`、`nsh.json` 和入口放在成员根，业务核心放在 Workspace 根 `framework/` 并由成员以相对路径引用。Rust 工具配置可置于 Workspace 根 `.cargo/`。产品源码、运行入口、版本和 `release-notes.json` 仍由成员维护。

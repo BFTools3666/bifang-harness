@@ -14,6 +14,14 @@ const runtimeSources = new Map([
   ['.harness/lifecycle-io.mjs', 'lifecycle-io.mjs'],
 ]);
 export const workspaceRuntimeFiles = [...runtimeSources.keys()];
+const releaseAttributes = [
+  '/*/.harness/bifang/** -text',
+  '/.harness/projects/*/bifang/** -text',
+  '/*/.harness/release-context.json -text',
+  '/.harness/projects/*/release-context.json -text',
+  '/*/release-notes.json -text',
+  '/framework/** -text',
+].join('\n') + '\n';
 
 export function workspaceAt(root) {
   if (!fs.lstatSync(path.join(root, workspaceManifest), { throwIfNoEntry: false })?.isFile() ||
@@ -103,7 +111,7 @@ export function workspaceFiles(manifest) {
     ['package.json', { bytes: jsonBytes(packageJson) }],
     [workspaceManifest, { bytes: jsonBytes(manifest) }],
     ...(monorepo ? [['.gitignore', { bytes: Buffer.from('/.harness/workspace-add.lock/\n/.harness/.bifang-project-*/\n') }],
-      ['.gitattributes', { bytes: Buffer.from('/*/.harness/bifang/** -text\n/.harness/projects/*/bifang/** -text\n') }],
+      ['.gitattributes', { bytes: Buffer.from(releaseAttributes) }],
       ['framework/.gitkeep', { bytes: Buffer.alloc(0) }]] : []),
     ...[...runtimeSources].map(([target, source]) => [target, { bytes: fs.readFileSync(new URL('./' + source, import.meta.url)) }]),
     ['AGENTS.md', { bytes: Buffer.from(agents) }],

@@ -332,6 +332,13 @@ test('release binds a framework library fingerprint and ship detects source drif
   const next = run(root, 'release', '--request', releaseRequest);
   run(root, 'release', '--request', releaseRequest, '--apply', next.sha256);
   assert.deepEqual(run(root, 'ship').framework, next.release.framework);
+  const checkout = path.join(temporary, 'tagged-crlf');
+  git(workspace, 'clone', '--config', 'core.autocrlf=true', '--template=', '--branch', next.release.tag, workspace, checkout);
+  const context = '.harness/release-context.json';
+  assert.deepEqual(fs.readFileSync(path.join(checkout, 'web_product_web', context)), fs.readFileSync(path.join(root, context)));
+  const tagged = run(checkout, 'ship', '--project', 'web_product_web');
+  assert.equal(tagged.releaseHead, git(workspace, 'rev-parse', next.release.tag + '^{commit}'));
+  assert.deepEqual(tagged.framework, next.release.framework);
   write(workspace, 'framework/shared/index.js', 'export const total = 44;\n');
   fails(root, /framework 源码与发布版本不一致/u, 'ship');
 });

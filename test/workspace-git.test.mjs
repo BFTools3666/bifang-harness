@@ -442,6 +442,13 @@ test('central member state supports verification, upgrade, test and idempotent r
   const released = run(...args, '--apply', preview.sha256);
   assert.deepEqual(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n'),
     [statePath + '/release-context.json', directory + '/release-notes.json']);
+  const checkout = path.join(scratch, 'central-release-checkout');
+  git('clone', '--config', 'core.autocrlf=true', '--template=', '--branch', released.release.tag, root, checkout);
+  for (const relative of [statePath + '/release-context.json', directory + '/release-notes.json']) {
+    const blob = spawnSync('git', ['show', released.head + ':' + relative], { cwd: root });
+    assert.equal(blob.status, 0);
+    assert.deepEqual(fs.readFileSync(path.join(checkout, relative)), blob.stdout);
+  }
   assert.equal(run(...args, '--apply', preview.sha256).head, released.head);
   const ship = run('ship', ...selected);
   assert.equal(run('ship', ...selected, '--apply', ship.sha256).status, 'refs-verified');
