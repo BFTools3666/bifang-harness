@@ -40,8 +40,8 @@ async function releaseGit(state, root, stage) {
   return gitDriver(state.plan, { root: state.workspace?.root ?? root, env: stageEnvironment(stage) });
 }
 
-async function projectChecks(root, plan, framework) {
-  return frameworkCoreReports(await checkProject(root, plan), framework);
+async function projectChecks(root, plan, framework, allowWorkflow = false) {
+  return frameworkCoreReports(await checkProject(root, plan, allowWorkflow), framework);
 }
 
 async function resolvePackageRoute(catalog, root, plan, { capability, target, version, stage }) {
@@ -133,7 +133,7 @@ export async function pushProject({ catalog, values, installed }) {
     body: values['pr-body'],
   });
   const framework = projectFramework(root);
-  const checks = await projectChecks(root, plan, framework);
+  const checks = await projectChecks(root, plan, framework, true);
   const preview = { root, stage: 'test', ...position, remote, inventorySha256: layer.sha256,
     ...(pullRequest ? { pullRequest } : {}),
     ...(framework.libraries.length ? { framework: framework.libraries } : {}) };
@@ -193,7 +193,7 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   const tests = [];
   for (const { member, layer, plan } of states) {
     const framework = projectFramework(member.root);
-    const checks = await projectChecks(member.root, plan, framework);
+    const checks = await projectChecks(member.root, plan, framework, true);
     tests.push({ member, checks, identity: { id: member.id, inventorySha256: layer.sha256,
       ...(framework.libraries.length ? { framework: framework.libraries } : {}) } });
   }

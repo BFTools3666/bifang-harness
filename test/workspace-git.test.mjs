@@ -297,6 +297,65 @@ test('Workspace push gates affected members and ships independent product refs f
   assert.ok(fs.existsSync(path.join(root, 'audit_server/release-notes.json')));
 });
 
+test('branch push runs registered units for workflow-only and adapter members', t => {
+  const { scratch, root, cli, run, runAt, git, add, write } = fixture(t);
+  add('billing_server');
+  const id = 'legacy_app';
+  const member = path.join(root, id);
+  write(id + '/package.json', JSON.stringify({ name: 'legacy-app', version: '1.0.0' }));
+  write(id + '/sum.mjs', 'export const sum = (a, b) => a + b;\n');
+  const adopt = ['upgrade', '--adopt', '--select', 'git.release'];
+  const adoption = runAt(member, ...adopt);
+  assert.equal(adoption.mode, 'workflow');
+  runAt(member, ...adopt, '--apply', adoption.sha256);
+  const stages = id + '/.harness/stages.json';
+  const unitFile = id + '/sum.test.mjs';
+  const unit = { capability: 'product.unit', cwd: '.', command: 'node',
+    args: ['--test', '--test-reporter=tap', 'sum.test.mjs'], reporter: 'tap' };
+  const setUnits = routes => write(stages, JSON.stringify({
+    schemaVersion: 1, test: { unit: routes }, beta: { e2e: [] }, release: { e2e: [] },
+  }));
+  setUnits([]);
+  write(unitFile, 'import "./sum.mjs";\n');
+  const selected = ['--project', id, '--project', 'billing_server'];
+  const baseline = run('finalize', ...selected);
+  run('finalize', ...selected, '--apply', baseline.sha256);
+  const remote = path.join(scratch, 'push.git');
+  git('init', '--bare', '--initial-branch=main', '--template=', remote);
+  git('remote', 'add', 'fixture', remote);
+  const args = ['push', '--remote', 'fixture', ...selected];
+  function blockedApply(pattern) {
+    const preview = run(...args);
+    const failed = cli(...args, '--apply', preview.sha256);
+    assert.notEqual(failed.status, 0);
+    assert.match(failed.stderr, pattern);
+    assert.equal(git('ls-remote', 'fixture'), '');
+  }
+  blockedApply(/需要已登记的单元测试命令/u);
+  setUnits([unit]);
+  git('commit', '-am', 'Register the legacy test entry');
+  blockedApply(/单元测试未报告非空通过结果/u);
+  write(unitFile, 'import test from "node:test";\nimport assert from "node:assert/strict";\n' +
+    'import { sum } from "./sum.mjs";\ntest("sum", () => assert.equal(sum(2, 3), 5));\n');
+  const manifest = 'billing_server/go.mod';
+  const original = fs.readFileSync(path.join(root, manifest));
+  write(manifest, 'module broken.example/server\n');
+  git('commit', '-am', 'Exercise the selected adapter check');
+  const broken = cli(...args);
+  assert.notEqual(broken.status, 0);
+  assert.match(broken.stderr, /需要有效的 Go\/Gin 成员/u);
+  assert.equal(git('ls-remote', 'fixture'), '');
+  write(manifest, original);
+  git('commit', '-am', 'Restore the Go adapter');
+  const preview = run(...args);
+  const pushed = run(...args, '--apply', preview.sha256);
+  assert.deepEqual(pushed.verification.map(({ id, unit }) => [id, unit.results]), [
+    ['legacy_app', [{ capability: 'product.unit', passed: 1 }]],
+    ['billing_server', [{ capability: 'go-server.adapter', passed: 1 }]],
+  ]);
+  assert.equal(git('ls-remote', 'fixture', 'refs/heads/main').split('\t')[0], pushed.head);
+});
+
 test('central member state supports verification, upgrade, test and idempotent release', t => {
   const { root, scratch, cli, run, git, add, write, request } = fixture(t);
   const id = 'billing_server';
