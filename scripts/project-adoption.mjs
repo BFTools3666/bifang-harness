@@ -121,11 +121,6 @@ export function describeUpgrade(scan, plan, verified, automaticDecisions) {
 }
 
 export function renderUpgradePlan(plan) {
-  if (plan.action === 'migrate-cargo-metadata') {
-    return ['# Cargo 元数据表改名 Plan', '', '项目根 ' + plan.root, '',
-      ...plan.edits.map(edit => '- `' + edit.path + '`：`[workspace.metadata.agent-first-harness]` 改为 `[workspace.metadata.bifang-harness]`'), '',
-      plan.status === 'applied' ? '已应用。' + plan.next + '。' : '确认后用 `--apply ' + plan.sha256 + '` 应用，' + plan.next + '。', ''].join('\n');
-  }
   const title = plan.action === 'upgrade' ? '下游项目升级 Plan' : '既有项目接入 Plan';
   const lines = ['# ' + title, '', '项目根 ' + plan.root, ''];
   if (plan.issues?.length) {

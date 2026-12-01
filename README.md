@@ -355,7 +355,7 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 | Plasmo Extension 成员 | `plasmo-extension.adapter` |
 | Go/Gin 服务成员 | `go-server.adapter` |
 
-Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 元数据统一使用根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`；仍用旧表名的项目，`upgrade` 先单独给出表名改写 Plan，确认应用后再预览受管层更新，`self-update` 遇到这类成员会停下并提示。锁定旧版能力包的成员先 `packs sync` 再预览 `upgrade`；`react-web.http-service` 等旧能力 ID 在已有选择中解析为对应的 `react.*` 能力。
+Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 元数据统一使用根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`。锁定旧版能力包的成员先 `packs sync` 再预览 `upgrade`；`react-web.http-service` 等旧能力 ID 在已有选择中解析为对应的 `react.*` 能力。
 
 `--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
 

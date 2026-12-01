@@ -7,7 +7,6 @@ import { digest, ordinaryPath, projectRoot, relativeInside, sha256 } from './lif
 import { readLayer } from './managed-layer.mjs';
 import { currentSources, gitOptions, openPackCatalog, packCache, packStatus, remoteHead, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { upgradeProject, verifyProject } from './project-lifecycle.mjs';
-import { cargoMetadataAction } from './cargo-metadata-migration.mjs';
 import { orderCapabilities } from './selection.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt, workspaceFiles, workspaceLock, workspaceRuntimeFiles } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
@@ -374,10 +373,6 @@ async function inspectMemberPreview(member, { harness, packInfo, previewCatalog,
   if (!harnessUpdating && !packsUpdating && previewCatalog) {
     try {
       const preview = await upgradeProject({ catalog: previewCatalog, chosen: undefined, values: { root: member.root }, harnessRoot });
-      if (preview.action === cargoMetadataAction) {
-        preview.status = 'needs-review';
-        preview.issues = ['Cargo 元数据表需改名为 workspace.metadata.bifang-harness，请运行 upgrade --root ' + member.root + ' 预览并确认'];
-      }
       if (preview.status === 'needs-review') {
         return { id: member.id, root: member.root, status: 'needs-review', before: layer.sha256, issues: preview.issues };
       }
@@ -577,10 +572,6 @@ async function applyPostHarness({ harnessRoot, values }) {
         continue;
       }
       const preview = await upgradeProject({ catalog, chosen: undefined, values: { root: member.root }, harnessRoot });
-      if (preview.action === cargoMetadataAction) {
-        preview.status = 'needs-review';
-        preview.issues = ['Cargo 元数据表需改名为 workspace.metadata.bifang-harness，请运行 upgrade --root ' + member.root + ' 预览并确认'];
-      }
       if (preview.status === 'needs-review') {
         projectResults.push({ id: member.id, root: member.root, status: 'needs-review', before: layer.sha256, issues: preview.issues });
         continue;

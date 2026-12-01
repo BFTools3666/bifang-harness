@@ -20,7 +20,6 @@ import { applyWorkspaceMigration, planWorkspaceMigration } from './workspace-mig
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
 import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
-import { applyCargoMetadataMigration, planCargoMetadataMigration } from './cargo-metadata-migration.mjs';
 
 const creationPath = '.harness/creation.json';
 
@@ -348,12 +347,6 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     const issue = '请选择实际下游子项目作为 --root。' + workspace.manifest.projects.map(project => project.directory).join('、');
     if (values.apply !== undefined) throw new Error(issue);
     return { status: 'needs-review', workflow: 'upgrade', action: 'upgrade', root, scan: scanProject(root), issues: [issue] };
-  }
-  // The renamed Cargo table is migrated on its own, confirmed Plan before any capability upgrade reads it.
-  const cargoMetadata = planCargoMetadataMigration(root);
-  if (cargoMetadata) {
-    if (values.apply === undefined) return { status: 'preview', ...cargoMetadata.preview };
-    return applyCargoMetadataMigration(root, cargoMetadata, values.apply);
   }
   const parent = parentWorkspace(root);
   const current = readLayer(root);
