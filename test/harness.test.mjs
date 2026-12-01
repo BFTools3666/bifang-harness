@@ -385,9 +385,12 @@ test('grouped creation records each adapter platform without sharing compatible 
   assert.ok(!fs.existsSync(root));
   const result = harness(...args, '--apply');
   assert.deepEqual(result.projects.map(project => [project.id, project.targetPlatforms]), expected);
+  // Rust 成员并入 Workspace 根 Cargo 工作区，各自的平台记录在 projects.<目录> 元数据表。
+  const cargo = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
   for (const [id, platforms] of expected) {
-    assert.match(fs.readFileSync(path.join(root, id, 'Cargo.toml'), 'utf8'),
-      new RegExp('^target-platforms = \\[' + JSON.stringify(platforms[0]) + '\\]$', 'mu'));
+    assert.ok(!fs.existsSync(path.join(root, id, 'Cargo.toml')));
+    const table = cargo.split('[workspace.metadata.bifang-harness.projects.' + id + ']')[1]?.split(/^\[/mu)[0] ?? '';
+    assert.match(table, new RegExp('^target-platforms = \\[' + JSON.stringify(platforms[0]) + '\\]$', 'mu'));
   }
 });
 

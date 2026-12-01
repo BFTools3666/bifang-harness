@@ -34,8 +34,8 @@ export async function readNextVersion(root, plan, stage = 'release', sourceHead 
 export async function planVersionEdits(root, plan, stage, currentVersion, expectedVersion) {
   if (currentVersion === expectedVersion) return [];
   const edits = new Map();
-  function editText(relative, transform) {
-    const file = ordinaryPath(root, relative);
+  function recordEdit(base, relative, transform) {
+    const file = ordinaryPath(base, relative);
     if (!fs.statSync(file).isFile()) throw new Error('版本源应为普通文件：' + relative);
     const before = fs.readFileSync(file);
     const payload = Buffer.from(transform(before.toString('utf8')));
@@ -43,11 +43,18 @@ export async function planVersionEdits(root, plan, stage, currentVersion, expect
     if (edits.has(file) && !edits.get(file).payload.equals(payload)) throw new Error('版本编辑冲突：' + relative);
     edits.set(file, { path: path.relative(root, file).split(path.sep).join('/'), file, before, payload });
   }
+  const editText = (relative, transform) => recordEdit(root, relative, transform);
+  function editWorkspaceCargoLock(transform) {
+    const workspace = monorepoMember(root);
+    if (!workspace) throw new Error('仅已登记的 Monorepo 成员可以更新 Workspace 根 Cargo.lock');
+    recordEdit(workspace.root, 'Cargo.lock', transform);
+  }
   const { renderJsonVersion } = await versionPolicy(plan);
   const editJsonVersion = relative => renderJsonVersion(relative, { root, ordinaryPath, editText, currentVersion, expectedVersion });
   for (const step of plan.steps.filter(item => item.hooks.version)) {
     if (!step.hooks.renderVersion) throw new Error(step.id + ' 缺少版本写入入口，请升级成员能力或先同步项目版本到 ' + expectedVersion);
-    await (await hook(step, 'renderVersion'))({ root, plan, stage, currentVersion, expectedVersion, editText, editJsonVersion });
+    await (await hook(step, 'renderVersion'))({ root, plan, stage, currentVersion, expectedVersion,
+      editText, editJsonVersion, editWorkspaceCargoLock });
   }
   if (!edits.size) throw new Error('未定位到可更新的项目版本源');
   return [...edits.values()];

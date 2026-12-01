@@ -699,9 +699,25 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.deepEqual(manifest().projects.find(item => item.id === 'ledger_tauri').development, [
     { id: 'tauri', cwd: 'ledger_tauri_gui', command: 'pnpm', args: ['run', 'tauri', 'dev'] },
   ]);
-  assert.ok(fs.existsSync(path.join(root, 'ops_nsh/Cargo.toml')));
-  assert.ok(fs.existsSync(path.join(root, 'ledger_tauri/Cargo.toml')));
-  assert.ok(!fs.existsSync(path.join(root, 'Cargo.toml')));
+  // Rust 成员并入 Workspace 根唯一的 Cargo 工作区，成员只用 `.workspace = true` 引用根登记。
+  for (const id of ['ops_nsh', 'ledger_tauri']) assert.ok(!fs.existsSync(path.join(root, id, 'Cargo.toml')));
+  const cargo = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
+  const metadata = JSON.parse(spawnSync('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1'],
+    { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).stdout);
+  const crates = metadata.packages.map(pkg => path.relative(root, path.dirname(pkg.manifest_path)).split(path.sep).join('/')).sort();
+  assert.deepEqual(crates, ['framework/ledger_tauri_domain', 'framework/ops_domain', 'ledger_tauri/ledger_tauri_core',
+    'ledger_tauri/ledger_tauri_gui/src-tauri', 'ops_nsh/ops_core', 'ops_nsh/ops_nsh']);
+  assert.deepEqual(Object.keys(metadata.metadata['bifang-harness'].projects).sort(), ['ledger_tauri', 'ops_nsh']);
+  for (const name of ['tokio', 'tauri', 'nsh-core', 'ops_domain', 'ledger_tauri_domain']) {
+    assert.equal(cargo.match(new RegExp('^' + name + ' = ', 'gmu'))?.length, 1, name);
+  }
+  for (const crate of crates) {
+    const manifest = fs.readFileSync(path.join(root, crate, 'Cargo.toml'), 'utf8');
+    for (const [, table, body] of manifest.matchAll(/^\[((?:dev-|build-)?dependencies)\]\n([^[]*)/gmu)) {
+      for (const line of body.split('\n').filter(Boolean)) assert.match(line, /^[\w-]+\.workspace = true$/u, crate + ' ' + table);
+    }
+  }
+  assert.match(fs.readFileSync(path.join(root, '.gitignore'), 'utf8'), /^\/Cargo\.lock$/mu);
   assert.ok(fs.lstatSync(path.join(root, '.git')).isDirectory());
   assert.equal(manifest().repository, 'monorepo');
   assert.ok(projects.every(row => !fs.existsSync(path.join(root, row[6], '.git'))));

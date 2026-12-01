@@ -11,6 +11,7 @@ import { stageEnvironment } from './stage-runner.mjs';
 import { dependencyReferences, inspectFramework, isDependencyDeclaration } from './workspace-framework.mjs';
 import { checkProjectFramework, monorepoMember, workspaceFiles } from './workspace-layout.mjs';
 import { readWorkspace, resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
+import { cargoManifest, workspaceCargoMembers } from './workspace-cargo.mjs';
 
 const verificationPath = '.harness/verification.json';
 
@@ -156,9 +157,21 @@ function workspaceStatePath(workspace, member, name) {
   return path.relative(workspace, projectStatePath(member.root, name)).split(path.sep).join('/');
 }
 
+function includesRootCargo(root, missing, previousHead, tracked, driver) {
+  const rustProjects = missing.filter(project => project.technologies.includes('Rust'));
+  if (previousHead && !rustProjects.length) return false;
+  const file = ordinaryPath(root, cargoManifest);
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return false;
+  if (!previousHead) return true;
+  const previousMembers = new Set(tracked.has(cargoManifest)
+    ? workspaceCargoMembers(driver.readCommitted(previousHead, cargoManifest)) : []);
+  return workspaceCargoMembers(fs.readFileSync(file, 'utf8')).some(crate => !previousMembers.has(crate) &&
+    rustProjects.some(project => crate === project.directory || crate.startsWith(project.directory + '/')));
+}
+
 function workspaceBaselineState(root, { manifest, members }, driver) {
   const position = driver.inspectBaseline();
-  const tracked = position.head ? driver.committedPaths(position.head, [workspaceManifest,
+  const tracked = position.head ? driver.committedPaths(position.head, [workspaceManifest, cargoManifest,
     ...manifest.projects.map(project => project.directory),
     ...members.map(member => workspaceStatePath(root, member, 'verification.json'))]) : new Set();
   const committed = tracked.has(workspaceManifest)
@@ -178,6 +191,7 @@ function workspaceBaselineState(root, { manifest, members }, driver) {
   // Monorepos created by earlier versions did not generate a root .gitattributes.
   const rootFiles = !committed ? [...workspaceFiles(manifest).keys()].filter(file =>
     file !== '.gitattributes' || fs.existsSync(ordinaryPath(root, file))) : commitManifest ? [workspaceManifest] : [];
+  if (commitManifest && includesRootCargo(root, missing, committed && position.head, tracked, driver)) rootFiles.push(cargoManifest);
   const scopes = new Set(rootFiles);
   const libraries = new Set();
   const initializing = [];

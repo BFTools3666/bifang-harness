@@ -90,10 +90,14 @@ test('one Workspace baseline commits reviewed members and leaves unrelated stagi
     assert.equal(state.sourceSha256, preview.sourceSha256);
   }
   assert.deepEqual(JSON.parse(git('show', 'HEAD:workspace.json')).projects.map(item => item.id), ['billing_server', 'audit_server']);
+  const cargo = git('show', 'HEAD:Cargo.toml');
+  fs.appendFileSync(path.join(root, 'Cargo.toml'), '\n# Independent root change\n');
   add('third_server');
   const next = run('finalize', '--project', 'third_server');
   run('finalize', '--project', 'third_server', '--apply', next.sha256);
-  assert.equal(git('status', '--porcelain'), 'A  unrelated.txt');
+  assert.equal(git('show', 'HEAD:Cargo.toml'), cargo);
+  assert.equal(git('diff', '--name-only'), 'Cargo.toml');
+  assert.equal(git('diff', '--cached', '--name-only'), 'unrelated.txt');
   assert.ok(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n')
     .every(file => file.startsWith('third_server/') || file === 'workspace.json'));
 });
@@ -186,9 +190,10 @@ test('a fresh autocrlf checkout verifies the original and centralized managed la
 });
 
 test('Workspace baseline includes a member registered through adoption', t => {
-  const { root, cli, run, runAt, git, add, write } = fixture(t);
-  // Existing Monorepos may predate the generated Git attributes.
+  const { root, scratch, cli, run, runAt, git, add, write, request } = fixture(t);
+  // Existing Monorepos may predate the generated Git attributes and root Cargo workspace.
   fs.unlinkSync(path.join(root, '.gitattributes'));
+  fs.unlinkSync(path.join(root, 'Cargo.toml'));
   add('billing_server');
   const id = 'legacy_portal';
   const member = path.join(root, id);
@@ -223,6 +228,15 @@ test('Workspace baseline includes a member registered through adoption', t => {
     assert.equal(state.inventorySha256, snapshot.projects.find(item => item.id === project).inventorySha256);
   }
   assert.equal(git('show', 'HEAD:' + id + '/src/main.tsx'), 'export {};');
+  assert.equal(git('status', '--porcelain'), '');
+  assert.equal(git('ls-files', '--', 'Cargo.toml'), '');
+
+  fs.writeFileSync(request, JSON.stringify({ projectId: 'desk', nameZh: '账单桌面', nameEn: 'Desk',
+    owner: 'Git Fixture', purpose: '查看账单', adapterPlatforms: { tauri: ['macos'] }, ...createLogoFixture(scratch) }));
+  const [desktop] = run('add', '--workspace-members', '--request', request, '--select', 'tauri.adapter', '--apply').projects;
+  const finalize = ['finalize', '--project', desktop.id];
+  run(...finalize, '--apply', run(...finalize).sha256);
+  assert.match(git('show', 'HEAD:Cargo.toml'), /desk_tauri\/desk_tauri_gui\/src-tauri/u);
   assert.equal(git('status', '--porcelain'), '');
 });
 

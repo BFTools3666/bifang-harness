@@ -3,6 +3,7 @@ import path from 'node:path';
 import { jsonBytes, ordinaryPath, sha256 } from './lifecycle-io.mjs';
 import { readWorkspace, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
 import { stageRunnerName } from './stage-runner.mjs';
+import { workspaceCargoIgnore } from './workspace-cargo.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 
 export const workspaceRunner = '.harness/run-workspace.mjs';
@@ -95,6 +96,8 @@ export function workspaceFiles(manifest) {
     '从此目录运行 `pnpm run projects` 列出项目，运行 `pnpm run dev <项目 ID> [开发入口]` 启动，' +
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
     '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。\n\n' +
+    'Rust crate 统一在根 [Cargo.toml](Cargo.toml) 登记：成员 crate 列入 `members`，第三方与 framework 库在 `[workspace.dependencies]` 各登记一次，' +
+    '成员清单只写 `<crate>.workspace = true`，不在成员内声明版本、路径或 Git 来源。\n\n' +
     '多个子项目共用的资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，' +
     '例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。\n\n' +
     (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
@@ -114,7 +117,7 @@ export function workspaceFiles(manifest) {
   return new Map([
     ['package.json', { bytes: jsonBytes(packageJson) }],
     [workspaceManifest, { bytes: jsonBytes(manifest) }],
-    ...(monorepo ? [['.gitignore', { bytes: Buffer.from('/.harness/workspace-add.lock/\n/.harness/.bifang-project-*/\n') }],
+    ...(monorepo ? [['.gitignore', { bytes: Buffer.from(['/.harness/workspace-add.lock/', '/.harness/.bifang-project-*/', ...workspaceCargoIgnore].join('\n') + '\n') }],
       ['.gitattributes', { bytes: Buffer.from(releaseAttributes) }],
       ['framework/.gitkeep', { bytes: Buffer.alloc(0) }]] : []),
     ...[...runtimeSources].map(([target, source]) => [target, { bytes: fs.readFileSync(new URL('./' + source, import.meta.url)) }]),

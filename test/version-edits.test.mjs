@@ -90,6 +90,41 @@ for (const adapter of ['tauri', 'nsh']) {
   });
 }
 
+test('a registered Rust member updates its packages in the tracked Workspace root Cargo.lock', async t => {
+  const { scratch, planEdits, actual, read, write, apply } = fixture(t, 'tauri.rust-core');
+  const project = { id: 'ledger', directory: 'ledger', name: 'Ledger', purpose: 'Testing', technologies: ['Rust'], development: [] };
+  const register = projects => write('../workspace.json', JSON.stringify({ schemaVersion: 1, name: 'Workspace', repository: 'monorepo', projects }));
+  register([project]);
+  write('../.harness/run-workspace.mjs', '');
+  write('../Cargo.toml', ['[workspace]', 'members = ["ledger/ledger_core", "other"]', 'resolver = "2"',
+    '[workspace.metadata.bifang-harness.projects.ledger]', 'project-id = "ledger"', 'interfaces = []', 'target-platforms = ["macos"]'].join('\n'));
+  for (const [directory, name] of [['ledger_core', 'ledger_core'], ['../other', 'other']]) {
+    write(directory + '/Cargo.toml', '[package]\nname = "' + name + '"\nversion = "' + oldVersion + '"\nedition = "2021"\n');
+    write(directory + '/src/lib.rs', '');
+  }
+  execFileSync('git', ['init', '--template=', '--quiet', '--initial-branch=main'], { cwd: scratch });
+  const lock = version => 'version = 4\n\n[[package]]\nname = "ledger_core"\nversion = "' + version +
+    '"\n\n[[package]]\nname = "other"\nversion = "' + oldVersion + '"\n';
+  write('../Cargo.lock', lock(oldVersion));
+  execFileSync('git', ['add', 'Cargo.lock'], { cwd: scratch });
+  const edits = await planEdits();
+
+  register([]);
+  await assert.rejects(planEdits(), /登记子项目/u);
+  register([project]);
+  const lockPath = path.join(scratch, 'Cargo.lock');
+  const backup = path.join(scratch, 'backup.lock');
+  fs.renameSync(lockPath, backup);
+  fs.symlinkSync(backup, lockPath);
+  await assert.rejects(planEdits(), /拒绝符号链接/u);
+  fs.unlinkSync(lockPath);
+  fs.renameSync(backup, lockPath);
+
+  apply(edits, ['../Cargo.lock', 'ledger_core/Cargo.toml']);
+  assert.equal(read('../Cargo.lock'), lock(newVersion));
+  assert.equal(await actual(), newVersion);
+});
+
 test('combined Web and extension edits update each package and npm root lock entry', async t => {
   const { planEdits, actual, read, write, apply } = fixture(t, 'react-web.adapter', 'plasmo-extension.adapter');
   const hosts = [

@@ -246,6 +246,54 @@ export function librarySnapshot(directory, { pathDependency = false, workspace, 
   return { manifests: identities, sourceSha256: digest(files) };
 }
 
+const cargoDependencyHeader = /^(?:target\..+\.)?(?:dev-|build-)?dependencies$/u;
+
+/** Cargo 工作区清单中登记了 path 的 crate，值为解析后的绝对目录。 */
+function cargoRegistryPaths(file) {
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return new Map();
+  const paths = new Map();
+  let header = null;
+  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/u)) {
+    const table = /^\s*\[([^\][]+)\]\s*(?:#.*)?$/u.exec(line);
+    if (table) header = table[1].trim();
+    else if (header === 'workspace.dependencies') {
+      const entry = /^\s*([A-Za-z0-9_-]+)\s*=\s*\{[^}]*\bpath\s*=\s*("(?:\\.|[^"\\])*"|'[^'\r\n]*')/u.exec(line);
+      if (entry) paths.set(entry[1], path.resolve(path.dirname(file), quoted(entry[2])));
+    }
+  }
+  return paths;
+}
+
+/**
+ * 成员只写 `<crate>.workspace = true`；按所属工作区（项目自身或 Workspace 根统一工作区）的登记
+ * 还原为相对本清单的本地路径引用，使 framework 用量仍按成员清单追踪。
+ */
+function cargoRegistryReferences(root, workspace) {
+  const registry = new Map([
+    ...(workspace ? cargoRegistryPaths(path.join(workspace, 'Cargo.toml')) : []),
+    ...cargoRegistryPaths(path.join(root, 'Cargo.toml')),
+  ]);
+  if (!registry.size) return [];
+  const references = [];
+  for (const [relative] of sourceFiles(root)) {
+    if (path.posix.basename(relative) !== 'Cargo.toml') continue;
+    let header = null;
+    for (const line of fs.readFileSync(path.join(root, relative), 'utf8').split(/\r?\n/u)) {
+      const table = /^\s*\[([^\][]+)\]\s*(?:#.*)?$/u.exec(line);
+      if (table) {
+        header = table[1].trim();
+        continue;
+      }
+      if (!header || !cargoDependencyHeader.test(header)) continue;
+      const name = /^\s*([A-Za-z0-9_-]+)\s*(?:\.\s*workspace\s*=\s*true|=\s*\{[^}]*\bworkspace\s*=\s*true\b)/u.exec(line)?.[1];
+      if (!name || !registry.has(name)) continue;
+      const reference = path.relative(path.dirname(path.join(root, relative)), registry.get(name)).split(path.sep).join('/') || '.';
+      references.push({ file: relative, field: '[' + header + '].workspace', reference });
+    }
+  }
+  return references;
+}
+
 export function inspectFramework(project, workspace, { snapshot = false, readReferences = dependencyReferences, versionEdits } = {}) {
   const framework = workspace && path.join(workspace, frameworkDirectory);
   if (framework) {
@@ -256,7 +304,7 @@ export function inspectFramework(project, workspace, { snapshot = false, readRef
   const issues = [];
   const usages = [];
   function collect(root, owner) {
-    for (const entry of readReferences(root)) {
+    for (const entry of [...readReferences(root), ...cargoRegistryReferences(root, workspace)]) {
       const file = root === project ? entry.file : path.relative(workspace, path.join(root, entry.file)).split(path.sep).join('/');
       const local = localReference(entry.reference);
       const fail = reason => issues.push({ file, field: entry.field, reference: entry.reference, reason });

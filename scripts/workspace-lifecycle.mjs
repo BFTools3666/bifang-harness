@@ -14,6 +14,7 @@ import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspac
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
+import { cargoManifest, liftProjectWorkspace, validateWorkspaceCargo, workspaceCargoTemplate } from './workspace-cargo.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
 async function installNewWorkspace(root, values, manifest, { populate, plan, catalog } = {}) {
@@ -22,8 +23,10 @@ async function installNewWorkspace(root, values, manifest, { populate, plan, cat
     const stagedRoot = path.join(stage, 'workspace');
     fs.mkdirSync(stagedRoot);
     fs.mkdirSync(path.join(stagedRoot, frameworkDirectory));
+    fs.writeFileSync(path.join(stagedRoot, cargoManifest), workspaceCargoTemplate(), { flag: 'wx' });
     const members = populate ? await populate(stagedRoot) : [];
     writeTree(stagedRoot, workspaceFiles(withFramework({ ...manifest, projects: members })));
+    validateWorkspaceCargo(stagedRoot);
     if (plan) await initializeGitWorkspace(plan, stagedRoot);
     else await initializeGitWorkspaceFromCatalog(catalog, stagedRoot);
     creationRoot(values.root, { expected: root });
@@ -184,14 +187,32 @@ function installStagedDirectory(source, target, installed) {
   installed.push({ source, target, entry });
 }
 
+function frameworkEntries(stage) {
+  const directory = path.join(stage, frameworkDirectory);
+  return fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory() ? fs.readdirSync(directory) : [];
+}
+
+/** Monorepo 成员的独立 Cargo 工作区并入暂存根 Cargo.toml，成员只保留 `.workspace = true` 引用。 */
+function liftMemberCargo(stage, directory, before) {
+  const file = path.join(stage, cargoManifest);
+  const frameworkCrates = frameworkEntries(stage).filter(name => !before.has(name) &&
+    fs.lstatSync(path.join(stage, frameworkDirectory, name, cargoManifest), { throwIfNoEntry: false })?.isFile())
+    .map(name => frameworkDirectory + '/' + name);
+  const text = liftProjectWorkspace({ root: stage, directory, rootText: fs.readFileSync(file, 'utf8'), frameworkCrates });
+  if (text !== null) fs.writeFileSync(file, text);
+}
+
 async function scaffoldMembers(entries, stage, harnessRoot, monorepo) {
   const staged = [];
   for (const { prepared, layout } of entries) {
     const source = path.join(stage, prepared.identity.projectId);
+    if (path.basename(prepared.root) !== prepared.identity.projectId) throw new Error('成员目录应与项目 ID 一致：' + prepared.root);
+    const before = new Set(frameworkEntries(stage));
     const record = await scaffoldProject(prepared, source, harnessRoot, stage, layout);
     if (monorepo && fs.lstatSync(path.join(source, '.git'), { throwIfNoEntry: false })) {
       throw new Error('适配器不应在 Monorepo 成员内建立 Git 仓库：' + prepared.identity.projectId);
     }
+    if (monorepo) liftMemberCargo(stage, prepared.identity.projectId, before);
     const member = describeWorkspaceProject(source, record);
     for (const entry of member.development) {
       if (!fs.lstatSync(ordinaryPath(source, entry.cwd), { throwIfNoEntry: false })?.isDirectory()) {
@@ -217,9 +238,13 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend) {
     assertVacantEntries(entries, current.manifest);
     const stage = fs.mkdtempSync(path.join(directory, '.bifang-project-'));
     let preserveStage = false;
+    const monorepo = current.manifest.repository === 'monorepo';
+    const rootCargo = ordinaryPath(workspace, cargoManifest);
+    const cargoBefore = fs.lstatSync(rootCargo, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(rootCargo) : null;
     try {
       ensureFramework(stage);
-      const staged = await scaffoldMembers(entries, stage, harnessRoot, current.manifest.repository === 'monorepo');
+      if (monorepo) fs.writeFileSync(path.join(stage, cargoManifest), cargoBefore ?? workspaceCargoTemplate(), { flag: 'wx' });
+      const staged = await scaffoldMembers(entries, stage, harnessRoot, monorepo);
       const next = withFramework({ ...current.manifest, ...(backend ? { backend } : {}),
         projects: [...current.manifest.projects, ...staged.map(({ member }) => member)] });
       const stagedManifest = path.join(stage, workspaceManifest);
@@ -235,17 +260,32 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend) {
           const source = ordinaryPath(stage, relative);
           installStagedDirectory(source, target, installed);
         }
+        const stagedCargo = path.join(stage, cargoManifest);
+        if (monorepo && !fs.readFileSync(stagedCargo).equals(cargoBefore ?? Buffer.from(workspaceCargoTemplate()))) {
+          const now = fs.lstatSync(rootCargo, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(rootCargo) : null;
+          if ((now === null) !== (cargoBefore === null) || (now && !now.equals(cargoBefore))) {
+            throw new Error('Workspace 根 Cargo.toml 已改变，请重新核对');
+          }
+          fs.copyFileSync(stagedCargo, rootCargo);
+          installed.push({ cargo: true });
+        }
         for (const { source, target } of staged) {
           installStagedDirectory(source, target, installed);
           requireFrameworkPaths(inspectFramework(target, workspace));
         }
+        if (installed.some(item => item.cargo)) validateWorkspaceCargo(workspace);
         if (!fs.readFileSync(current.file).equals(current.bytes)) throw new Error('Workspace 清单已改变，请重新核对');
         fs.renameSync(stagedManifest, current.file);
       } catch (error) {
         // A published directory may have received user edits while its name was visible.
-        preserveStage = installed.length > 0;
+        preserveStage = installed.some(item => !item.cargo);
         try {
-          for (const { source, target, entry } of installed.reverse()) {
+          for (const { source, target, entry, cargo } of installed.reverse()) {
+            if (cargo) {
+              if (cargoBefore) fs.writeFileSync(rootCargo, cargoBefore);
+              else fs.rmSync(rootCargo, { force: true });
+              continue;
+            }
             const current = fs.lstatSync(target, { throwIfNoEntry: false });
             if (current?.dev !== entry.dev || current.ino !== entry.ino) {
               throw new Error('回退前目标目录已改变：' + target);

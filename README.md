@@ -235,8 +235,20 @@ bifang-demo/
 ├── bifang_demo_web/
 ├── framework/
 │   └── bifang_demo_domain/
+├── Cargo.toml
 └── workspace.json
 ```
+
+### 统一 Cargo 工作区
+
+Workspace 初始化时在根目录生成唯一的 `Cargo.toml` 工作区，根 `.gitignore` 忽略 `/target/` 与 `/Cargo.lock`。追加 Tauri、NSH 等 Rust 子项目时，Harness 把适配器生成的项目工作区并入根清单，成员目录不再保留自己的 `[workspace]`：
+
+- 成员 crate 与 `framework/` 下的 Rust 库登记到根 `members`。
+- 第三方 crate、`framework/` 库和成员之间的 crate 都在根 `[workspace.dependencies]` 只登记一次，`edition` 与 `rust-version` 统一在根 `[workspace.package]`。
+- 成员清单只写 `<crate>.workspace = true`，可附加 `features` 或 `optional`。成员内声明 `version`、`path`、`git` 等来源时，适配器检查会拒绝。
+- 各子项目的 Harness 元数据位于 `[workspace.metadata.bifang-harness.projects.<目录>]`，产品版本写在各自 crate 的 `[package]`。
+
+同名 crate 在新成员中的写法与根清单登记不一致时，追加会在写入前停止。先统一根清单的登记，再重新追加。由旧版 Harness 创建、或经接入登记的既有 Rust 成员保留自己的 Cargo 工作区，Cargo 不把它们视为根工作区成员。
 
 ### 共享资源与 key
 
@@ -278,10 +290,10 @@ pnpm run test quick_start_billing_server
 | 清单 | 本地依赖 |
 | --- | --- |
 | `package.json` | `"@product/quick-start-node-rules": "file:../framework/quick-start-node-rules"` |
-| `Cargo.toml` | `quick-start-rust-rules = { path = "../framework/quick-start-rust-rules" }` |
+| `Cargo.toml` | Workspace 根 `[workspace.dependencies]` 登记 `quick-start-rust-rules = { path = "framework/quick-start-rust-rules" }`，成员写 `quick-start-rust-rules.workspace = true` |
 | `go.mod` | `require example.test/quick-start-go-rules v0.0.0` 与 `replace example.test/quick-start-go-rules => ../framework/quick-start-go-rules` |
 
-Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将业务实现和单元测试放入根 `framework/`，NSH 成员内的 Core 只通过相对 Cargo 依赖重新导出这些接口。
+Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将业务实现和单元测试放入根 `framework/`，NSH 与 Tauri 成员内的 Core 通过根工作区登记的依赖重新导出这些接口。
 
 ## 下游生命周期
 
@@ -327,7 +339,7 @@ Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运�
 /framework/** -text
 ```
 
-NSH 成员可将应用的 `Cargo.toml`、`nsh.json` 和入口放在成员根，业务核心放在 Workspace 根 `framework/` 并由成员以相对路径引用。Rust 工具配置可置于 Workspace 根 `.cargo/`。产品源码、运行入口、版本和 `release-notes.json` 仍由成员维护。
+NSH 成员可将应用的 `Cargo.toml`、`nsh.json` 和入口放在成员根，业务核心放在 Workspace 根 `framework/` 并通过根工作区的登记引用。Rust 工具配置可置于 Workspace 根 `.cargo/`。产品源码、运行入口、版本和 `release-notes.json` 仍由成员维护。
 
 Rust 库移到根 `framework/` 后仍可属于原产品的 Cargo workspace。例如外置 crate 声明 `[package]` 下的 `workspace = "../../my-app"` 和 `version.workspace = true` 时，发布快照从 `my-app/Cargo.toml` 的 `[workspace.package].version` 取值。独立定版的共享库保留自己的清单版本。产品升版时按该成员的规则同步平台版本、构建号和受跟踪的锁文件。
 
@@ -355,7 +367,7 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 | Plasmo Extension 成员 | `plasmo-extension.adapter` |
 | Go/Gin 服务成员 | `go-server.adapter` |
 
-Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 元数据统一使用根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`。锁定旧版能力包的成员先 `packs sync` 再预览 `upgrade`；`react-web.http-service` 等旧能力 ID 在已有选择中解析为对应的 `react.*` 能力。
+Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 元数据在独立项目中使用项目根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`，在 Monorepo Workspace 中使用 Workspace 根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness.projects.<目录>]`。锁定旧版能力包的成员先 `packs sync` 再预览 `upgrade`；`react-web.http-service` 等旧能力 ID 在已有选择中解析为对应的 `react.*` 能力。
 
 `--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
 
