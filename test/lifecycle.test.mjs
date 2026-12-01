@@ -413,8 +413,11 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   const tauriSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-gui-adapter/SKILL.md'), 'utf8');
   assert.match(tauriSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-react-foundation\/SKILL\.md/u);
   assert.match(tauriSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-rust\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-rust-core\/SKILL\.md/u);
-  const lists = path.join(root, managed, 'skills/desktop-implement-list-view');
-  for (const relative of ['references/checklist.md', 'assets/ListPage.template.tsx', 'assets/ListGrid.test.tsx']) {
+  // Tauri keeps the desktop guidance; the shared React pack ships the list page templates.
+  assert.ok(fs.existsSync(path.join(root, managed, 'skills/desktop-implement-list-view/references/checklist.md')));
+  assert.match(index, /`react\.list-page`[^\n]+skills\/bifang-react-list-page\/SKILL\.md/u);
+  const lists = path.join(root, managed, 'skills/bifang-react-list-page');
+  for (const relative of ['assets/ListPage.template.tsx', 'assets/ListGrid.test.tsx', 'assets/listPageState.ts']) {
     assert.ok(fs.existsSync(path.join(lists, relative)));
   }
   assert.ok(fs.existsSync(path.join(root, managed, 'skills/bifang-ui-visual-design/SKILL.md')));

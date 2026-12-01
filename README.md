@@ -6,7 +6,6 @@
 - [源码仓库的 Git 工作方式](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md#源码仓库的-git-工作方式)
 - [角色与流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md)
 - [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)
-- [提取范围与对应关系](https://github.com/BFTools3666/bifang-harness/blob/main/MIGRATION.md)
 
 ## 远端能力包
 
@@ -73,7 +72,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 - 共用 UI 包括主题与控件规范、数据网格，以及关于页与赞助页可复用的双语文案和本地品牌素材。适配器按需加载 `ui.foundation` 和 `ui.brand-support`。
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
 - Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
-- React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 提供 Mantine 列表实现与验证资料。交付时由 Harness 调用所选端的原生打包命令。
+- Mantine 列表页模板、列表状态纯函数和契约测试统一由共用 React 包的 `react.list-page` 提供；React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 加载它，并补充各端的路由、数据接线与设计约束。交付时由 Harness 调用所选端的原生打包命令。
 - 独立 Rust CLI 和 stdio MCP 目前暂停加载，[deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) 仅保留其能力包清单与说明，不含 Skill 源码。
 
 ## 查看、选择和加载
@@ -343,6 +342,20 @@ node scripts/harness.mjs upgrade --root /path/to/existing_project --adopt --appl
 node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view --format markdown
 node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.list-view --apply '<用户确认的 Plan 摘要>'
 ```
+
+既有项目按以下事实映射到能力选择，其他桌面选项以 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 复核：
+
+| 项目事实 | 能力选择 |
+| --- | --- |
+| Cargo `interfaces` 包含 `cli` 或 `mcp` | 对应适配器已暂停加载 |
+| Cargo `interfaces` 包含 `gui`，框架为 Tauri 或未声明 | `tauri.adapter`，加已启用的桌面选项 |
+| Cargo `interfaces` 为顶层 `nsh` | 按 `nsh-targets` 选 `nsh.desktop`、`nsh.mobile`、`nsh.web`、`nsh.tui` |
+| 桌面 profile 中的 `single_instance`、`deep_link` | 选择对应宿主的 `.single-instance`、`.deep-link` |
+| Vite React Web 成员 | `react-web.adapter` |
+| Plasmo Extension 成员 | `plasmo-extension.adapter` |
+| Go/Gin 服务成员 | `go-server.adapter` |
+
+Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 元数据统一使用根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`；仍用旧表名的项目，`upgrade` 先单独给出表名改写 Plan，确认应用后再预览受管层更新，`self-update` 遇到这类成员会停下并提示。锁定旧版能力包的成员先 `packs sync` 再预览 `upgrade`；`react-web.http-service` 等旧能力 ID 在已有选择中解析为对应的 `react.*` 能力。
 
 `--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
 

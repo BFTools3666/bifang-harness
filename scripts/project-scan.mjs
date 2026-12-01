@@ -87,7 +87,7 @@ function* directories(root, nested) {
 
 // These fields provide hints. The adapter remains authoritative for Cargo and desktop configuration.
 function cargoFacts(contents = '') {
-  const fields = contents.match(/^\[workspace\.metadata\.agent-first-harness\][ \t]*\r?\n([\s\S]*?)(?=^\s*\[|$(?![\s\S]))/mu)?.[1] ?? '';
+  const fields = contents.match(/^\[workspace\.metadata\.bifang-harness\][ \t]*\r?\n([\s\S]*?)(?=^\s*\[|$(?![\s\S]))/mu)?.[1] ?? '';
   const fieldsWithoutComments = fields.replace(/#[^\r\n]*/gu, '');
   const list = key => {
     const body = new RegExp('^' + key + '\\s*=\\s*\\[([^\\]]*)\\]', 'mu').exec(fieldsWithoutComments)?.[1] ?? '';

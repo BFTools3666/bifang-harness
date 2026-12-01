@@ -18,8 +18,9 @@ import { loadProjectDetectors, scanProject } from './project-scan.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt } from './workspace-layout.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration } from './workspace-migration.mjs';
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
-import { dependencyReferences, inspectFramework, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
-import { applyRustCore, frameworkCoreReports, planRustCore } from './workspace-rust-core.mjs';
+import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
+import { frameworkCoreReports } from './workspace-rust-core.mjs';
+import { applyCargoMetadataMigration, planCargoMetadataMigration } from './cargo-metadata-migration.mjs';
 
 const creationPath = '.harness/creation.json';
 
@@ -191,11 +192,22 @@ export async function prepareProject({ catalog, chosen, values, harnessRoot }, w
   return { root, plan, identity, platformScopes, purpose, requirements, resources, initializers, bundle, roles: catalog.roles, preview };
 }
 
-function generatedRustCore(root, plan, id) {
+// rust.core owns the Cargo rewrite; Harness supplies the same path, hash and library evidence as the framework migration.
+// The move is opportunistic: a rust.core without the script keeps the Core in the member, as an edited Core does.
+async function generatedRustCore(root, plan, id) {
   const selected = plan.steps.find(step => step.id === 'rust.core');
   if (!selected || !id) return null;
-  const seed = path.join(path.dirname(selected.skill), 'assets/core-workspace/example_tool_core/src/lib.rs');
-  return fs.existsSync(seed) ? planRustCore(root, id, seed) : null;
+  if (!fs.lstatSync(path.join(path.dirname(selected.skill), 'scripts/framework-core.mjs'), { throwIfNoEntry: false })?.isFile()) {
+    return null;
+  }
+  const { planFrameworkCore, applyFrameworkCore } = await importCapabilityScript(plan.steps, 'rust.core',
+    'scripts/framework-core.mjs', '缺少 rust.core 能力');
+  const host = { ordinaryPath, sha256, librarySnapshot, frameworkDirectory };
+  const core = planFrameworkCore({ root, projectId: id, ...host });
+  if (!core) return null;
+  return Object.defineProperty(core, 'apply', {
+    value: (project, workspace, undo, staging) => applyFrameworkCore({ root: project, workspace, core, undo, staging, ...host }),
+  });
 }
 
 function promoteAdapterFiles(directory, member) {
@@ -235,8 +247,8 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     }
     initialized.push({ capability: step.id, ...result });
   }
-  const core = workspace && generatedRustCore(directory, plan, adapterLayout?.projectId ?? identity.projectId);
-  if (core) applyRustCore(directory, workspace, core, []);
+  const core = workspace && await generatedRustCore(directory, plan, adapterLayout?.projectId ?? identity.projectId);
+  if (core) core.apply(directory, workspace, []);
   const { adapters: verified } = await installLayer(directory, bundle, null,
     layer => verifyInstallation(directory, layer, plan, roles));
   const projectChecks = workspace
@@ -337,6 +349,12 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     if (values.apply !== undefined) throw new Error(issue);
     return { status: 'needs-review', workflow: 'upgrade', action: 'upgrade', root, scan: scanProject(root), issues: [issue] };
   }
+  // The renamed Cargo table is migrated on its own, confirmed Plan before any capability upgrade reads it.
+  const cargoMetadata = planCargoMetadataMigration(root);
+  if (cargoMetadata) {
+    if (values.apply === undefined) return { status: 'preview', ...cargoMetadata.preview };
+    return applyCargoMetadataMigration(root, cargoMetadata, values.apply);
+  }
   const parent = parentWorkspace(root);
   const current = readLayer(root);
   if (!current && !values.adopt) {
@@ -393,7 +411,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const created = projectStatePath(root, 'creation.json');
   const projectId = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile() ? readCreation(root).project?.projectId : undefined;
   const core = !values['framework-plan'] && typeof projectId === 'string' && /^[a-z][a-z0-9_]*$/u.test(projectId)
-    ? generatedRustCore(root, plan, projectId) : null;
+    ? await generatedRustCore(root, plan, projectId) : null;
   if (core && parent && fs.lstatSync(ordinaryPath(parent.root, core.to), { throwIfNoEntry: false })) {
     throw new Error('framework 库目录已存在：' + core.to);
   }
@@ -445,7 +463,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   };
   const verification = await applyWorkspaceMigration(migration, plannedFramework, recheckSource, async (project, workspaceRoot, staging, undo) => {
     applyFrameworkChanges(project, workspaceRoot, changes, staging, undo);
-    if (core) applyRustCore(project, workspaceRoot, core, undo, staging);
+    if (core) core.apply(project, workspaceRoot, undo, staging);
     const report = requireFrameworkPaths(inspectFramework(project, workspaceRoot, { snapshot: true }));
     const stagedScan = digest(scanAt(project));
     const recheck = () => {

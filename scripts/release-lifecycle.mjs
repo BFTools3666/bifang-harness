@@ -8,12 +8,11 @@ import { checkProject } from './project-lifecycle.mjs';
 import { releaseGateConfiguration, releaseGateResults, testProjectUnits } from './project-gates.mjs';
 import { planVersionEdits, readNextVersion, readProjectVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
-import { createReleaseRecordArchive } from './release-record-archive.mjs';
 import { planSelection } from './selection.mjs';
 import { releaseStages, spawnStage, stageEnvironment } from './stage-runner.mjs';
 import { readReleaseRequest, requireShipTarget } from './workflow-forms.mjs';
 import { gitDriver, workspaceGitDriver } from './git-capability.mjs';
-import { checkProjectFramework, monorepoMember } from './workspace-layout.mjs';
+import { checkProjectFramework, monorepoMember, parentWorkspace } from './workspace-layout.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
 import { readWorkspace, resolveWorkspaceProjects } from './workspace-runner.mjs';
 
@@ -131,13 +130,13 @@ async function releaseWorkflow(catalog) {
     digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
     readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion, readNextVersion, planVersionEdits,
     readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration, releaseGateResults,
-    spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector, applyPackage, createReleaseRecordArchive,
+    spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector, applyPackage, parentWorkspace,
   });
 }
 
 export async function prepareRelease(input) {
   const workflow = await releaseWorkflow(input.catalog);
-  if (!workflow.archivesRecords) throw new Error('新发布需要支持工程记录归档的 release.workflow，请先预览并应用成员 upgrade');
+  if (!workflow.ownsRecordArchive) throw new Error('新发布需要自带工程记录归档的 release.workflow，请先预览并应用成员 upgrade');
   if (!workflow.derivesVersion) throw new Error('新发布需要支持按变更计算版本的 release.workflow，请先预览并应用成员 upgrade');
   return workflow.prepareRelease(input);
 }

@@ -87,6 +87,7 @@
 | `react.access-control` | [前端访问控制](https://github.com/BFTools3666/bifang-skills-for-react/blob/main/.agents/skills/web-implement-access-control/SKILL.md) | 实施 | `react.api-contract` | — | — | — |
 | `react.write-recovery` | [前端写操作恢复](https://github.com/BFTools3666/bifang-skills-for-react/blob/main/.agents/skills/web-implement-write-recovery/SKILL.md) | 实施 | `react.api-contract` | — | — | — |
 | `react.event-stream` | [前端事件流](https://github.com/BFTools3666/bifang-skills-for-react/blob/main/.agents/skills/web-implement-event-stream/SKILL.md) | 实施 | `react.api-contract` | — | — | — |
+| `react.list-page` | [共用 React 列表页模板](https://github.com/BFTools3666/bifang-skills-for-react/blob/main/.agents/skills/bifang-react-list-page/SKILL.md) | 实施 | `react.foundation` | — | — | — |
 | `react.browser-storage` | [React 应用与浏览器存储](https://github.com/BFTools3666/bifang-skills-for-react/blob/main/.agents/skills/web-implement-browser-storage/SKILL.md) | 实施 | `react.foundation` | — | — | — |
 
 ## [React Web](https://github.com/BFTools3666/bifang-skills-for-react-web)
@@ -95,7 +96,7 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `react-web.adapter` | [React Web 项目适配器](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-react-web-app/SKILL.md) · [创建表单](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-react-web-app/references/creation-form.json) | 实施 | `ui.identity`、`react.foundation` | `react-web.build` | — | — |
 | `react-web.identity-session` | [React Web 身份认证接入](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/react-web-identity-session/SKILL.md) | 实施 | `react-web.adapter`、`react.auth-session` | — | — | — |
-| `react-web.list-view` | [React Web 列表与表格](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-list-view/SKILL.md) | 实施 | `react-web.adapter`、`react.api-contract`、`ui.foundation` | — | — | — |
+| `react-web.list-view` | [React Web 列表与表格](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/web-implement-list-view/SKILL.md) | 实施 | `react-web.adapter`、`react.api-contract`、`react.list-page`、`ui.foundation` | — | — | — |
 | `react-web.build` | [构建 Vite Web 静态制品](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-react-web/blob/main/.agents/skills/bifang-build-react-web/references/package-form.json) | 交付 | `react-web.adapter` | — | — | — |
 
 ## [产品发布与交付流程](https://github.com/BFTools3666/bifang-skills-for-release)
@@ -139,7 +140,7 @@
 | `tauri.support-surfaces` | [标题、侧栏、设置与本地支持界面](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-prepare-gui-support-surfaces/SKILL.md) | 实施 | `tauri.adapter`、`ui.brand-support` | — | — | — |
 | `tauri.about` | [关于页与离线更新日志](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-about/SKILL.md) | 实施 | `tauri.support-surfaces` | — | — | — |
 | `tauri.sponsor` | [本地赞助页与媒体](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/bifang-tauri-sponsor/SKILL.md) | 实施 | `tauri.support-surfaces` | — | — | — |
-| `tauri.list-view` | [Tauri Mantine 列表与表格](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-implement-list-view/SKILL.md) | 实施 | `tauri.adapter` | — | — | — |
+| `tauri.list-view` | [Tauri Mantine 列表与表格](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-implement-list-view/SKILL.md) | 实施 | `tauri.adapter`、`react.list-page` | — | — | — |
 | `tauri.i18n` | [React 与 Rust 用户文案国际化](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-extract-i18n-strings/SKILL.md) | 实施 | `tauri.adapter`、`react.i18n` | — | — | — |
 | `tauri.verify` | [Tauri 桌面接线与真实启动验证](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-test-gui-initialization-e2e/SKILL.md) | 验证 | `tauri.adapter` | — | — | — |
 | `tauri.package` | [Tauri 本机安装包](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-build-tauri-local-install/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-tauri/blob/main/.agents/skills/desktop-build-tauri-local-install/references/package-form.json) | 交付 | `tauri.adapter` | — | — | — |

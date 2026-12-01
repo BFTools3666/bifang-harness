@@ -62,7 +62,7 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', async t
   assert.match(read(root, 'docs/GUI_APP_PROFILE.md'), /^system_tray: disabled$/mu);
 
   const cargoMetadata = JSON.parse(execute('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1'], root));
-  const facts = cargoMetadata.metadata['agent-first-harness'];
+  const facts = cargoMetadata.metadata['bifang-harness'];
   assert.deepEqual(facts.interfaces, ['nsh']);
   assert.deepEqual(facts['nsh-targets'], result.nshTargets);
   assert.ok(cargoMetadata.packages.some(pkg => pkg.name === 'example_tool_nsh'));

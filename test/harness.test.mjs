@@ -652,7 +652,7 @@ test('Git, version and release load from independent directories without an adap
   const release = harness('load', '--packs-dir', root, '--select', 'release.workflow').steps.at(-1);
   assert.equal(release.id, 'release.workflow');
   assert.deepEqual(release.resources.map(item => item.url).sort(),
-    ['scripts/release-forms.mjs', 'scripts/release-notes.mjs', 'scripts/release-workflow.mjs']);
+    ['scripts/release-forms.mjs', 'scripts/release-notes.mjs', 'scripts/release-records.mjs', 'scripts/release-workflow.mjs']);
   for (const id of ['workflow.version', 'cli.adapter', 'cli.package', 'mcp.adapter']) {
     const excluded = invoke(engine, ['plan', '--packs-dir', root, '--select', id]);
     assert.notEqual(excluded.status, 0);
@@ -842,7 +842,7 @@ test('owned Skill references use materialized remote or local pack targets', () 
     check(path.join(root, 'README.md'), root);
     inspect(path.join(root, '.agents', 'skills'), root);
   }
-  for (const file of ['AGENTS.md', 'CAPABILITIES.md', 'MIGRATION.md', 'WORKFLOWS.md']) check(path.join(harnessRoot, file), harnessRoot);
+  for (const file of ['AGENTS.md', 'CAPABILITIES.md', 'WORKFLOWS.md']) check(path.join(harnessRoot, file), harnessRoot);
   assert.deepEqual(invalid, []);
 });
 

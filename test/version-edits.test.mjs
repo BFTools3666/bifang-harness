@@ -64,7 +64,7 @@ for (const adapter of ['tauri', 'nsh']) {
     const paths = ['ledger_core', 'ledger_gui', 'utility'];
     write('Cargo.toml', ['[workspace]', 'resolver = "2"', 'members = ' + JSON.stringify(paths), '',
       '[workspace.package]', 'version = "' + oldVersion + '" # product', '',
-      '[workspace.metadata.agent-first-harness]', 'project-id = "ledger"', 'interfaces = ["gui"]',
+      '[workspace.metadata.bifang-harness]', 'project-id = "ledger"', 'interfaces = ["gui"]',
       'target-platforms = ["macos"]', 'version-mirrors = ' + JSON.stringify(mirrors), ''].join('\n'));
     for (const name of paths) {
       const version = name === 'ledger_gui' ? 'version = "' + oldVersion + '"' : 'version.workspace = true';
