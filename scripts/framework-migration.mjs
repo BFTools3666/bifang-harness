@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
-import { ordinaryPath, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { ordinaryPath, projectStatePath, relativeInside, sha256 } from './lifecycle-io.mjs';
 import { frameworkDirectory, librarySnapshot } from './workspace-framework.mjs';
 
 function projectFile(root, relative) {
@@ -11,7 +11,7 @@ function projectFile(root, relative) {
     /^\.harness\/(?:bifang(?:\/|$)|\.bifang|release-context\.json$)/u.test(relative)) {
     throw new Error('迁移文件应为项目内普通相对路径：' + relative);
   }
-  return ordinaryPath(root, relative);
+  return relative === '.harness/stages.json' ? projectStatePath(root, 'stages.json') : ordinaryPath(root, relative);
 }
 
 export function frameworkChanges(root, workspace, filename, defaults = {}) {

@@ -1,11 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pinSourceLinks, readJson, readSkill, sourceReference } from './catalog.mjs';
-import { digest, fileRecords, jsonBytes, ordinaryPath, readEntry, walk, writeTree } from './lifecycle-io.mjs';
+import { digest, fileRecords, jsonBytes, ordinaryPath, projectStatePath, readEntry, walk, writeTree } from './lifecycle-io.mjs';
 import { stageRunnerName } from './stage-runner.mjs';
 
 export const layerPath = '.harness/bifang';
-const writeLockPath = '.harness/.bifang-write-lock';
+const writeLock = '.bifang-write-lock';
 const lockName = 'inventory.json';
 const exclude = /(?:^|\/)(?:\.DS_Store|vendor)(?:\/|$)/u;
 const contentDir = step => path.dirname(step.skill);
@@ -116,7 +116,7 @@ export function buildLayer(plan, catalog, harnessRoot, cache = uncached) {
     '| 能力 | 已安装 Skill | 来源 |', '| --- | --- | --- |', ...plan.steps.map(row)];
   files.set('SKILLS.md', { bytes: Buffer.from(lines.join('\n') + '\n') });
   files.set('WORKFLOWS.md', readEntry(workflow, content(workflow, 'WORKFLOWS.md', map, catalog, cache)));
-  files.set(stageRunnerName, readEntry(path.join(harnessRoot, 'scripts', stageRunnerName)));
+  for (const file of [stageRunnerName, 'lifecycle-io.mjs']) files.set(file, readEntry(path.join(harnessRoot, 'scripts', file)));
   const selection = { schemaVersion: 1, selected: plan.selected };
   files.set('capabilities.json', { bytes: jsonBytes(selection) });
   const usedPacks = new Set(plan.steps.map(step => step.pack));
@@ -129,7 +129,7 @@ export function buildLayer(plan, catalog, harnessRoot, cache = uncached) {
 }
 
 function readLayerContents(project) {
-  const directory = ordinaryPath(project, layerPath);
+  const directory = projectStatePath(project, 'bifang');
   const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (!entry) return null;
   if (!entry.isDirectory()) throw new Error('受管层应为项目内目录');
@@ -147,7 +147,7 @@ function readLayerContents(project) {
 }
 
 export function readLayer(project) {
-  const lock = ordinaryPath(project, writeLockPath);
+  const lock = projectStatePath(project, writeLock);
   if (fs.lstatSync(lock, { throwIfNoEntry: false })) throw new Error('工程层正在安装或验证：' + lock);
   return readLayerContents(project);
 }
@@ -167,7 +167,7 @@ export function diffFiles(before, after) {
 }
 
 export function checkInstalledSkills(project, layer, plan, roles) {
-  const directory = ordinaryPath(project, layerPath);
+  const directory = projectStatePath(project, 'bifang');
   const selection = readJson(ordinaryPath(directory, 'capabilities.json'));
   const active = plan.steps.map(step => step.id);
   if (digest(selection) !== digest(layer.selection) ||
@@ -195,9 +195,9 @@ export function checkInstalledSkills(project, layer, plan, roles) {
 }
 
 export async function installLayer(project, bundle, expected, verify, recheck) {
-  const target = ordinaryPath(project, layerPath);
+  const target = projectStatePath(project, 'bifang');
   const directory = fs.mkdirSync(path.dirname(target), { recursive: true });
-  const lock = ordinaryPath(project, writeLockPath);
+  const lock = projectStatePath(project, writeLock);
   fs.mkdirSync(lock);
   const staged = path.join(lock, 'next');
   const backup = path.join(lock, 'prior');

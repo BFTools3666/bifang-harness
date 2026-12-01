@@ -1,8 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, assertIds } from './catalog.mjs';
-import { byCodeUnit, hook, sha256 } from './lifecycle-io.mjs';
-import { stageConfigPath } from './stage-runner.mjs';
+import { byCodeUnit, hook, projectStatePath, sha256 } from './lifecycle-io.mjs';
 
 const ignored = new Set([
   'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage', 'out',
@@ -24,10 +23,14 @@ const manifestNames = new Set([...projectManifests, ...locks.keys()]);
 
 export const projectRootMarkers = [...projectManifests, ...tauriConfigs.map(name => 'src-tauri/' + name)];
 
-function projectFiles(root) {
+function projectFiles(root, stageRelative) {
   const evidence = new Map();
   const warnings = [];
   function file(relative) {
+    if (relative === stageRelative) {
+      const stage = path.resolve(root, stageRelative);
+      return fs.lstatSync(stage, { throwIfNoEntry: false })?.isFile() ? stage : null;
+    }
     let current = root;
     if (typeof relative !== 'string' || /[\\:\u0000-\u001f]/u.test(relative)) return null;
     const segments = relative.split('/');
@@ -126,7 +129,8 @@ export async function loadProjectDetectors(catalog) {
 }
 
 export function scanProject(root, detectors = new Map()) {
-  const files = projectFiles(root);
+  const stageRelative = path.relative(root, projectStatePath(root, 'stages.json')).split(path.sep).join('/');
+  const files = projectFiles(root, stageRelative);
   const projects = [];
   const nested = [];
   const absorbed = new Set();
@@ -135,11 +139,11 @@ export function scanProject(root, detectors = new Map()) {
     files.mark('.harness/run-workspace.mjs')
     ? workspace.projects.map(project => project?.directory).filter(directory => typeof directory === 'string') : null;
   const facts = cargoFacts(files.readText('Cargo.toml') ?? '');
-  const configuredStages = files.readJson(stageConfigPath);
+  const configuredStages = files.readJson(stageRelative);
   const unitCapabilities = configuredStages?.schemaVersion === 1 && Array.isArray(configuredStages.test?.unit)
     ? configuredStages.test.unit.filter(item => typeof item?.capability === 'string').map(item => item.capability) : [];
-  const supportedStages = files.evidence.has(stageConfigPath)
-    ? { source: stageConfigPath, unitCapabilities } : null;
+  const supportedStages = files.evidence.has(stageRelative)
+    ? { source: stageRelative, unitCapabilities } : null;
   const managers = new Map();
   let hasProjectFiles = false;
 

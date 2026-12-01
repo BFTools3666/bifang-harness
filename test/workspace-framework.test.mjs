@@ -9,6 +9,7 @@ import { applyFrameworkChanges, frameworkChanges } from '../scripts/framework-mi
 import { writeTree } from '../scripts/lifecycle-io.mjs';
 import { scanProject } from '../scripts/project-scan.mjs';
 import { workspaceFiles, workspaceLock } from '../scripts/workspace-layout.mjs';
+import { frameworkCoreReports } from '../scripts/workspace-rust-core.mjs';
 import { inspectFramework } from '../scripts/workspace-framework.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration } from '../scripts/workspace-migration.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
@@ -333,4 +334,56 @@ test('release binds a framework library fingerprint and ship detects source drif
   assert.deepEqual(run(root, 'ship').framework, next.release.framework);
   write(workspace, 'framework/shared/index.js', 'export const total = 44;\n');
   fails(root, /framework 源码与发布版本不一致/u, 'ship');
+});
+
+test('a flat Rust app routes tests to its directly referenced framework core', t => {
+  const workspace = fixture(t);
+  const member = path.join(workspace, 'portal');
+  write(member, 'Cargo.toml', '[package]\nname = "portal"\n[dependencies]\nportal_core = {path="../framework/business"}\n');
+  write(workspace, 'framework/business/Cargo.toml', '[package]\nname = "portal_core"\nversion = "1.0.0"\n');
+  const [report] = frameworkCoreReports([{ rustCore: 'portal_core' }], inspectFramework(member, workspace));
+  assert.equal(report.frameworkCore, '../framework/business/Cargo.toml');
+});
+
+test('an external Rust member snapshots the version inherited from its Cargo workspace', t => {
+  const directory = fixture(t);
+  const workspace = path.join(directory, 'product');
+  const app = path.join(workspace, 'mobile');
+  const core = path.join(workspace, 'framework/core');
+  const rootManifest = version => '[workspace]\nmembers = ["../framework/core"]\n[workspace.package]\nversion = "' + version +
+    '"\n[dependencies]\ncore = { path = "../framework/core" }\n';
+  write(app, 'Cargo.toml', rootManifest('1.3.2'));
+  const memberManifest = owner => '[package]\nname = "core"\nversion.workspace = true\nworkspace = "' + owner + '"\n';
+  write(core, 'Cargo.toml', memberManifest('../../mobile'));
+  for (const snapshot of [false, true]) {
+    const result = inspectFramework(app, workspace, { snapshot });
+    assert.deepEqual(result.issues, []);
+    assert.deepEqual(result.libraries[0].manifests, [{ kind: 'rust', name: 'core', version: '1.3.2' }]);
+  }
+  write(app, 'Cargo.toml', rootManifest('1.3.3'));
+  assert.equal(inspectFramework(app, workspace, { snapshot: true }).libraries[0].manifests[0].version, '1.3.3');
+  write(directory, 'outside/Cargo.toml', '[workspace.package]\nversion = "9.9.9"\n');
+  write(core, 'Cargo.toml', memberManifest('../../../outside'));
+  assert.throws(() => inspectFramework(app, workspace, { snapshot: true }), /当前 Workspace/u);
+  if (process.platform !== 'win32') {
+    fs.symlinkSync(path.join(directory, 'outside'), path.join(workspace, 'alias'), 'dir');
+    write(core, 'Cargo.toml', memberManifest('../../alias'));
+    assert.throws(() => inspectFramework(app, workspace, { snapshot: true }), /符号链接/u);
+  }
+});
+
+test('registered members skip generated NSH manifests and still check release sources', t => {
+  const workspace = fixture(t);
+  const member = path.join(workspace, 'product');
+  const manifests = ['.nsh/rust/Cargo.toml', '.workspace-assets/package.json',
+    'app/.nsh/rust/Cargo.toml', 'src/release/Cargo.toml'];
+  for (const file of manifests) {
+    write(member, file, file.endsWith('Cargo.toml')
+      ? '[dependencies]\nlocal = { path = "/old-checkout/crate" }\n'
+      : { dependencies: { local: 'file:/old-checkout/crate' } });
+  }
+  write(workspace, 'workspace.json', { projects: [{ directory: 'product' }] });
+  assert.deepEqual(inspectFramework(member, workspace).issues.map(issue => issue.file), ['src/release/Cargo.toml']);
+  write(workspace, 'workspace.json', { projects: [] });
+  assert.deepEqual(inspectFramework(member, workspace).issues.map(issue => issue.file).sort(), manifests.sort());
 });

@@ -3,8 +3,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertIds, readJson } from './catalog.mjs';
 import { planSelection } from './selection.mjs';
-import { buildLayer, checkInstalledSkills, diffFiles, installLayer, layerPath, readLayer } from './managed-layer.mjs';
-import { digest, hook, importCapabilityScript, jsonBytes, ordinaryPath, projectRoot, relativeInside, sha256, skillResourceFor,
+import { buildLayer, checkInstalledSkills, diffFiles, installLayer, readLayer } from './managed-layer.mjs';
+import { digest, hook, importCapabilityScript, jsonBytes, ordinaryPath, projectRoot, projectStatePath, relativeInside, sha256, skillResourceFor,
   writeTree } from './lifecycle-io.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
@@ -53,7 +53,8 @@ function checkManagedProjectScripts(root, reports) {
   for (const { member } of reports) {
     if (typeof member === 'string' && member) manifests.add(path.join(member, 'package.json'));
   }
-  const managed = path.join(root, layerPath);
+  const managed = projectStatePath(root, 'bifang');
+  const oldManaged = path.join(root, '.harness/bifang');
   const verified = [];
   for (const relative of manifests) {
     const manifest = ordinaryPath(root, relative);
@@ -64,8 +65,11 @@ function checkManagedProjectScripts(root, reports) {
       const match = /^\s*node\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/u.exec(command);
       if (!match) continue;
       const entry = path.resolve(path.dirname(manifest), match[1] ?? match[2] ?? match[3]);
+      if (managed !== oldManaged && relativeInside(oldManaged, entry)) {
+        throw new Error(relative + ' 的 ' + name + ' 仍引用旧成员受管层，请更新脚本：' + entry);
+      }
       if (!relativeInside(managed, entry)) continue;
-      const file = ordinaryPath(root, path.relative(root, entry));
+      const file = ordinaryPath(managed, path.relative(managed, entry));
       if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
         throw new Error(relative + ' 的 ' + name + ' 指向缺失的受管脚本：' + path.relative(root, file));
       }
@@ -255,7 +259,7 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
 function stageEdits(root, scan, checks, core) {
   const afterCore = defaultStageConfiguration(core
     ? checks.map(report => ({ ...report, frameworkCore: '../' + core.to + '/Cargo.toml' })) : checks);
-  const file = ordinaryPath(root, stageConfigPath);
+  const file = projectStatePath(root, 'stages.json');
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
     if (!core) return [];
     const config = readJson(file);
@@ -386,7 +390,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     'scripts/repository.mjs', '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
   const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified);
   const migratedRoot = migration.summary.projectRoot;
-  const created = path.join(root, creationPath);
+  const created = projectStatePath(root, 'creation.json');
   const projectId = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile() ? readCreation(root).project?.projectId : undefined;
   const core = !values['framework-plan'] && typeof projectId === 'string' && /^[a-z][a-z0-9_]*$/u.test(projectId)
     ? generatedRustCore(root, plan, projectId) : null;
@@ -427,7 +431,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     migration: migration.summary, framework: plannedFramework,
     selection: plan.selected, addedCapabilities: plan.selected.filter(id => !selected.includes(id)),
     ...(removedCapabilities.length ? { removedCapabilities } : {}),
-    writeRoot: layerPath, operations, verified,
+    writeRoot: path.relative(root, projectStatePath(root, 'bifang')).split(path.sep).join('/'), operations, verified,
     ...(packUpdates ? { packSources: bundle.lock.packSources, packUpdates } : {}) };
   const expected = digest(preview);
   if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
@@ -482,5 +486,5 @@ export async function testProject(input) {
 }
 
 export function readCreation(root) {
-  return readJson(ordinaryPath(root, creationPath));
+  return readJson(projectStatePath(root, 'creation.json'));
 }

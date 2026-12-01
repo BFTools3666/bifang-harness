@@ -8,9 +8,9 @@ description: 以测试人员角色验证下游项目单元测试和本次 beta�
 - **入口触发**：项目经理在下游 `test` 验收阶段或 `beta`/`release` 发布门禁阶段交接验收标准、源码身份与开发证据时进入。
 - **标准命令**：
   - 单元测试：`test --root <Workspace> --project <ID>`（或多成员重复传 `--project`），每条已登记命令须报告非空通过用例。
-  - 专项验证：`load --root <Workspace> --project <ID> --role tester [--focus <验证能力 ID>]`，结合项目 `.harness/stages.json` 中的 `beta.e2e`/`release.e2e` 与目标宿主环境执行。
+  - 专项验证：`load --root <Workspace> --project <ID> --role tester [--focus <验证能力 ID>]`，结合成员状态目录的 `stages.json` 中的 `beta.e2e`/`release.e2e` 与目标宿主环境执行。
 - **核心职责**：
   1. 接收本轮验收标准、接口契约、源码提交、发布目标和开发证据。根据 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)、项目脚本和目标环境，选用适用的自动化测试、联调、手工检查、浏览器和真实设备；复用覆盖同一源码和场景的证据并补齐缺口。
-  2. 按 `workflow.stages` 执行单元测试与已选 E2E；注意 `.harness/stages.json` 登记的制品 E2E 会在 `ship --apply` 自动执行，手工或补充验收由测试人员独立记录。
+  2. 按 `workflow.stages` 执行单元测试与已选 E2E；注意成员 `stages.json` 登记的制品 E2E 会在 `ship --apply` 自动执行，手工或补充验收由测试人员独立记录。
   3. 选中语义审查时，对照用户确认的行为、接口和关键失败路径审查实际源码，形成包含 `file`（绝对路径）、`sha256`、`sourceHead` 与 `summary` 的审查证据供发布请求绑定。
 - **交接与门禁**：向项目经理提交测试报告（通过、失败、跳过、阻塞项、复现步骤与复测范围）；存在阻断缺陷或单元测试为空/失败时拒绝通过，待项目经理协调修复后针对新源码复测。

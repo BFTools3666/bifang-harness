@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { constants } from 'node:os';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { memberStateRelative, ordinaryPath, projectStateDirectory } from './lifecycle-io.mjs';
 import { spawnStage, stageRunnerName } from './stage-runner.mjs';
 import { inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 
@@ -67,6 +68,9 @@ export function validateWorkspace(manifest) {
         !text(project.name) || !text(project.purpose) || !Array.isArray(project.technologies) ||
         !project.technologies.every(text) || !Array.isArray(project.development)) {
       throw new Error(workspaceManifest + ' 中的项目条目无效或重复：' + project?.id);
+    }
+    if (project.stateDirectory !== undefined && (manifest.repository !== 'monorepo' || project.stateDirectory !== memberStateRelative(project.id))) {
+      throw new Error('无效的成员 stateDirectory：' + project.id);
     }
     ids.add(project.id);
     directories.add(directory);
@@ -145,12 +149,14 @@ function run(root, [mode, id, route, ...extra]) {
   if (!project) throw new Error('未登记子项目：' + id);
   requireFrameworkPaths(inspectFramework(workingDirectory(root, project, { cwd: '.' }), root));
   if (mode === 'test') {
-    const directory = workingDirectory(root, project, { cwd: '.harness/bifang' });
-    const entry = path.join(directory, stageRunnerName);
+    const member = workingDirectory(root, project, { cwd: '.' });
+    const state = projectStateDirectory(member);
+    const entry = state === path.join(member, '.harness')
+      ? ordinaryPath(state, 'bifang/' + stageRunnerName) : ordinaryPath(root, '.harness/' + stageRunnerName);
     if (!fs.lstatSync(entry, { throwIfNoEntry: false })?.isFile()) {
       throw new Error('子项目缺少 test 入口：' + entry);
     }
-    return launch(path.resolve(directory, '../..'), { command: process.execPath, args: [entry] }, 'test');
+    return launch(member, { command: process.execPath, args: [entry, member] }, 'test');
   }
   const entry = route === undefined && project.development.length === 1
     ? project.development[0] : project.development.find(item => item.id === route);

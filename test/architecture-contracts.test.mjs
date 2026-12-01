@@ -147,7 +147,7 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   assert.deepEqual(notes.fields.map(f => f.id), ['featureOptimizations', 'bugFixes']);
   assert.equal(release.fields.find(f => f.id === 'after').actionField, 'action');
 
-  // Create a workspace with react-web + optional list-view, then verify form guard & upgrade --deselect.
+  // Create a workspace with react-web + optional list-view, then verify scope selection and upgrade --deselect.
   const ws = path.join(scratch, 'dynamic-ws');
   const request = path.join(scratch, 'ws-request.json');
   fs.writeFileSync(request, JSON.stringify({
@@ -164,9 +164,10 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   const policy = fs.readFileSync(path.join(memberDir, 'docs/AGENT_POLICY.md'), 'utf8');
   assert.doesNotMatch(policy, /superpowers|task_worktrees|parallel_worktree_subagents/u);
 
-  const missingProject = run(['form', 'release', '--root', ws]);
-  assert.equal(missingProject.status, 1);
-  assert.match(missingProject.stderr, /请用 --project 指定本轮 Workspace 成员/u);
+  const unscoped = harness('form', 'release', '--root', ws);
+  assert.deepEqual(unscoped.fields.map(field => field.id), ['projects']);
+  assert.deepEqual(unscoped.fields[0].options.map(option => option.value), ['demo_web']);
+  assert.ok(!Object.hasOwn(unscoped.fields[0], 'default'));
 
   const deselectCore = run(['upgrade', '--root', ws, '--project', 'demo_web', '--deselect', 'react-web.adapter']);
   assert.equal(deselectCore.status, 1);

@@ -30,6 +30,62 @@ export function ordinaryPath(root, relative) {
   return file;
 }
 
+// A registered Monorepo member can keep its state beside the Workspace tools.
+export function memberStateRelative(id) {
+  if (typeof id !== 'string' || !/^[a-z][a-z0-9]*(?:_[a-z0-9]+)*$/u.test(id) || id.length > 48) {
+    throw new Error('无效的 Workspace 成员 ID：' + id);
+  }
+  return '.harness/projects/' + id;
+}
+
+function monorepoProjects(workspace) {
+  const file = path.join(workspace, 'workspace.json');
+  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ||
+      !fs.lstatSync(path.join(workspace, '.harness/run-workspace.mjs'), { throwIfNoEntry: false })?.isFile()) return [];
+  const manifest = JSON.parse(fs.readFileSync(file, 'utf8'));
+  return manifest.repository === 'monorepo' && Array.isArray(manifest.projects) ? manifest.projects : [];
+}
+
+function hasMemberState(directory) {
+  return ['bifang/inventory.json', 'bifang-source.json', 'stages.json', 'creation.json', 'verification.json',
+    'release-context.json', '.bifang-write-lock'].some(name => fs.existsSync(ordinaryPath(directory, name)));
+}
+
+export function projectStateDirectory(root) {
+  const project = path.resolve(root);
+  const local = ordinaryPath(project, '.harness');
+  const parent = path.dirname(project);
+  const member = monorepoProjects(parent).find(item => item.directory === path.basename(project));
+  if (!member) return local;
+  const relative = memberStateRelative(member.id);
+  if (member.stateDirectory !== undefined && member.stateDirectory !== relative) {
+    throw new Error('成员 stateDirectory 必须是 ' + relative);
+  }
+  const shared = ordinaryPath(parent, relative);
+  const entry = fs.lstatSync(shared, { throwIfNoEntry: false });
+  if (entry && !entry.isDirectory()) throw new Error('成员状态路径应为普通目录：' + shared);
+  if (!entry && !member.stateDirectory) return local;
+  if (fs.existsSync(local)) {
+    // Checking out a legacy tag may leave an empty central directory or ignored cache files.
+    if (!member.stateDirectory && !hasMemberState(shared)) return local;
+    if (hasMemberState(local)) throw new Error('成员同时存在集中与本地状态目录：' + member.id);
+  }
+  return shared;
+}
+
+export function projectStatePath(root, name) {
+  return ordinaryPath(projectStateDirectory(root), name);
+}
+
+export function projectFromStateDirectory(directory) {
+  if (path.basename(directory) === '.harness') return path.dirname(directory);
+  const workspace = path.resolve(directory, '../../..');
+  const member = monorepoProjects(workspace).find(item => item.id === path.basename(directory));
+  if (!member || path.basename(member.directory) !== member.directory) return undefined;
+  const project = ordinaryPath(workspace, member.directory);
+  return projectStateDirectory(project) === directory ? project : undefined;
+}
+
 export function projectRoot(input, allowMissing = false) {
   if (typeof input !== 'string' || !input.trim()) throw new Error('需要 --root <项目根>');
   const resolved = path.resolve(input);

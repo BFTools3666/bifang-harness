@@ -8,11 +8,11 @@ import { canonicalCapabilityId, orderCapabilities, planSelection, readSelection 
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
 import { prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
-import { projectRoot } from './lifecycle-io.mjs';
-import { layerPath, readLayer } from './managed-layer.mjs';
+import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
+import { readLayer } from './managed-layer.mjs';
 import { openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
-import { describeForm, formStages, resolveFormPhase } from './workflow-forms.mjs';
+import { describeBatchForm, describeForm, describeProjectSelection, formStages, resolveFormPhase } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace, createWorkspaceProjects } from './workspace-lifecycle.mjs';
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { renderUpgradePlan } from './project-adoption.mjs';
@@ -21,7 +21,7 @@ import { releaseStages } from './stage-runner.mjs';
 import { monorepoMember, workspaceAt } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 import { writeWorkspaceRecord } from './workspace-records.mjs';
-import { syncWorkspaceBackend } from './workspace-backend.mjs';
+import { inspectWorkspaceBackend, syncWorkspaceBackend } from './workspace-backend.mjs';
 import { renderSelfUpdateReport, runSelfUpdate } from './self-update.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -71,7 +71,7 @@ const help = `用法
   node scripts/harness.mjs form workspace
   node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
   node scripts/harness.mjs form create [--phase <base|capabilities|details|logo|review>] [--select <id> ...]  # 独立项目
-  node scripts/harness.mjs form <release|package> --root <项目根> [--project <ID>]
+  node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
   node scripts/harness.mjs version --root <项目根> [--stage beta|release] [--expect <x.y.z>]
   node scripts/harness.mjs validate [--check-map]
   node scripts/harness.mjs <create|add> --workspace-members --root <Workspace> --request <项目 JSON> --select <能力 ID> ... [--apply]
@@ -85,7 +85,8 @@ const help = `用法
   node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--apply <摘要>]
-从 Workspace 根运行成员命令时用 --project <ID>。plan、load、discover、test、verify、packs status/sync 和 Monorepo finalize、push 可选择多个成员。
+从 Workspace 根运行发布和打包表单时，省略 --project 可查看成员多选题；已确定范围时为每个成员传入 --project <ID>。
+plan、load、discover、test、verify、packs status/sync 和 Monorepo finalize、push 可选择多个成员。
 可用 --cache-dir <目录> 指定远端检出缓存，开发联调命令接受 --packs-dir <目录>。
 `;
 
@@ -162,8 +163,9 @@ async function packsCommand([action, ...args]) {
 function managedSelectionRoot(file) {
   if (file === undefined) return undefined;
   const selection = path.resolve(file);
-  const project = path.dirname(path.dirname(path.dirname(selection)));
-  return selection === path.join(project, layerPath, 'capabilities.json') ? project : undefined;
+  const managed = path.dirname(selection);
+  if (path.basename(selection) !== 'capabilities.json' || path.basename(managed) !== 'bifang') return undefined;
+  return projectFromStateDirectory(path.dirname(managed));
 }
 
 function installedLayer(command, values) {
@@ -277,13 +279,15 @@ async function run([command, ...args]) {
     }
     const memberValues = target => ({ ...values, project: undefined, root: target.root });
     if (targets.length === 1) return runSingle(command, memberValues(targets[0]), stage);
-    if (!['plan', 'load', 'discover', 'test', 'verify'].includes(command)) throw new Error(command + ' 每次只接受一个 --project');
+    const batchForm = command === 'form' && ['release', 'package'].includes(stage);
+    if (!batchForm && !['plan', 'load', 'discover', 'test', 'verify'].includes(command)) throw new Error(command + ' 每次只接受一个 --project');
+    const backend = batchForm ? await inspectWorkspaceBackend(workspace, memberCatalogFor(values), values.project) : undefined;
     const projects = [];
     for (const target of targets) {
-      const result = JSON.parse(await runSingle(command, memberValues(target), stage));
+      const result = JSON.parse(await runSingle(command, memberValues(target), stage, backend));
       projects.push({ id: target.id, root: target.root, result });
     }
-    return json({ workspace, projects });
+    return json(batchForm ? describeBatchForm(stage, workspace, projects) : { workspace, projects });
   }
   if (isMonorepoOperation(command, values)) {
     const directory = projectRoot(values.root);
@@ -306,7 +310,7 @@ async function runMonorepoOperation(command, workspace, targets, values) {
   return json(await verificationWorkspaceSnapshot(input));
 }
 
-async function runSingle(command, values, stage) {
+async function runSingle(command, values, stage, backend) {
   const members = values['workspace-members'];
   if (command === 'create' && values['empty-workspace']) {
     const catalog = values.apply ? commandCatalog(command, values, undefined, ['git.release'], stage) : undefined;
@@ -327,17 +331,25 @@ async function runSingle(command, values, stage) {
   }
   if (values.focus && !values.selection && !values.root) throw new Error('--focus 需要 --selection 或 --root');
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
-  if (values.root !== undefined &&
-      (['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'ship'].includes(command) ||
-        (command === 'form' && ['release', 'package'].includes(stage))) &&
-      workspaceAt(projectRoot(values.root))) {
-    throw new Error('请用 --project 指定本轮 Workspace 成员');
+  const projectForm = command === 'form' && values.root !== undefined && ['release', 'package'].includes(stage);
+  if (values.root !== undefined && (projectForm ||
+      ['plan', 'load', 'discover', 'version', 'verify', 'test', 'push', 'finalize', 'release', 'ship'].includes(command))) {
+    const workspace = workspaceAt(projectRoot(values.root));
+    if (workspace) {
+      if (command === 'release' || command === 'ship') {
+        const formStage = command === 'release' ? 'release' : 'package';
+        throw new Error('请用 --project 指定本轮 Workspace 成员。范围未定时用 form ' + formStage + ' --root <Workspace> 多选项目');
+      }
+      if (!projectForm) throw new Error('请用 --project 指定本轮 Workspace 成员');
+      resolveFormPhase(stage, values);
+      if (values.selection !== undefined || values.select !== undefined) throw new Error('请用 --project 指定成员，成员能力从受管选择读取');
+      return json(describeProjectSelection(stage, workspace.root, workspace.manifest.projects));
+    }
   }
   const creationFormRoot = command === 'form' && ['create', 'add'].includes(stage) && values.root !== undefined
     ? projectRoot(expandCreationPath(values.root), stage === 'create') : undefined;
   const installed = creationFormRoot === undefined ? installedLayer(command, values)
     : stage === 'create' ? readLayer(creationFormRoot) : undefined;
-  const projectForm = command === 'form' && values.root !== undefined && ['release', 'package'].includes(stage);
   if ((command === 'version' || projectForm) && !installed) {
     throw new Error('该项目缺少受管选择');
   }
@@ -400,7 +412,7 @@ async function runSingle(command, values, stage) {
     const formRoot = installed && (creationFormRoot ??
       (values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root)));
     const workspaceRoot = stage === 'add' && creationFormRoot && workspaceAt(creationFormRoot) ? creationFormRoot : undefined;
-    return json(await describeForm(stage, plan, { phase, root: formRoot, workspaceRoot, members, catalog,
+    return json(await describeForm(stage, plan, { phase, root: formRoot, workspaceRoot, members, catalog, backend,
       catalogFor: memberCatalogFor(values) }));
   }
   if (command === 'version') {

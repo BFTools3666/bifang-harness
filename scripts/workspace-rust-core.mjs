@@ -61,7 +61,10 @@ export function applyRustCore(root, workspace, core, undo, staging) {
 export function frameworkCoreReports(reports, usage) {
   return reports.map(report => {
     if (typeof report.rustCore !== 'string') return report;
-    const external = usage.usages.find(item => item.file === report.rustCore + '/Cargo.toml');
-    return external ? { ...report, frameworkCore: '../' + external.library + '/Cargo.toml' } : report;
+    const facade = usage.usages.find(item => item.file === report.rustCore + '/Cargo.toml');
+    const library = facade?.library ?? usage.libraries.find(item =>
+      item.manifests.some(manifest => manifest.kind === 'rust' && manifest.name === report.rustCore) &&
+      usage.usages.some(entry => entry.file === 'Cargo.toml' && entry.library === item.path))?.path;
+    return library ? { ...report, frameworkCore: '../' + library + '/Cargo.toml' } : report;
   });
 }

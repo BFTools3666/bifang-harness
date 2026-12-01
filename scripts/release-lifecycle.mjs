@@ -1,6 +1,7 @@
+import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { readJson } from './catalog.mjs';
-import { digest, hook, jsonBytes, ordinaryPath, projectRoot, sha256 } from './lifecycle-io.mjs';
+import { digest, hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath, sha256 } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { checkProject } from './project-lifecycle.mjs';
 import { releaseGateConfiguration, releaseGateResults, testProjectUnits } from './project-gates.mjs';
@@ -65,12 +66,38 @@ async function loadArtifactCollector(catalog, capability) {
   return collectArtifacts;
 }
 
+// Pinned release packs use the original logical context path for filesystem and Git operations.
+export function releaseStateHost(releaseGit) {
+  const context = '.harness/release-context.json';
+  return {
+    ordinaryPath: (root, file) => file === context ? projectStatePath(root, 'release-context.json') : ordinaryPath(root, file),
+    async releaseGit(state, root, stage) {
+      const driver = await releaseGit(state, root, stage);
+      if (!state.member) return driver;
+      const logical = state.member.directory + '/' + context;
+      const actual = path.relative(state.workspace.root, projectStatePath(root, 'release-context.json')).split(path.sep).join('/');
+      if (logical === actual) return driver;
+      const physicalPaths = paths => paths.map(file => file === logical ? actual : file);
+      return {
+        ...driver,
+        commit: (paths, ...args) => driver.commit(physicalPaths(paths), ...args),
+        unstage: paths => driver.unstage(physicalPaths(paths)),
+        commitFiles(head) {
+          const files = driver.commitFiles(head);
+          if (files.includes(logical)) throw new Error('发布提交仍包含旧的成员状态路径：' + logical);
+          return files.map(file => file === actual ? logical : file);
+        },
+      };
+    },
+  };
+}
+
 async function releaseWorkflow(catalog) {
   const { createReleaseWorkflow } = await loadReleaseComponent(catalog, 'scripts/release-workflow.mjs');
   if (typeof createReleaseWorkflow !== 'function') throw new Error('release.workflow 缺少发布流程入口');
   return createReleaseWorkflow({
-    digest, jsonBytes, ordinaryPath, projectRoot, readJson, sha256,
-    readLayer, releaseProject, releaseGit, projectFramework, verifyFramework, projectChecks, readProjectVersion,
+    digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
+    readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion,
     readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration, releaseGateResults,
     spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector,
   });
@@ -147,7 +174,8 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   const changes = driver.branchChanges(remoteHead, position.head);
   const affected = new Set();
   for (const file of changes ?? []) {
-    const member = manifest.projects.find(project => file.startsWith(project.directory + '/'));
+    const member = manifest.projects.find(project => file.startsWith(project.directory + '/') ||
+      file.startsWith('.harness/projects/' + project.id + '/'));
     if (member) affected.add(member.id);
     else for (const project of manifest.projects) affected.add(project.id);
   }

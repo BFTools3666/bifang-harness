@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { byCodeUnit, digest, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { byCodeUnit, digest, ordinaryPath, relativeInside, sha256 } from './lifecycle-io.mjs';
 
 export const frameworkDirectory = 'framework';
 const ignored = new Set(['.git', '.harness', '.next', '.plasmo', 'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage']);
@@ -9,12 +9,14 @@ const configNames = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-(?:wo
 const localProtocol = /^(?:file|link|portal|(?:path|git)\+file):/iu;
 const onDisk = /^(?:\.{1,2}(?:[/\\]|$)|[/\\]|~(?:[/\\]|$)|[a-z]:)/iu;
 
-function* sourceFiles(directory, prefix = '') {
+function* sourceFiles(directory, prefix = '', member = false) {
   const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => byCodeUnit(left.name, right.name));
   for (const entry of entries) {
     if (ignored.has(entry.name) || entry.name === '.DS_Store') continue;
+    // Generated NSH manifests may contain machine-specific dependency paths.
+    if (member && entry.isDirectory() && (entry.name === '.nsh' || entry.name === '.workspace-assets')) continue;
     const relative = path.posix.join(prefix, entry.name);
-    if (entry.isDirectory()) yield* sourceFiles(path.join(directory, entry.name), relative);
+    if (entry.isDirectory()) yield* sourceFiles(path.join(directory, entry.name), relative, member);
     else if (entry.isFile() || entry.isSymbolicLink()) yield [relative, entry];
   }
 }
@@ -139,7 +141,11 @@ export function dependencyReferences(root, edits = new Map()) {
     }
   };
   const pending = new Map(edits);
-  for (const [relative, stat] of sourceFiles(root)) {
+  const manifest = path.join(path.dirname(root), 'workspace.json');
+  const projects = fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile()
+    ? JSON.parse(fs.readFileSync(manifest, 'utf8')).projects : undefined;
+  const member = Array.isArray(projects) && projects.some(project => project?.directory === path.basename(root));
+  for (const [relative, stat] of sourceFiles(root, '', member)) {
     if (!isDependencyDeclaration(relative)) continue;
     if (pending.has(relative)) {
       const content = pending.get(relative);
@@ -167,7 +173,39 @@ export function localReference(reference) {
   return { absolute: /^(?:[/~]|[a-z]:)/iu.test(resolved), path: resolved };
 }
 
-function libraryIdentity(directory) {
+const cargoPackage = /^\s*\[package\][ \t]*(?:#[^\r\n]*)?\r?\n([\s\S]*?)(?=^\s*\[|(?![\s\S]))/mu;
+const cargoWorkspacePackage = /^\s*\[workspace\.package\][ \t]*(?:#[^\r\n]*)?\r?\n([\s\S]*?)(?=^\s*\[|(?![\s\S]))/mu;
+const cargoVersion = /^[ \t]*version[ \t]*=[ \t]*(?:"([^"\r\n]+)"|'([^'\r\n]+)')[ \t]*(?:#[^\r\n]*)?$/mu;
+
+function literalCargoVersion(table) {
+  const match = cargoVersion.exec(table);
+  return match?.[1] ?? match?.[2];
+}
+
+function inheritedCargoVersion(pkg, directory, workspace) {
+  const pointer = /^[ \t]*workspace[ \t]*=[ \t]*("(?:\\.|[^"\\\r\n])*"|'[^'\r\n]*')[ \t]*(?:#[^\r\n]*)?$/mu.exec(pkg);
+  const location = pointer && quoted(pointer[1]);
+  if (location && localReference(location).absolute) throw new Error('Cargo package.workspace 必须为 Workspace 内的相对目录');
+  let owner = location ? path.resolve(directory, location) : directory;
+  while (relativeInside(workspace, owner)) {
+    // Check every path component before reading a Cargo manifest outside the library.
+    const file = ordinaryPath(workspace, path.relative(workspace, path.join(owner, 'Cargo.toml')));
+    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+      const source = fs.readFileSync(file, 'utf8');
+      const table = cargoWorkspacePackage.exec(source);
+      if (table) {
+        const version = literalCargoVersion(table[1]);
+        if (version) return version;
+      }
+      if (/^\s*\[workspace\][ \t]*(?:#[^\r\n]*)?$/mu.test(source)) break;
+    }
+    if (pointer || owner === workspace) break;
+    owner = path.dirname(owner);
+  }
+  throw new Error('无法在当前 Workspace 解析继承的 Cargo 包版本：' + directory);
+}
+
+function libraryIdentity(directory, workspace) {
   return [...manifests].flatMap(([file, kind]) => {
     const target = path.join(directory, file);
     if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isFile()) return [];
@@ -177,14 +215,15 @@ function libraryIdentity(directory) {
       return [{ kind, name, version }];
     }
     if (kind === 'go') return [{ kind, name: /^module\s+([^\r\n]+)/mu.exec(source)?.[1]?.trim() }];
-    const pkg = source.match(/^\s*\[package\][ \t]*\r?\n([\s\S]*?)(?=^\s*\[|(?![\s\S]))/mu)?.[1] ?? '';
+    const pkg = cargoPackage.exec(source)?.[1] ?? '';
+    const inherits = /^[ \t]*version(?:[ \t]*\.[ \t]*workspace[ \t]*=[ \t]*true|[ \t]*=[ \t]*\{[ \t]*workspace[ \t]*=[ \t]*true[ \t]*\})[ \t]*(?:#[^\r\n]*)?$/mu.test(pkg);
     return [{ kind, name: /^name\s*=\s*["']([^"']+)/mu.exec(pkg)?.[1],
-      version: /^version\s*=\s*["']([^"']+)/mu.exec(pkg)?.[1] }];
+      version: inherits && workspace ? inheritedCargoVersion(pkg, directory, workspace) : literalCargoVersion(pkg) }];
   });
 }
 
-export function librarySnapshot(directory, { pathDependency = false } = {}) {
-  const identities = libraryIdentity(directory);
+export function librarySnapshot(directory, { pathDependency = false, workspace } = {}) {
+  const identities = libraryIdentity(directory, workspace);
   const hasCargoManifest = identities.some(({ kind }) => kind === 'rust');
   const files = [];
   for (const [relative, stat] of sourceFiles(directory)) {
@@ -258,7 +297,7 @@ export function inspectFramework(project, workspace, { snapshot = false, readRef
       const libraryPath = frameworkDirectory + '/' + name;
       usages.push({ file, reference: entry.reference, library: libraryPath });
       if (selected.has(libraryPath)) continue;
-      const identity = snapshot ? librarySnapshot(library, { pathDependency: true }) : { manifests: libraryIdentity(library) };
+      const identity = snapshot ? librarySnapshot(library, { pathDependency: true, workspace }) : { manifests: libraryIdentity(library, workspace) };
       if (!identity.manifests.length) {
         fail('framework 库须声明 package.json、Cargo.toml 或 go.mod');
         continue;

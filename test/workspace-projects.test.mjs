@@ -542,6 +542,88 @@ test('A legacy Workspace with Han in its path can still verify existing members'
   harness('verify', '--root', legacy, '--project', 'api_server');
 });
 
+test('Workspace release and package forms select members and share one release gate answer', t => {
+  const { scratch, root, manifest, harness, cli } = fixture(t);
+  const args = workspaceMemberInputs(scratch, ['macos', 'server', 'web'],
+    ['nsh.desktop', 'go-server.adapter', 'react-web.adapter'], { purpose: undefined });
+  harness('create', '--root', root, ...args, '--apply');
+  const members = manifest().projects;
+  const ids = ['member_suite_web', 'member_suite_nsh'];
+  const scope = ids.flatMap(id => ['--project', id]);
+  const coldCache = path.join(scratch, 'empty-cache');
+  const all = harness('form', 'package', '--root', root, ...members.flatMap(({ id }) => ['--project', id]));
+  assert.deepEqual(all.projects.map(({ id }) => id), members.map(({ id }) => id));
+  for (const command of ['release', 'ship']) {
+    rejected(cli(command, '--root', root, ...scope), /每次只接受一个 --project/u);
+  }
+  const outsideScope = 'member_suite_server';
+  fs.appendFileSync(path.join(root, outsideScope, '.harness/bifang/SKILLS.md'), '\nlocal edit\n');
+
+  for (const stage of ['release', 'package']) {
+    const formArgs = ['form', stage, '--root', root];
+    const unscoped = harness(...formArgs, '--cache-dir', coldCache);
+    assert.deepEqual(unscoped.fields.map(field => field.id), ['projects']);
+    const [picker] = unscoped.fields;
+    assert.equal(picker.multiple, true);
+    assert.equal(picker.minItems, 1);
+    assert.equal(picker.required, true);
+    assert.equal(picker.cliOption, '--project');
+    assert.ok(!Object.hasOwn(picker, 'default'));
+    assert.deepEqual(picker.options.map(option => [option.value, option.label, option.description, option.directory]),
+      members.map(member => [member.id, member.name, member.purpose, member.directory]));
+    assert.ok(!fs.existsSync(coldCache));
+    rejected(cli(...formArgs, ...scope, '--project', 'unknown'), /未登记子项目/u);
+    rejected(cli(...formArgs, ...scope, '--project', ids[0]), /不同的 --project/u);
+    rejected(cli(...formArgs, '--project', outsideScope), /受管层存在本地修改/u);
+
+    const group = harness(...formArgs, ...scope);
+    assert.equal(group.workspace, root);
+    assert.deepEqual(group.projects.map(project => project.id), ids);
+    assert.equal(group.interaction.mode, 'one-question-per-turn');
+    if (stage === 'release') {
+      assert.deepEqual(group.fields.map(field => field.id), ['gates']);
+      const [gates] = group.fields;
+      assert.equal(gates.multiple, true);
+      assert.equal(gates.required, true);
+      assert.equal(gates.minItems, 0);
+      assert.ok(!Object.hasOwn(gates, 'default'));
+      assert.deepEqual(gates.options.map(option => option.value), ['e2e', 'semanticReview']);
+    } else {
+      assert.deepEqual(group.fields, []);
+    }
+    for (const { id, root: memberRoot, result } of group.projects) {
+      assert.equal(memberRoot, path.join(root, id));
+      const single = harness(...formArgs, '--project', id);
+      assert.ok(!Object.hasOwn(single, 'projects'));
+      if (stage === 'package') {
+        assert.deepEqual(result.forms, single.forms);
+        assert.deepEqual(result.forms.flatMap(form => form.targets.map(target => target.value)),
+          [id === 'member_suite_web' ? 'web' : 'macos']);
+      } else {
+        assert.deepEqual(result.fields, single.fields.filter(field => field.id !== 'gates'));
+        assert.deepEqual(result.packageTargets, single.packageTargets);
+        const [gateSchema] = result.inheritedFields;
+        assert.equal(gateSchema.id, 'gates');
+        assert.deepEqual(gateSchema.choices, single.fields.find(field => field.id === 'gates').choices);
+        const semantic = gateSchema.choices.find(choice => choice.id === 'semanticReview');
+        const evidence = semantic.fields.find(field => field.id === 'evidence');
+        assert.deepEqual(evidence.requiredWhen, { enabled: true });
+        assert.deepEqual(evidence.fields, ['file', 'sha256', 'sourceHead', 'summary']);
+      }
+    }
+  }
+});
+
+test('an empty Workspace directs release and package forms to register a member', t => {
+  const { root, harness, cli } = fixture(t);
+  harness('create', '--empty-workspace', '--root', root, '--apply');
+  for (const stage of ['release', 'package']) {
+    const result = cli('form', stage, '--root', root);
+    rejected(result, /尚未登记子项目/u);
+    assert.match(result.stderr, /form add/u);
+  }
+});
+
 test('Workspace starts empty and accepts many separate projects of different and repeated types', t => {
   const { root, inventory, manifest, harness, cli, member } = fixture(t);
   fs.mkdirSync(root);

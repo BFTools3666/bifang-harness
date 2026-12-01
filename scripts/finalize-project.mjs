@@ -3,8 +3,8 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertFields, readJson } from './catalog.mjs';
 import { gitDriver, workspaceGitDriver } from './git-capability.mjs';
-import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, readEntry, sha256 } from './lifecycle-io.mjs';
-import { checkInstalledSkills, layerPath, readLayer } from './managed-layer.mjs';
+import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, projectStateDirectory, projectStatePath, readEntry, sha256 } from './lifecycle-io.mjs';
+import { checkInstalledSkills, readLayer } from './managed-layer.mjs';
 import { checkProject, readCreation } from './project-lifecycle.mjs';
 import { planSelection } from './selection.mjs';
 import { stageEnvironment } from './stage-runner.mjs';
@@ -13,7 +13,6 @@ import { checkProjectFramework, monorepoMember, workspaceFiles } from './workspa
 import { readWorkspace, resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
 
 const verificationPath = '.harness/verification.json';
-const creationPath = '.harness/creation.json';
 
 async function state(catalog, root) {
   readCreation(root);
@@ -153,11 +152,15 @@ function workspaceBaselineMembers(root, targets) {
   return { manifest, members };
 }
 
+function workspaceStatePath(workspace, member, name) {
+  return path.relative(workspace, projectStatePath(member.root, name)).split(path.sep).join('/');
+}
+
 function workspaceBaselineState(root, { manifest, members }, driver) {
   const position = driver.inspectBaseline();
   const tracked = position.head ? driver.committedPaths(position.head, [workspaceManifest,
     ...manifest.projects.map(project => project.directory),
-    ...members.map(member => member.directory + '/' + verificationPath)]) : new Set();
+    ...members.map(member => workspaceStatePath(root, member, 'verification.json'))]) : new Set();
   const committed = tracked.has(workspaceManifest)
     ? validateWorkspace(JSON.parse(driver.readCommitted(position.head, workspaceManifest))) : null;
   const committedProjects = committed?.projects ?? [];
@@ -179,7 +182,7 @@ function workspaceBaselineState(root, { manifest, members }, driver) {
   const affectedProjects = [];
   for (const member of members) {
     monorepoMember(member.root);
-    const relative = member.directory + '/' + verificationPath;
+    const relative = workspaceStatePath(root, member, 'verification.json');
     if (tracked.has(relative)) {
       affectedProjects.push(member.id);
       continue;
@@ -189,6 +192,9 @@ function workspaceBaselineState(root, { manifest, members }, driver) {
     }
     initializing.push(member);
     scopes.add(member.directory);
+    if (projectStateDirectory(member.root) !== path.join(member.root, '.harness')) {
+      scopes.add(workspaceStatePath(root, member, '.'));
+    }
     for (const library of checkProjectFramework(member.root).report.libraries) libraries.add(library.path);
   }
   if (!initializing.length) throw new Error('所选项目已经存在初始化验证记录，请选择待初始化的成员');
@@ -222,9 +228,9 @@ async function prepareWorkspace(root, targets, catalogFor) {
   const contextByMember = new Map(contexts);
   const projects = [];
   for (const member of scope.initializing) {
-    const creation = fs.lstatSync(ordinaryPath(member.root, creationPath), { throwIfNoEntry: false });
+    const creation = fs.lstatSync(projectStatePath(member.root, 'creation.json'), { throwIfNoEntry: false });
     if (creation) {
-      if (!creation.isFile() || !scope.included.has(member.directory + '/' + creationPath)) {
+      if (!creation.isFile() || !scope.included.has(workspaceStatePath(root, member, 'creation.json'))) {
         throw new Error('子项目的受管创建记录不在 Git 基线范围：' + member.id);
       }
       readCreation(member.root);
@@ -232,7 +238,7 @@ async function prepareWorkspace(root, targets, catalogFor) {
     const { catalog, layer, plan } = contextByMember.get(member.id);
     if (!creation) {
       checkInstalledSkills(member.root, layer, plan, catalog.roles);
-      const prefix = member.directory + '/' + layerPath + '/';
+      const prefix = workspaceStatePath(root, member, 'bifang') + '/';
       if (!['inventory.json', ...layer.files.map(file => file.path)].every(file => scope.included.has(prefix + file))) {
         throw new Error('子项目的接入受管层不在 Git 基线范围：' + member.id);
       }
@@ -269,7 +275,7 @@ export async function finalizeWorkspace({ root: input, targets, catalogFor, valu
   const root = projectRoot(input);
   const { driver, scope, projects } = await prepareWorkspace(root, targets, catalogFor);
   const { sourceSha256, position, affectedProjects } = scope;
-  const verificationPaths = scope.initializing.map(member => member.directory + '/' + verificationPath);
+  const verificationPaths = scope.initializing.map(member => workspaceStatePath(root, member, 'verification.json'));
   const evidence = workspaceEvidence(values.evidence, sourceSha256, projects);
   const records = projects.map(({ id, inventorySha256 }) => ({ id, record: { schemaVersion: 1, stage: 'dev',
     sourceSha256, inventorySha256, evidence: evidence.has(id) ? 'recorded' : 'deferred', checks: evidence.get(id) ?? [] } }));

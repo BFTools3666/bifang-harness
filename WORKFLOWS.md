@@ -17,7 +17,7 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 ## 表单问询
 
-创建项目、追加子项目、创建空 Workspace、发布和打包时，先复用已确认的输入，按表单顺序和前置条件每轮只问一个尚未回答的适用字段。等待用户有效答复后再进入下一项。当次 E2E 和语义审查各占一项。收齐输入后，将完整请求交给用户核对。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
+创建项目、追加子项目、创建空 Workspace、发布和打包时，先复用已确认的输入，按表单顺序和前置条件每轮只问一个尚未回答的适用字段，收到有效答复后再继续。Workspace 发布或构建时，直接采用用户指定的成员或「全部」。未指定时列出登记成员，供用户一次多选。仅支持单选的界面接受一条包含多个编号、名称或 ID 的回复。E2E 和语义审查合成一个门禁问题，复用当次已回答的部分，一次补齐其余选择并应用于本次所选成员。收齐输入后，将完整请求交给用户核对。 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md)
 
 ## 评审与迭代
 
@@ -57,9 +57,11 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 通过 `load --select release.workflow` 进入内置发布与交付 Skill。项目范围、角色及通用阶段门禁由 Harness 提供，**发布流程由开发人员调用**，联动发布动作决定代码提交到哪个目标/渠道分支以及如何打 tag。
 
-1. 项目经理与测试人员确认当次发布范围与门禁验收后，由**开发人员**从 `form release --root <Workspace> --project <ID>` 读取 `beta` 或 `release` 字段，分别确认当次 E2E 与语义审查，并结合 `form package` 核对适用目标。测试人员负责执行单元测试、手工/补充 E2E 及语义审查并产出绑定源码提交的审查证据。
+1. **开发人员**用 `form release --root <Workspace>` 或 `form package --root <Workspace>` 读取本轮表单，对每个已选成员传入一个 `--project <ID>`。项目经理核对发布范围，将本次共用的门禁选择交给测试人员。测试人员按成员执行单元测试和已选检查，语义审查证据绑定该成员的发布源码提交。开发人员核对各成员的版本和适用打包目标，并为每个成员单独执行后续的 `release` 和对应交付步骤。
 2. 更新版本及镜像后，开发人员通过内置 `version.project`（`version --root <Workspace> --project <ID> --stage <阶段> --expect <版本>`）复核，并在发布请求中确定源码分支（`branch`）、目标发布分支（`targetBranch`，省略则按渠道默认推导）与标签（`tag`，省略则按规范默认生成）；在干净源码分支上预览并经确认后应用 `release`，冻结门禁选择、双语更新日志和后续动作并创建本地标签。当 `after.action === "none"` 时，在打标签前完成单元测试和已选 E2E（若目标属于 `project` 打包工作流，此时尚未产出制品，依赖制品的 E2E 须在调用包内项目打包入口后补验）。
 3. 当 `after.action === "package"` 时，`release --apply` 返回 `nextRole: operations` 交接运维人员；运维预览并应用 `ship`，由 Harness 复核标签、摘要、共享库并执行单元测试、端打包命令及已选制品 E2E，再按端指南核对与收集制品。当 `after.action === "push"` 时，由开发人员预览并应用 `ship`，在单元测试和已选 E2E 通过后将目标发布分支与标签推送到远端并复读远端引用（非空远端禁止直接推送 `main`/`master`）。表单指向 `project` 入口时，由运维在已发布源码上按包内指南打包并在交付前完成已选门禁。
+
+Monorepo 成员使用集中状态目录时，发布提交记录根目录下的 `.harness/projects/<ID>/release-context.json` 及成员的 `release-notes.json`。复核和恢复发布时使用对应标签中该成员的实际布局。
 
 ## 交接
 

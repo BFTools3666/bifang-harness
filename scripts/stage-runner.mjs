@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { projectFromStateDirectory, projectStateDirectory, projectStatePath } from './lifecycle-io.mjs';
 
 export const releaseStages = ['beta', 'release'];
 export const stages = ['dev', 'test', ...releaseStages];
@@ -74,9 +75,9 @@ function commands(input, stage, key) {
 }
 
 export function stageConfiguration(root, fallback) {
-  const directory = path.join(root, '.harness');
+  const directory = projectStateDirectory(root);
   if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) throw new Error('缺少普通 .harness 目录');
-  const file = path.join(root, stageConfigPath);
+  const file = path.join(directory, 'stages.json');
   const entry = fs.lstatSync(file, { throwIfNoEntry: false });
   if (entry && !entry.isFile()) throw new Error(stageConfigPath + ' 应为普通文件');
   const input = entry ? JSON.parse(fs.readFileSync(file, 'utf8')) : fallback;
@@ -161,8 +162,9 @@ export function runE2E(root, configuration, stage, artifacts = []) {
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
   try {
-    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-    const created = path.join(root, '.harness/creation.json');
+    const root = process.argv[2] ? path.resolve(process.argv[2]) : projectFromStateDirectory(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'));
+    if (!root) throw new Error('无法定位受管阶段脚本的成员');
+    const created = projectStatePath(root, 'creation.json');
     const reports = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile()
       ? JSON.parse(fs.readFileSync(created, 'utf8')).verified : [];
     const configuration = stageConfiguration(root, defaultStageConfiguration(reports));

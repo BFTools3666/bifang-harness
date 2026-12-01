@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { hook, jsonBytes, ordinaryPath, projectRoot } from './lifecycle-io.mjs';
+import { hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { planSelection } from './selection.mjs';
 import { acceptsWorkspaceBackend, backendFieldIds, defaultBackendDevUrl, effectiveServerMode, isBackendAdapter }
@@ -92,7 +92,7 @@ function readJsonIfExists(file) {
 }
 
 function recordedServerMode(memberRoot) {
-  const creation = readJsonIfExists(path.join(memberRoot, '.harness/creation.json'));
+  const creation = readJsonIfExists(projectStatePath(memberRoot, 'creation.json'));
   return creation?.initialized?.find(item => typeof item?.serverMode === 'string')?.serverMode;
 }
 
@@ -127,15 +127,24 @@ async function inspectMemberBackend(workspaceRoot, project, catalogFor) {
 }
 
 /** 汇总 Workspace 后端成员与各端已配置地址；端的文件布局由各自的 inspectBackend hook 读取。 */
-export async function inspectWorkspaceBackend(workspaceRoot, catalogFor) {
+export async function inspectWorkspaceBackend(workspaceRoot, catalogFor, requiredProjectIds) {
   const workspace = workspaceAt(workspaceRoot);
-  return workspace && inspectBackendOf(workspace, catalogFor);
+  return workspace && inspectBackendOf(workspace, catalogFor, requiredProjectIds);
 }
 
-async function inspectBackendOf(workspace, catalogFor) {
+async function inspectBackendOf(workspace, catalogFor, requiredProjectIds) {
   const { manifest } = workspace;
-  const members = (await Promise.all(manifest.projects
-    .map(project => inspectMemberBackend(workspace.root, project, catalogFor)))).filter(Boolean);
+  let complete = true;
+  const members = (await Promise.all(manifest.projects.map(async project => {
+    try {
+      return await inspectMemberBackend(workspace.root, project, catalogFor);
+    } catch (error) {
+      if (!requiredProjectIds || requiredProjectIds.includes(project.id)) throw error;
+      // 未选成员的锁或 hook 不可用时，仍可读取 Workspace 显式配置和所选成员。
+      complete = false;
+      return null;
+    }
+  }))).filter(Boolean);
   const projectIds = new Set(manifest.projects.map(project => project.id));
   const recordedMember = manifest.backend?.member && projectIds.has(manifest.backend.member) ? manifest.backend.member : undefined;
   const member = recordedMember ?? members.find(item => item.role === 'server')?.id ?? null;
@@ -152,7 +161,7 @@ async function inspectBackendOf(workspace, catalogFor) {
     }
   }
 
-  const connectedClients = members.filter(item => item.role === 'client' && item.connected);
+  const connectedClients = complete ? members.filter(item => item.role === 'client' && item.connected) : [];
   for (const stage of serviceStages) {
     if (baseUrls[stage]) continue;
     const found = connectedClients.filter(client => client.baseUrls[stage]);
@@ -162,7 +171,7 @@ async function inspectBackendOf(workspace, catalogFor) {
     }
   }
 
-  if (!baseUrls.dev && member) {
+  if (!baseUrls.dev && member && complete) {
     baseUrls.dev = defaultBackendDevUrl;
     sources.dev = 'workspace-default';
   }

@@ -274,7 +274,9 @@ test('Harness derives release and package choices from the selected adapter', t 
   assert.deepEqual(release.fields.map(field => field.id),
     ['branch', 'channel', 'targetBranch', 'tag', 'version', 'date', 'notes', 'gates', 'after']);
   for (const id of ['targetBranch', 'tag']) assert.equal(release.fields.find(field => field.id === id).required, false);
-  assert.deepEqual(release.fields.find(field => field.id === 'gates').choices.map(choice => choice.id), ['e2e', 'semanticReview']);
+  const gates = release.fields.find(field => field.id === 'gates');
+  assert.deepEqual(gates.choices.map(choice => choice.id), ['e2e', 'semanticReview']);
+  assert.match(gates.help, /一次回答/u);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'BIFANG_STAGE', ...cache).matches.map(item => item.id),
     ['workflow.stages']);
   assert.deepEqual(release.fields.find(field => field.id === 'after').actions.map(({ value, fields }) => [value, fields]),

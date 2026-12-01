@@ -91,7 +91,7 @@ node scripts/harness.mjs load --select tauri.single-instance --select tauri.deep
 
 `map` 展示可选项和依赖。`plan` 输出执行步骤，`load` 还返回正文和可从当前检出读取的 `resources`。JSON 输出的 `source.url` 是源文件链接，`skill` 和 `resources[].file` 是本机使用路径。
 
-将选择交给项目时，可先用 `select` 输出 JSON 供审阅，确认后用 `--out` 写入外部选择文件（目录需已存在），供 `create`、`add` 或 `upgrade --selection` 消费。已安装的 `.harness/bifang/capabilities.json` 属于受管只读清单并受完整性校验保护，**请勿直接手工编辑**；调整已受管项目的能力请使用 `upgrade --select` 或 `upgrade --deselect`。
+将选择交给项目时，可先用 `select` 输出 JSON 供审阅，确认后用 `--out` 写入外部选择文件（目录需已存在），供 `create`、`add` 或 `upgrade --selection` 消费。成员状态目录中已安装的 `bifang/capabilities.json` 属于受管只读清单并受完整性校验保护，**请勿直接手工编辑**；调整已受管项目的能力请使用 `upgrade --select` 或 `upgrade --deselect`。
 
 ```sh
 node scripts/harness.mjs select --select nsh.desktop --select nsh.web --out /path/to/capabilities.json
@@ -122,7 +122,7 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 ## Workspace 创建与追加
 
-新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展和服务各有自己的子目录、依赖和版本，能力选择以成员的 `.harness/bifang/capabilities.json` 为准。
+新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展和服务各有自己的子目录、依赖和版本，能力选择以成员状态目录中的 `bifang/capabilities.json` 为准。
 
 创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri` 或 `_extension`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `bifang-demo`。
 
@@ -291,8 +291,8 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `form add --workspace-members [--phase <阶段>] [--select <能力 ID>]` | 读取向已有 Workspace 追加根级成员的对应表单 |
 | `scope --root <Workspace> --project <ID>` | 确认本轮一个或多个项目 |
 | `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>]` | 为本轮项目预览带时间戳后缀的工程记录，加 `--apply` 创建 |
-| `form release --root <项目根>` | 读取发布阶段、门禁选择、后续动作及适用的 `ship` 目标 |
-| `form package --root <项目根>` | 读取已选端的打包目标和核对项 |
+| `form release --root <项目根或 Workspace> [--project <ID> ...]` | 选择发布成员，读取本轮共用门禁、成员发布字段及适用的 `ship` 目标 |
+| `form package --root <项目根或 Workspace> [--project <ID> ...]` | 选择构建成员，读取每个所选成员的打包目标和核对项 |
 | `version --root <项目根> [--stage beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本，核对成员内各适配器的版本 |
 | `create --workspace-members --root <外部 Workspace 目录> --request <项目.json> --selection <能力.json>` | 核对 Workspace 与各成员的路径和设置。确认后加 `--apply` 创建 Workspace 并登记成员 |
 | `create --empty-workspace --root <外部 Workspace 目录>` | 核对空 Workspace 的路径。确认后加 `--apply` 创建 |
@@ -308,7 +308,11 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 
 `upgrade`、`push`、`release` 和 `ship` 默认只预览。`--apply <sha256>` 使用本次预览摘要。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致；向 Workspace 追加成员只用 `add --workspace-members`。
 
-Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。首次推送分支或变更涉及根级文件时，选择所有登记成员。发布和打包每次选一个成员。Monorepo 的标签和发布渠道使用成员 ID 前缀，例如 `portal/v1.0.0-20261130` 与 `portal/release`。受管层位于成员的 `.harness/bifang/`，从 `SKILLS.md` 打开角色和适用能力。
+Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。首次推送分支或变更涉及根级文件时，选择所有登记成员。发布和构建复用用户指定的成员。明确指定「全部」时选用全部登记成员。用户未指定范围时，发布或打包表单先列出 Workspace 登记成员，由用户一次多选。仅支持单选的界面可让用户在一条回复中给出多个编号、名称或 ID。对所选成员重复传入 `--project <ID>` 读取表单，按各成员的版本、适用目标分别执行 `release` 和后续交付。Monorepo 的标签和发布渠道使用成员 ID 前缀，例如 `portal/v1.0.0-20261130` 与 `portal/release`。从成员状态目录的 `bifang/SKILLS.md` 打开角色和适用能力。
+
+既有 Monorepo 可在 `workspace.json` 的成员条目声明 `"stateDirectory": ".harness/projects/<ID>"`，集中保存该成员的 `bifang/`、`stages.json`、`creation.json`、`verification.json` 和 `release-context.json`。目录里的 ID 取自成员登记，适用于成员目录名与 ID 不同的工程。现有集中目录也会自动识别。迁移时将原成员的整个 `.harness/` 移到对应位置，更新项目脚本及文档引用。每个成员只保留一份状态。独立项目以及采用旧布局的 Workspace 继续使用成员内 `.harness/`，检出旧标签时按该提交的布局读取。
+
+NSH 成员可将应用的 `Cargo.toml`、`nsh.json` 和入口放在成员根，业务核心放在 Workspace 根 `framework/` 并由成员以相对路径引用。Rust 工具配置可置于 Workspace 根 `.cargo/`。产品源码、运行入口、版本和 `release-notes.json` 仍由成员维护。
 
 ### 按需安装与升级
 
@@ -398,12 +402,12 @@ Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。We
 | --- | --- |
 | `dev` | 启动、调试、接线验证和本地提交。可延后单元测试、E2E 与宿主验收，交接时记录待验证项。 |
 | `test` | 各所选适配器至少有一条单元测试入口，且登记的命令都要通过并报告实际用例。工作分支用 `push` 推送前执行；非空远端禁止直接向 `main`/`master` 推送，推送工作分支后自动创建描述本次改动内容的 PR。 |
-| `beta` | 候选发布。当次分别确认 E2E 和语义审查。渠道为 `beta`，标签为 `v<x.y.z>-beta.<YYYYMMDD>`。Monorepo 的远端渠道和标签加 `<项目ID>/` 前缀。 |
-| `release` | 正式发布。单独确认本次 E2E 和语义审查。渠道为 `release`，标签为 `v<x.y.z>-<YYYYMMDD>`，可沿用已发 beta 的产品版本。Monorepo 使用同一成员前缀规则。 |
+| `beta` | 候选发布。本次所选成员共用一次 E2E 和语义审查选择。渠道为 `beta`，标签为 `v<x.y.z>-beta.<YYYYMMDD>`。Monorepo 的远端渠道和标签加 `<项目ID>/` 前缀。 |
+| `release` | 正式发布。本次所选成员共用一次 E2E 和语义审查选择。渠道为 `release`，标签为 `v<x.y.z>-<YYYYMMDD>`，可沿用已发 beta 的产品版本。Monorepo 使用同一成员前缀规则。 |
 
 Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和打包进程。下游推送使用 `dev`、`test` 或其他工作分支。首次推送到空远端时可使用 `main` 或 `master`。发布检查选定源码分支、渠道和标签，Monorepo 的 `ship` 推送所选成员的渠道与标签。使用框架自身的 `NODE_ENV` 或编译模式时保留其工具语义。
 
-新建子项目有 `.harness/stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
+阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
 
 在 `beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。仅本地发布在打标签前完成验证，远端发布在实际推送前完成验证。本地打包在单元测试完成后构建，E2E 随后核对制品，命令可从 `BIFANG_ARTIFACTS` 读取适配器提供的制品路径数组。
 
@@ -413,13 +417,13 @@ Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布 Git 命令和
 
 发布 JSON 包含 `branch`、`channel`、`version`、`date`、`notes`、`gates` 和 `after`。使用实际已提交的版本，日期为 `YYYY-MM-DD`，备注沿用 `featureOptimizations` 和 `bugFixes` 的中英翻译对。`after` 明确选择 `{"action":"none"}`、`{"action":"package","capability":"<ID>","target":"<目标>"}` 或 `{"action":"push","remote":"<已配置远端>"}`。
 
-`gates.e2e.enabled` 和 `gates.semanticReview.enabled` 均由本次用户决定。两项都选择启用时执行全部发布门禁。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，发布记录保存摘要与结论。执行结果从发布或交付命令的 `verification` 查看。
+表单用一个问题收齐 E2E 和语义审查选择，复用本轮已明确的答案。用户可启用两项、只启用一项，或明确跳过两项。将这次回答分别写入所有所选成员的 `gates.e2e.enabled` 和 `gates.semanticReview.enabled`。每个成员执行已选检查并提供自己的证据。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，发布记录保存摘要与结论。执行结果从发布或交付命令的 `verification` 查看。
 
 Monorepo 发布使用 Workspace 根提交和所选成员的版本与门禁。发布记录中的 `framework` 字段锁定实际引用的共享库相对目录、清单版本和源码摘要，包括传递引用。换机器或在 CI 构建时可直接检出发布标签，然后用 `ship` 复核摘要后交付。按提交 SHA 或发布渠道检出时，确保对应发布标签也已取回且指向当前提交。存量独立仓库按原布局提供成员源码和共享库。
 
 ### 打包指引表单
 
-项目选中适配器时自动带入该端打包 Skill 和表单数据。用 `form package --root <项目根>` 读取 Harness 的共用确认项与各端目标，用 `form release --root <项目根>` 读取可随发布执行的目标。提供项目目标识别的能力包会按该项目已启用的目标筛选。选择目标后，复用已确认的阶段和产品版本，再按共用项核对宿主、架构、输出位置和用途。各端提供格式、签名、阶段配置及制品验收要求。源能力地图和下游 `.harness/bifang/SKILLS.md` 都可打开端侧表单数据文件。`load` 也会返回对应能力的 `packageForm`。
+项目选中适配器时自动带入该端打包 Skill 和表单数据。在 Workspace 根用 `form package --root <Workspace>` 列出构建候选，例如用户指定 Web 和服务端时，传入 `--project portal --project api`（使用实际成员 ID）读取这两个成员的目标和核对项。同一请求中已明确的构建范围与门禁答复直接沿用。独立项目用 `form package --root <项目根>` 读取打包表单，用 `form release --root <项目根>` 读取可随发布执行的目标。提供项目目标识别的能力包会按该项目已启用的目标筛选。选择目标后，复用已确认的阶段和产品版本，再按共用项核对宿主、架构、输出位置和用途。各端提供格式、签名、阶段配置及制品验收要求。源能力地图和下游成员状态目录的 `bifang/SKILLS.md` 都可打开端侧表单数据文件。`load` 也会返回对应能力的 `packageForm`。
 
 ```sh
 node scripts/harness.mjs load --role operations --root /path/to/workspace --project portal --focus react-web.build

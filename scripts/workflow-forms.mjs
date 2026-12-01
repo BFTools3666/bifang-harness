@@ -118,15 +118,52 @@ function publicWorkspaceBackend(info) {
   return { member: info.member, baseUrls: info.baseUrls, sources: info.sources };
 }
 
-export async function describeForm(stage, plan, { phase, root, workspaceRoot, members, catalog, catalogFor } = {}) {
+const interaction = {
+  mode: 'one-question-per-turn',
+  instructions: '按字段顺序每轮只问一个尚未确认且适用的问题，收到明确答复后再继续。复用已确认的值，按本轮答复判断后续字段是否适用。',
+};
+const gateHelp = '在同一个多选问题中列出门禁，请用户一次回答本次启用哪些，也可明确回答「都不启用」。' +
+  '已确认的开关直接沿用，只补问尚未确认的选择。把各项的 enabled 分别写入请求，语义审查启用时提供该成员本次源码提交的 evidence，关闭时省略 evidence。';
+
+export function describeProjectSelection(stage, workspace, projects) {
+  if (!projects.length) throw new Error('Workspace 尚未登记子项目，请用 form add --workspace-members 添加项目');
+  return {
+    schemaVersion: 1, stage, workspace,
+    interaction: { ...interaction, instructions: '用户已点名成员或明确要求全部时，将对应 ID 分别传给 --project。' +
+      '范围未定时将下列所有项目作为同一个多选问题展示；工具只支持单选时允许在对话中回复多个编号或 ID。取得选择后用相同表单继续。' },
+    fields: [{ id: 'projects', label: stage === 'release' ? '本次要发布哪些项目？' : '本次要构建哪些项目？',
+      type: 'list', required: true, multiple: true, minItems: 1, cliOption: '--project',
+      options: projects.map(({ id, name, purpose, directory }) => ({ value: id, label: name, description: purpose, directory })) }],
+  };
+}
+
+export function describeBatchForm(stage, workspace, projects) {
+  const options = new Map();
+  const members = projects.map(project => {
+    const { result } = project;
+    const gates = result.fields?.find(field => field.id === 'gates');
+    if (!gates) return project;
+    for (const { id, label } of gates.choices) options.set(id, { value: id, label });
+    return { ...project, result: { ...result, fields: result.fields.filter(field => field !== gates),
+      inheritedFields: [{ ...gates, help: '将本批已确认的门禁开关写入此成员请求。语义审查启用时填写本成员本次发布的证据。' }] } };
+  });
+  return {
+    schemaVersion: 1, stage, workspace,
+    interaction: { ...interaction, instructions: interaction.instructions + ' 本次范围为 projects 所列成员。' +
+      '本批通用选择只回答一次，沿用已确认的阶段和门禁。各成员的版本、可用目标、产物和证据分别核对。' +
+      (stage === 'release' ? ' 将同一份门禁开关填入每个适用成员的 inheritedFields，对每个成员分别生成请求和预览。' : '') },
+    fields: options.size ? [{ id: 'gates', label: '本次所选项目统一启用哪些发布门禁？', type: 'list',
+      required: true, multiple: true, minItems: 0, options: [...options.values()], help: gateHelp }] : [],
+    projects: members,
+  };
+}
+
+export async function describeForm(stage, plan, { phase, root, workspaceRoot, members, catalog, catalogFor, backend } = {}) {
   const header = {
     schemaVersion: 1,
     stage,
     selection: plan.selected,
-    interaction: {
-      mode: 'one-question-per-turn',
-      instructions: '按字段顺序每轮只问一个尚未确认且适用的问题，收到明确答复后再继续。复用已确认的值，按本轮答复判断后续字段是否适用。',
-    },
+    interaction: { ...interaction },
   };
   if (['workspace', 'create', 'add'].includes(stage)) {
     header.title = stage === 'workspace' ? workspaceCreationTitle : projectCreationTitle;
@@ -151,18 +188,23 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
     .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
     .filter(form => form.targets.length);
   const workspace = root ? parentWorkspace(root) : null;
-  const workspaceBackend = publicWorkspaceBackend(workspace ? await inspectWorkspaceBackend(workspace.root, catalogFor) : null);
+  const workspaceBackend = publicWorkspaceBackend(backend ?? (workspace ? await inspectWorkspaceBackend(
+    workspace.root, catalogFor, workspace.member ? [workspace.member.id] : undefined) : null));
   if (workspaceBackend) {
     header.interaction.instructions += ' 同一 Workspace 的服务地址（dev/test/beta/release）只需配置一次；对应阶段已配置时默认直接沿用，不再重复询问，除非用户要求更换。首次配置或更换阶段地址可用 backend --root <Workspace> --stage <阶段> --url <地址> --apply 一次同步到所有接入端。';
   }
   if (stage === 'package') {
-    header.interaction.instructions += ' 先确定本次成员和端包提供的交付目标，再核对共用确认项与该目标的端侧检查。';
+    header.interaction.instructions += ' 根据所选成员核对交付目标和端侧检查。构建入口要求 E2E 或语义审查时，沿用本次已确认的开关，' +
+      '对其余适用门禁一次提问，将答复应用于全部所选成员并分别验证。';
+    if (!forms.length) header.interaction.instructions += ' 此成员未登记可选打包目标，请核对成员发布说明和实际项目构建入口。' +
+      '有对应入口时按其流程构建，缺少入口时报告该成员的阻塞原因。';
     return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), confirmations: packageConfirmations, forms };
   }
   const packageTargets = forms.map(form => ({ capability: form.capability, targets: shipTargets(form) }))
     .filter(form => form.targets.length);
   const { describeReleaseFields } = await loadReleaseComponent(catalog, 'scripts/release-forms.mjs');
-  const fields = describeReleaseFields({ releaseStages, hasPackageTargets: packageTargets.length > 0 });
+  const fields = describeReleaseFields({ releaseStages, hasPackageTargets: packageTargets.length > 0 })
+    .map(field => field.id === 'gates' ? { ...field, help: gateHelp } : field);
   return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), fields, packageTargets };
 }
 
