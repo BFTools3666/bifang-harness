@@ -166,3 +166,4 @@ Harness 提供角色和工程流程。独立能力包提供 Git、版本管理�
 | `workflow.forms` | [创建、发布和打包表单](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) | 准备 | — | — | — | — |
 | `workflow.workspace` | [Workspace 创建、既有项目接入与下游升级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-workspace/SKILL.md) | 准备 | `workflow.forms` | — | — | — |
 | `workflow.stages` | [开发、测试与发布门禁](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/SKILL.md) | 准备 | — | — | — | — |
+| `workflow.self-update` | [Harness 与 Skills 上游自检及项目同步更新](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md) | 准备 | — | — | — | — |

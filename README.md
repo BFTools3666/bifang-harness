@@ -64,6 +64,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 | `workflow.workspace` | `adopt` 或按需加载 | 创建 Monorepo、登记子项目、解析本轮成员范围，生成接入和升级 Plan | 各项目的用途、技术栈、开发入口及已确认的接入范围 |
 | `workflow.records` | 成员创建/升级自动加载 | 为所选成员生成 Plan、ADR 与 ChangeLog | 实施步骤、决策证据、用户确认和验收结果 |
 | `workflow.stages` | 随适配器自动加载 | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
+| `workflow.self-update` | 按需加载（「检查更新」触发） | 检查上游 Harness 与 Skills 更新，安全快进替换并同步检查更新现有项目受管层与运行脚本 | 上游仓库、能力包缓存或本地包目录、现有 Workspace/项目路径 |
 | `version.project` | 强制内置自动加载 | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
 | `git.commits`、`git.release` | 强制内置自动加载 | 下游 Workspace 根 Git、提交模板、基线、非空远端主分支保护、工作分支推送创建 PR、发布分支与标签和远端引用复核 | 实际仓库状态、已确认分支和发布后动作 |
 | `release.workflow` | 强制内置自动加载 | 由开发人员调用，联动发布动作决定目标分支与打 tag，`release`、`ship` 预览与执行，发布上下文、日志及门禁顺序 | 已确认的请求、发布目标、平台入口及制品路径 |
@@ -104,11 +105,14 @@ node scripts/harness.mjs load --root /path/to/workspace --project demo_nsh --rol
 ## 检查与更新 Skill
 
 ```sh
+node scripts/harness.mjs self-update [--root /path/to/workspace] [--format markdown]
+node scripts/harness.mjs self-update [--root /path/to/workspace] --apply '<预览 sha256>'
 node scripts/harness.mjs packs status --root /path/to/workspace --project portal
 node scripts/harness.mjs packs sync --root /path/to/workspace --project portal
 node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 ```
 
+0. **一键自检与同步更新（`self-update`）**：当用户说「检查更新」时，使用 `self-update` 同时检查上游 `bifang-harness` 仓库与各登记 Skills 能力包（默认远端缓存，传 `--packs-dir ..` 检查并更新本地同级包仓库），并在提供 `--root <Workspace或项目根>` 时一并检查 Workspace 运行脚本与成员受管层。预览返回确定性 `sha256` 摘要；凭 `--apply <sha256>` 执行安全快进替换（Harness 更新后自动拉起新进程加载新版脚本与 `catalog.json`）、同步 Skills，并对现有受管项目自动执行 `upgrade` 与 `verify`。本地工作区脏、分支不匹配、分叉或受管层被手动修改时会安全阻断并如实报告。 [自检更新 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)
 1. `packs status` 比对已缓存的提交与登记分支的最新提交，报告可更新、缺失或远端不可达的包。传入 `--root <Workspace> --project <ID>`（或独立项目根）时只核对该成员实际锁定的能力包。
 2. `packs sync` 检出各包的精确提交，核对仓库身份、Skill 入口、表单和依赖关系，通过后激活缓存并自动复用本地已验证快照。新建项目用 `packs sync --pack <包 ID>` 同步所选包及前置包；已有项目用 `packs sync --root <Workspace> --project <ID>` 按需同步该项目依赖的包（可同时加 `--pack` 追加新包）；查看全量地图时用 `packs sync`。将命令输出的 `cache` 路径传给后续命令的 `--cache-dir`，同步后的缓存支持离线加载（默认位于 `~/.cache/bifang-harness/packs`，可用 `--cache-dir` 或 `BIFANG_PACKS_CACHE` 指定）。内置角色和能力可直接使用 `plan`、`load` 或 `discover`。
 3. 已有项目的受管清单（`inventory.json`）仅锁定本成员实际使用的能力包提交，默认从 `--root <Workspace> --project <ID>` 识别。`upgrade` 支持 `--select` 追加能力与 `--deselect` 移除不再需要的可选能力，预览列出文件差异和提交变更，确认后按摘要应用并复核实际安装与接线。
@@ -294,6 +298,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `test --root <项目根>` | 执行各适配器单元测试，每条已登记的单元测试命令须报告非空通过结果 |
 | `push --root <Workspace> --project <ID> --remote <远端名> [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>]` | 核对非空远端主分支保护与受影响范围，运行单元测试，推送工作分支并自动创建描述本次改动内容的 PR |
 | `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
+| `self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json\|markdown] [--apply <摘要>]` | 检查上游 Harness 与 Skills 更新，有更新时安全快进替换并同步检查和更新现有项目受管层与运行脚本 |
 | `release --root <项目根> --request <发布.json>` | 由开发人员调用，冻结源码、版本、目标分支、双语更新日志、门禁选择和后续动作，按策略创建本地标签 |
 | `ship --root <项目根>` | 从已发布的提交预览并执行该次已选推送（开发人员）或打包（运维人员调用对应端的能力） |
 

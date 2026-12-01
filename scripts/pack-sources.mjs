@@ -14,7 +14,7 @@ const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '
 // Git commands here address cache repositories, even when Harness is invoked from another Git process.
 for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
   'GIT_ALTERNATE_OBJECT_DIRECTORIES', 'GIT_NAMESPACE', 'GIT_PREFIX']) delete gitEnv[key];
-const gitOptions = {
+export const gitOptions = {
   encoding: 'utf8',
   timeout: 60_000,
   env: gitEnv,
@@ -62,7 +62,7 @@ function checkedSources(registry, sources, complete = false) {
   }).sort((a, b) => byCodeUnit(a.id, b.id));
 }
 
-function currentSources(cache) {
+export function currentSources(cache) {
   const file = ordinaryPath(cache, 'current.json');
   if (!fs.existsSync(file)) return undefined;
   const lock = readJson(file);
@@ -148,7 +148,7 @@ export async function packStatus(cache, registry, pins) {
 const remoteHeads = new Map();
 
 /** 同一进程内每个远端分支只查询一次，多成员 packs status 共用结果。 */
-function remoteHead(url, branch) {
+export function remoteHead(url, branch) {
   const key = url + '\n' + branch;
   if (!remoteHeads.has(key)) {
     remoteHeads.set(key, (async () => {

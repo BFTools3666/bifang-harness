@@ -245,6 +245,13 @@ function readRepository(repository, file) {
   return { url, branch };
 }
 
+export function readHarnessRepository() {
+  const { harnessRepository } = readBuiltInCatalog();
+  const repository = readRepository(harnessRepository, catalogFile);
+  if (!repository) throw new Error('catalog.json 缺少 harnessRepository 声明');
+  return repository;
+}
+
 export function readPackRegistry() {
   const { externalPacks, disabledPacks, builtInPacks } = readBuiltInCatalog();
   const reserved = new Set([...disabledPacks, ...builtInPacks.map(({ id }) => id)]);

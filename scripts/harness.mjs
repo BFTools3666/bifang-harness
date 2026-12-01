@@ -22,6 +22,7 @@ import { monorepoMember, workspaceAt } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 import { writeWorkspaceRecord } from './workspace-records.mjs';
 import { syncWorkspaceBackend } from './workspace-backend.mjs';
+import { renderSelfUpdateReport, runSelfUpdate } from './self-update.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
@@ -50,6 +51,7 @@ const commands = {
   push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string, apply: string },
   finalize: { ...workspaceScope, evidence: string, 'fallback-username': string, apply: string },
   upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
+  'self-update': { root: multiple, project: multiple, format: string, apply: string, continue: { type: 'boolean' } },
   release: { ...workspaceScope, request: string, apply: string },
   ship: { ...workspaceScope, apply: string },
 };
@@ -60,6 +62,7 @@ const help = `用法
   node scripts/harness.mjs packs status [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs sync [--pack <包 ID> ...] [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs restore --root <项目根> [--project <ID>]
+  node scripts/harness.mjs self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs map [--format json|markdown]
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
@@ -248,6 +251,12 @@ async function run([command, ...args]) {
   if (command === 'backend') {
     return json(await syncWorkspaceBackend({ root: values.root, stage: values.stage, url: values.url, projects: values.project,
       apply: values.apply, catalogFor: memberCatalogFor(values) }));
+  }
+  if (command === 'self-update') {
+    const format = values.format ?? 'json';
+    if (!['json', 'markdown'].includes(format)) throw new Error('--format 请选择 json 或 markdown');
+    const result = await runSelfUpdate({ harnessRoot: root, values });
+    return format === 'markdown' ? renderSelfUpdateReport(result) : json(result);
   }
   if (command === 'scope' || command === 'record' || values.project) {
     const workspace = projectRoot(values.root);

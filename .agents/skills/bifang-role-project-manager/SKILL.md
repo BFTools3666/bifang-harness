@@ -10,6 +10,7 @@ description: 以项目经理角色统筹需求、设计、接口、实施和发�
   - 范围与记录：`scope --root <Workspace> --project <ID>`、`record <plan|adr|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>] [--apply]`。
   - 创建确认：`form <create|add> --workspace-members --phase review ...` → `<create|add> --workspace-members --root <Workspace> --request <JSON> ... [--apply]`。
   - 接入与升级：`upgrade --root <项目根> [--adopt] [--select <ID> ...] [--deselect <ID> ...] [--framework-plan <JSON>] --format markdown [--apply <摘要>]`。
+  - 自检与更新：`self-update [--packs-dir ..] [--root <Workspace或项目根> ...] [--project <ID> ...] [--format markdown] [--apply <摘要>]`（当用户说「检查更新」时触发，见 [按需安装与工程层升级](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#按需安装与工程层升级)）。
 - **核心职责**：
   1. 核对产品规划、原型及本轮 Workspace 项目 ID，从能力地图确定实施顺序、依赖、风险和验收方法，用 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md) 生成 Plan，并链接需求与原型。
   2. 遇到跨成员、跨系统或跨端消费的接口时，按边界记录调用方、提供方、协议、输入输出、错误语义、权限、兼容约定和示例；用 `workflow.records` 记录关键 ADR，验收后生成 ChangeLog。

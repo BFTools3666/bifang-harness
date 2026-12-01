@@ -207,6 +207,13 @@
           "phase": "prepare",
           "keywords": ["dev test beta release", "BIFANG_STAGE", "E2E", "语义审查", "推送前单元测试"],
           "skill": ".agents/skills/bifang-workflow-stages/SKILL.md"
+        },
+        {
+          "id": "workflow.self-update",
+          "title": "Harness 与 Skills 上游自检及项目同步更新",
+          "phase": "prepare",
+          "keywords": ["检查更新", "自检", "上游更新", "Harness 更新", "Skills 更新", "self-update", "项目检查", "同步更新"],
+          "skill": ".agents/skills/bifang-workflow-self-update/SKILL.md"
         }
       ]
     }
