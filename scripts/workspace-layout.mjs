@@ -103,6 +103,7 @@ export function workspaceFiles(manifest) {
     ['package.json', { bytes: jsonBytes(packageJson) }],
     [workspaceManifest, { bytes: jsonBytes(manifest) }],
     ...(monorepo ? [['.gitignore', { bytes: Buffer.from('/.harness/workspace-add.lock/\n/.harness/.bifang-project-*/\n') }],
+      ['.gitattributes', { bytes: Buffer.from('/*/.harness/bifang/** -text\n/.harness/projects/*/bifang/** -text\n') }],
       ['framework/.gitkeep', { bytes: Buffer.alloc(0) }]] : []),
     ...[...runtimeSources].map(([target, source]) => [target, { bytes: fs.readFileSync(new URL('./' + source, import.meta.url)) }]),
     ['AGENTS.md', { bytes: Buffer.from(agents) }],

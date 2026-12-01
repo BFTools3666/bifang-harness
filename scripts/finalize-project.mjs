@@ -175,7 +175,9 @@ function workspaceBaselineState(root, { manifest, members }, driver) {
     if (committed) checkManifestScope(manifest, committed, selected);
   }
 
-  const rootFiles = !committed ? [...workspaceFiles(manifest).keys()] : commitManifest ? [workspaceManifest] : [];
+  // Monorepos created by earlier versions did not generate a root .gitattributes.
+  const rootFiles = !committed ? [...workspaceFiles(manifest).keys()].filter(file =>
+    file !== '.gitattributes' || fs.existsSync(ordinaryPath(root, file))) : commitManifest ? [workspaceManifest] : [];
   const scopes = new Set(rootFiles);
   const libraries = new Set();
   const initializing = [];

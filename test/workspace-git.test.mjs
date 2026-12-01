@@ -87,8 +87,44 @@ test('one Workspace baseline commits reviewed members and leaves unrelated stagi
     .every(file => file.startsWith('third_server/') || file === 'workspace.json'));
 });
 
+test('a fresh autocrlf checkout verifies the original and centralized managed layers', t => {
+  const { root, scratch, run, runAt, git, add, write } = fixture(t);
+  const id = 'billing_server';
+  const attributes = path.join(root, '.gitattributes');
+  const productRule = 'product.txt text eol=crlf\n';
+  fs.appendFileSync(attributes, productRule);
+  add(id);
+  const layer = id + '/.harness/bifang';
+  const file = 'SKILLS.md';
+  const expected = fs.readFileSync(path.join(root, layer, file));
+  const options = ['--project', id];
+  const preview = run('finalize', ...options);
+  run('finalize', ...options, '--apply', preview.sha256);
+  assert.ok(git('show', 'HEAD:.gitattributes').includes(productRule.trim()));
+  git('tag', 'member-local');
+  const central = '.harness/projects/' + id;
+  fs.mkdirSync(path.dirname(path.join(root, central)), { recursive: true });
+  fs.renameSync(path.join(root, id, '.harness'), path.join(root, central));
+  write('product.txt', 'Product data\n');
+  git('add', '--all');
+  git('commit', '-m', 'Move the member state to the Workspace');
+
+  const checkout = path.join(scratch, 'crlf-checkout');
+  git('clone', '--config', 'core.autocrlf=true', '--template=', root, checkout);
+  assert.deepEqual(fs.readFileSync(path.join(checkout, 'product.txt')), Buffer.from('Product data\r\n'));
+  const check = relative => {
+    assert.deepEqual(fs.readFileSync(path.join(checkout, relative, file)), expected);
+    return runAt(checkout, 'verify', ...options).inventorySha256;
+  };
+  const current = check(central + '/bifang');
+  git('-C', checkout, 'checkout', '--detach', 'member-local');
+  assert.equal(check(layer), current);
+});
+
 test('Workspace baseline includes a member registered through adoption', t => {
   const { root, cli, run, runAt, git, add, write } = fixture(t);
+  // Existing Monorepos may predate the generated Git attributes.
+  fs.unlinkSync(path.join(root, '.gitattributes'));
   add('billing_server');
   const id = 'legacy_portal';
   const member = path.join(root, id);
