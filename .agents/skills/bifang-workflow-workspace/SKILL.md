@@ -1,6 +1,6 @@
 ---
 name: bifang-workflow-workspace
-description: 引导创建项目、追加子项目或准备空 Workspace，确定项目范围并组织 framework 业务库，为下游 Harness 升级或既有项目接入提交 Plan。
+description: 引导创建项目、追加子项目或准备空 Workspace，确定项目范围并组织共享业务库和资源，为下游 Harness 升级或既有项目接入提交 Plan。
 ---
 
 # Workspace 与子项目
@@ -16,6 +16,8 @@ description: 引导创建项目、追加子项目或准备空 Workspace，确定
 用 `scope --root <Workspace> --project <ID>` 解析本轮范围，跨项目变更重复传入 `--project`。用相同的范围运行 `load --role developer`、`test` 或 `verify`。根目录可用 `pnpm run projects` 查看入口，使用 `pnpm run dev <项目 ID> [开发入口]` 或 `pnpm run debug <项目 ID> [开发入口]`。依赖、端口和其他运行设置沿用成员配置。从根操作 Git，版本和打包按所选成员运行。用 `workflow.records` 记录本轮 Plan、ADR 和 ChangeLog。
 
 各端把业务规则、领域模型、用例、计算逻辑和业务测试放在根 `framework/<库名>/`。例如，NSH 的初始化模板会生成宿主调用的 Core API，Harness 把业务实现及单元测试移到 `framework/bifang_demo_domain/`，成员里的 Core 通过相对 Cargo 依赖重新导出接口。用 Node 包、Rust crate、Go module 等语言原生清单声明库，应用成员通过相对于清单的路径引用。拒绝本机绝对路径，跨成员本地依赖解析到当前 Workspace 的 `framework/`。产品发布记录中的共享库摘要随产品提交一并核对。
+
+多个子项目共用的资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。
 
 下游项目升级用 `upgrade --root <项目根> --format markdown`。首次接入既有项目时加 `--adopt`，按扫描证据和适配器检查生成接入建议。追加能力时传入 `--select <能力 ID>` 或 `--selection <文件>`，移除不再需要的可选能力时传入 `--deselect <能力 ID>`（核心适配器及仍被依赖的能力不可移除），已受管的项目复用已确认的选择。
 

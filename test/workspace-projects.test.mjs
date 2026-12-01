@@ -98,6 +98,9 @@ test('Workspace creation preserves bilingual names under an English directory', 
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
   assert.equal(manifest.name, name);
   assert.equal(manifest.nameEn, nameEn);
+  const agents = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  assert.match(agents, /多个子项目共用的资源放在 Workspace 根 `assets\/`/u);
+  assert.match(agents, /允许提交到 Git 的 key 文件可放在根 `keys\/`/u);
 });
 
 test('Workspace creation preserves files added to a previously empty target before installation', async t => {

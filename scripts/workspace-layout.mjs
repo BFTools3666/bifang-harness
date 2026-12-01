@@ -84,7 +84,9 @@ export function workspaceFiles(manifest) {
     '用 `load --role <角色> --root <Workspace> --project <ID>` 加载所选成员的能力。\n\n' +
     '从此目录运行 `pnpm run projects` 列出项目，运行 `pnpm run dev <项目 ID> [开发入口]` 启动，' +
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
-    '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。' +
+    '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。\n\n' +
+    '多个子项目共用的资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，' +
+    '例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。\n\n' +
     (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
     'Plan、ADR 和 ChangeLog 用 Harness `record` 记录，附上本轮项目 ID。' +
     '同 Workspace 共用服务端地址（`dev`/`test`/`beta`/`release`）记录在 `workspace.json` 的 `backend.baseUrls`，只需配置一次，新增端默认直接沿用；更新或同步阶段地址用 Harness `backend --root <Workspace> --stage <阶段> --url <地址> --apply`。\n\n' +

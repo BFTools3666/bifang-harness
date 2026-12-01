@@ -197,7 +197,7 @@
           "id": "workflow.workspace",
           "title": "Workspace 创建、既有项目接入与下游升级",
           "phase": "prepare",
-          "keywords": ["Workspace", "多项目", "子项目", "目录清单", "启动调试", "按需安装 Skill", "下游升级", "既有项目", "技术栈扫描", "接入 Plan", "framework", "core-first", "共享业务库", "相对路径", "upgrade", "adopt"],
+          "keywords": ["Workspace", "多项目", "子项目", "目录清单", "启动调试", "按需安装 Skill", "下游升级", "既有项目", "技术栈扫描", "接入 Plan", "framework", "core-first", "共享业务库", "共享资源", "公共资源", "assets", "keys", "相对路径", "upgrade", "adopt"],
           "skill": ".agents/skills/bifang-workflow-workspace/SKILL.md",
           "requires": ["workflow.forms"]
         },
