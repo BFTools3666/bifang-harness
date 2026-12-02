@@ -32,7 +32,7 @@ Git、版本和发布流程均已拆分并登记为独立远端能力包，属�
 
 | 能力包 | 职责 |
 | --- | --- |
-| [bifang-skills-for-git](https://github.com/BFTools3666/bifang-skills-for-git) | 仓库身份、提交模板和基线，以及下游项目的主分支保护、工作分支推送建 PR 和远端引用复核 |
+| [bifang-skills-for-git](https://github.com/BFTools3666/bifang-skills-for-git) | 仓库身份、提交模板和基线，以及编码前同步主线、下游主分支保护、工作分支推送建 PR 和远端引用复核 |
 | [bifang-skills-for-version](https://github.com/BFTools3666/bifang-skills-for-version) | 产品版本格式校验、阶段版本读取和跨适配器一致性 |
 | [bifang-skills-for-release](https://github.com/BFTools3666/bifang-skills-for-release) | 从最新远端主分支执行检查并发布源码，同步目标渠道和标签 |
 
@@ -315,6 +315,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `finalize --root <Workspace> --project <ID> [--evidence <证据.json>]` | 在根仓库提交所选成员的初始化基线。使用 `--apply <sha256>` 应用，可附已有证据 |
 | `test --root <项目根>` | 执行各适配器单元测试，每条已登记的单元测试命令须报告非空通过结果 |
 | `branch start --root <项目根> --type <类别> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main\|master>]` | 预览分类分支，应用后从所选远端主分支建立工作分支 |
+| `branch sync --root <Git 项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main\|master>]` | 编码前直接获取最新远端主线并合入当前分支 |
 | `branch clean --root <项目根> [--remote <远端名>]` | 列出已合入主分支的清理候选和保留原因，按预览摘要删除符合条件的本地与远端引用 |
 | `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` | 运行单元测试，直接推送工作分支并创建或更新 PR。加 `--preview` 可仅核对计划 |
 | `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
@@ -466,7 +467,13 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 例如，运行 `branch start --root <Workspace> --project <ID> --type feature --summary 订单导出` 取得摘要，再加 `--apply <摘要>` 创建分支。默认远端为 `origin`。首次使用空仓库时先推送主分支基线；随后每次建分支都会从选定远端的主分支起步，并在新分支执行快进拉取。同一天同名分支已有工作时应先查看并复用，或为另一项需求提供准确简述。
 
-用户在工作分支完成本地提交后，直接运行 `push`，检查通过即推送该分支并向远端主分支创建 PR，无需再次询问。默认使用 `origin` 或唯一已配置的远端。继续推送同一事项时更新已有 PR。用户要求清理时运行 `branch clean`。当前工作树或其他工作树检出的分支、主分支、发布渠道及存在未合入提交或本地与远端不一致的分支会保留。
+每轮改动源码前，运行 `node scripts/harness.mjs branch sync --root <Git 项目根或 Workspace>`。新建工作分支后、续做已有分支和发布修复都要执行。Monorepo 可直接指定 Git 根，也可重复传入 `--project <ID>`，同一仓库只同步一次。分仓 Workspace 每次传入一个 `--project <ID>`。默认选择 `origin` 或唯一的远端，并识别其 `main` 或 `master`，需要时通过 `--remote` 和 `--base` 指定。
+
+`branch sync` 使用当前 Git 能力包。先用 `packs sync --pack git` 更新缓存，本地联调可传 `--packs-dir ..`。项目继续使用原有版本锁。命令在本地 `main` 或 `master` 仅执行快进，工作分支通过合并保留已有提交。如果远端提交已经包含在当前分支，保留现有工作区改动。远端不可达、非空远端缺少主线、工作区有改动且需要合并，或合并冲突时，先处理阻断原因再重新同步。无远端或已确认远端为空时仅可继续首次初始化。
+
+用户说「提交」时，在工作分支提交本轮变更，已有本轮提交时直接沿用，随后运行 `push`。检查通过即推送该分支并向远端主分支创建或更新 PR，交付提交 SHA 和 PR 链接。明确要求「仅本地提交」时，完成本地提交后结束。默认使用 `origin` 或唯一已配置的远端。空远端先建立主分支基线，有了目标主分支后即可创建 PR。
+
+用户要求清理时运行 `branch clean`。当前工作树或其他工作树检出的分支、主分支、发布渠道及存在未合入提交或本地与远端不一致的分支会保留。
 
 `version --next` 按成员可达的上一发布版本提供建议。同批变更最多推进一次，patch 和 minor 均在 99 后向上进位。若要采用建议版本，先在工作分支更新并通过 PR 合入。正式发布读取远端主分支中的实际版本。同一候选版本晋级到另一渠道时可沿用已验证的版本。锁定旧能力包的成员需先预览并应用 `upgrade`。
 
@@ -486,7 +493,7 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 {"channel":"beta","remote":"origin"}
 ```
 
-对已明确请求的发布，直接核对预览中的源提交、目标渠道和标签，再用 `release --apply <摘要>` 执行。如果命令以非零状态退出并返回 `needs-fix`，继续在返回的 `fixed` 分支修复并提 PR。若通过人工审查发现需改代码，用 `branch start --type fixed --remote <远端> --base <主分支>` 创建修复分支。提 PR 时将发布使用的主分支传给 `push --base`。用户合并修复 PR 后，重新预览并执行发布。
+对已明确请求的发布，直接核对预览中的源提交、目标渠道和标签，再用 `release --apply <摘要>` 执行。如果命令以非零状态退出并返回 `needs-fix`，使用返回的 `fixed` 分支。若通过人工审查发现需改代码，用 `branch start --type fixed --remote <远端> --base <主分支>` 创建修复分支。修改前用 `branch sync` 指定同一仓库、远端和主分支。提 PR 时将该主分支传给 `push --base`。用户合并修复 PR 后，重新预览并执行发布。
 
 表单用一个问题收齐 E2E 和语义审查选择，复用本轮已明确的答案。用户可启用两项、只启用一项，或明确跳过两项。将这次回答分别写入所有所选成员的 `gates.e2e.enabled` 和 `gates.semanticReview.enabled`。每个成员执行已选检查并提供自己的证据。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，从发布回执的 `verification` 查看结果。
 

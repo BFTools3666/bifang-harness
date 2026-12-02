@@ -11,9 +11,9 @@ import { buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipR
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
 import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
-import { openCurrentRustCatalog, openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
+import { openCurrentGitCatalog, openCurrentRustCatalog, openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readNextVersion, readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
-import { manageDevelopmentBranch } from './git-capability.mjs';
+import { manageDevelopmentBranch, syncDevelopmentBranch } from './git-capability.mjs';
 import { describeBatchForm, describeForm, describeProjectSelection, formStages, resolveFormPhase } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace, createWorkspaceProjects } from './workspace-lifecycle.mjs';
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
@@ -34,6 +34,7 @@ const workspaceMembers = { 'workspace-members': { type: 'boolean' } };
 const project = { root: string };
 const workspaceScope = { ...project, project: multiple };
 const rolePlan = { ...choice, ...workspaceScope, focus: multiple, role: string };
+const branchSource = { ...workspaceScope, remote: string, base: string };
 const packageSource = { tag: string, stage: string, capability: string, target: string, e2e: { type: 'boolean' } };
 const commands = {
   scope: workspaceScope,
@@ -46,7 +47,7 @@ const commands = {
   load: rolePlan,
   form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string },
   version: { ...workspaceScope, expect: string, stage: string, next: { type: 'boolean' } },
-  branch: { ...workspaceScope, type: string, summary: string, date: string, remote: string, base: string, apply: string },
+  branch: { ...branchSource, type: string, summary: string, date: string, apply: string },
   validate: { 'check-map': { type: 'boolean' } },
   create: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' }, 'empty-workspace': { type: 'boolean' } },
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
@@ -80,6 +81,7 @@ const help = `用法
   node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
   node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
   node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main|master>] [--apply <摘要>]
+  node scripts/harness.mjs branch sync --root <项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main|master>]
   node scripts/harness.mjs branch clean --root <项目根> [--project <ID>] [--remote origin] [--apply <摘要>]
   node scripts/harness.mjs validate [--check-map]
   node scripts/harness.mjs <create|add> --workspace-members --root <Workspace> --request <项目 JSON> --select <能力 ID> ... [--apply]
@@ -95,7 +97,7 @@ const help = `用法
   node scripts/harness.mjs build --root <项目根或 Workspace> [--project <ID>] [--tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> [--e2e] | --local <能力 ID>] [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> [--e2e]] [--apply <摘要>]
 从 Workspace 根运行发布和打包表单时，省略 --project 可查看成员多选题；已确定范围时为每个成员传入 --project <ID>。
-plan、load、discover、test、verify、packs status/sync 和 Monorepo finalize、push 可选择多个成员。
+plan、load、discover、test、verify、packs status/sync 和 Monorepo branch sync、finalize、push 可选择多个成员。
 可用 --cache-dir <目录> 指定远端检出缓存，开发联调命令接受 --packs-dir <目录>。
 `;
 
@@ -236,16 +238,34 @@ function currentCargoGate(values) {
   };
 }
 
+function developmentGitRoot(values) {
+  const directory = projectRoot(values.root);
+  const workspace = workspaceAt(directory);
+  if (!workspace) {
+    if (values.project) throw new Error('--root 必须为 Harness Workspace 根');
+    return monorepoMember(directory)?.root ?? directory;
+  }
+  if (workspace.manifest.repository === 'monorepo') {
+    if (values.project) {
+      for (const member of resolveWorkspaceProjects(directory, values.project, workspace.manifest)) monorepoMember(member.root);
+    }
+    return directory;
+  }
+  if (values.project?.length !== 1) throw new Error('分仓 Workspace 的 branch sync 需要指定一个 --project');
+  return resolveWorkspaceProjects(directory, values.project, workspace.manifest)[0].root;
+}
+
 async function run([command, ...args]) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
   const stage = ['form', 'record', 'branch'].includes(command) ? args.shift() : undefined;
-  if (command === 'branch' && !['start', 'clean'].includes(stage)) throw new Error('branch 请选择 start 或 clean');
+  if (command === 'branch' && !['start', 'sync', 'clean'].includes(stage)) throw new Error('branch 请选择 start、sync 或 clean');
   if (command === 'form' && !formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
+  const branchOptions = { sync: branchSource, clean: { ...workspaceScope, remote: string, apply: string } };
   const { values } = parseArgs({
     args,
-    options: { ...(command === 'branch' && stage === 'clean' ? { ...workspaceScope, remote: string, apply: string } : commands[command]),
+    options: { ...(command === 'branch' ? branchOptions[stage] ?? commands.branch : commands[command]),
       'packs-dir': string, 'cache-dir': string },
     allowPositionals: false,
   });
@@ -271,6 +291,12 @@ async function run([command, ...args]) {
   }
   if (values['packs-dir'] !== undefined && values['cache-dir'] !== undefined) {
     throw new Error('--packs-dir 与 --cache-dir 请选择一种');
+  }
+  if (command === 'branch' && stage === 'sync') {
+    const root = developmentGitRoot(values);
+    const catalog = values['packs-dir'] !== undefined ? commandCatalog(command, values)
+      : openCurrentGitCatalog(packCache(values['cache-dir']), readPackRegistry());
+    return json(await syncDevelopmentBranch({ root, catalog, remote: values.remote, base: values.base }));
   }
   if (values.selection !== undefined && values.select !== undefined) {
     throw new Error('--selection 与 --select 请选择一种');

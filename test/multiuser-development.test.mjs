@@ -187,6 +187,13 @@ test('independent developers open and update PRs, release merged changes and cle
   }
   assert.equal(pullRequests().length, 3);
   merge(fixed, '--ff-only'); // Bob's PR merges while Alice is still revising hers.
+  const synced = await run(alice, 'branch', 'sync');
+  assert.equal(synced.status, 'synchronized');
+  assert.equal(synced.branch, feature);
+  assert.equal(synced.baseHead, git(remote, 'rev-parse', 'main'));
+  assert.equal(git(alice, 'rev-parse', 'HEAD^1'), featurePr.head);
+  assert.equal(git(alice, 'rev-parse', 'HEAD^2'), synced.baseHead);
+  assert.equal((await harness(alice, 'branch', 'sync')).status, 'up-to-date');
   commit(alice, 'encoding.txt', 'UTF-8\n', 'feat: export UTF-8 rows');
   const updated = await push(alice);
   assert.equal(updated.pullRequest.status, 'updated');

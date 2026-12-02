@@ -95,13 +95,15 @@ function scaffoldFiles(identity, record, workspace, creationCommand = workspace 
   put('AGENTS.md', '# 项目入口\n\n先读项目事实和 [角色与工作流程](.harness/bifang/WORKFLOWS.md)，从当前阶段继续。\n' +
     '按 [能力地图](.harness/bifang/SKILLS.md) 读取角色和适用能力的 Skill。' +
     '项目的四阶段入口见 [阶段配置](.harness/stages.json)，流程见 [阶段 Skill](.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n' +
+    '\n每轮改动源码前，用 Harness `branch sync --root <项目根>` 获取远端最新主线并合入当前分支。接续已有分支时也须执行。\n' +
     (workspace ? '\n先从 [Workspace 入口](../AGENTS.md) 确定本轮成员范围。业务规则和业务测试放在 ' +
       '[framework/](../framework/)，通过依赖清单中的相对路径接入。\n' : ''));
   put('docs/AGENT_POLICY.md', '---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
     'confirmed_by: "bifang-harness ' + creationCommand + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
     'user_owned_tasks: disabled\nstage_config: .harness/stages.json\n---\n\n' +
     '# Agent 运行策略\n\n项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
-    '用户明确要求打包时，单独按标签执行构建。用户完成本地提交后直接推送工作分支并创建或更新 PR。\n');
+    '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再运行 `push` 检查、推送工作分支并创建或更新 PR。' +
+    '明确要求「仅本地提交」时，完成本地提交后结束。\n');
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
   return files;

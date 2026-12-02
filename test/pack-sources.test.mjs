@@ -106,7 +106,7 @@ function fixture(t) {
     if (id === 'go-server') goHook(directory, 'initial');
     initial.set(id, commit(directory));
   }
-  return { scratch, cache, marker, initial, harness, engineRun, env, commit, goHook, go: worktree({ id: 'go-server' }) };
+  return { scratch, cache, marker, initial, harness, engineRun, env, git, commit, goHook, go: worktree({ id: 'go-server' }) };
 }
 
 test('registered Git sources sync atomically and projects keep using their adopted revisions', t => {
@@ -180,12 +180,20 @@ test('registered Git sources sync atomically and projects keep using their adopt
 });
 
 test('scoped sync resolves prerequisites without contacting unrelated remotes or changing the full cache', t => {
-  const { scratch, cache, env, initial, harness, engineRun, commit, go } = fixture(t);
+  const { scratch, cache, env, initial, harness, engineRun, git, commit, go } = fixture(t);
   harness('packs', 'sync');
   const fullLock = path.join(cache, 'current.json');
   const full = fs.readFileSync(fullLock, 'utf8');
   const unrelated = path.join(scratch, 'remotes', 'plasmo-extension');
   fs.renameSync(unrelated, unrelated + '-offline');
+
+  const source = path.join(scratch, 'unmanaged');
+  const gitCache = ['--cache-dir', path.join(scratch, 'git-cache')];
+  git('init', '--quiet', '--initial-branch=master', source);
+  const branchSync = ['branch', 'sync', '--root', source, ...gitCache];
+  assert.match(engineRun(branchSync).stderr, /packs sync --pack git/u);
+  harness('packs', 'sync', '--pack', 'git', ...gitCache);
+  assert.equal(harness(...branchSync).status, 'no-remote');
 
   assert.match(engineRun(['packs', 'sync', '--pack', 'not-registered']).stderr, /未登记的能力包/u);
   const scoped = harness('packs', 'sync', '--pack', 'go-server');

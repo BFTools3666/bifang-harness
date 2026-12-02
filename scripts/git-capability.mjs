@@ -23,6 +23,15 @@ export async function workspaceGitDriver(plans, options) {
   return gitDriver(plans[0], options);
 }
 
+export async function syncDevelopmentBranch({ root, catalog, remote, base }) {
+  const driver = await gitDriver({ steps: [catalog?.capabilities.get('git.release')] }, { root });
+  if (typeof driver.syncPrimary !== 'function') {
+    throw new Error('当前 Git 能力包缺少 branch sync，请运行 packs sync --pack git');
+  }
+  const result = await driver.withLock(() => driver.syncPrimary({ remote, base }));
+  return { root, ...result };
+}
+
 export async function manageDevelopmentBranch({ root, plan, action, values }) {
   const driver = await gitDriver(plan, { root });
   const start = action === 'start';

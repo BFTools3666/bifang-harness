@@ -4,7 +4,11 @@
 
 ## 源码仓库的 Git 工作方式
 
-本 Harness 源码仓库及 [登记的十个 BFTools3666 Skill 源码仓库](https://github.com/BFTools3666/bifang-harness/blob/main/scripts/catalog.json) 均直接在各自的 `main` 开发和提交。推送获授权时，在 `main` 完成与变更直接相关的检查，使用常规快进推送并复核远端 `main` 的提交。日常维护无需创建工作分支或 PR。
+本 Harness 源码仓库及 [登记的十个 BFTools3666 Skill 源码仓库](https://github.com/BFTools3666/bifang-harness/blob/main/scripts/catalog.json) 日常在各自的 `main` 开发。获准直接推送主分支的维护任务，在通过相关检查后快进推送并复核远端提交。
+
+用户说「提交」时，本次请求即授权本地提交、推送工作分支并创建或更新面向远端主分支的 PR。源码仓从最新远端主线建立或复用工作分支，只纳入本轮变更，通过源码门禁后直接推送并核对 PR 链接。已有本轮提交时沿用，用户指定「仅本地提交」时在本地提交完成后结束。
+
+每轮改动源码前，先对本轮涉及的每个仓库运行 `node scripts/harness.mjs branch sync --root <仓库根>`。源码仓也可在当前主分支按实际配置选定远端和 `main` 或 `master`，用 Git 获取主线并在成功后快进合并，例如 `git fetch --no-tags origin refs/heads/main && git merge --ff-only --no-autostash --no-squash --no-overwrite-ignore FETCH_HEAD`。包含远端主线最新提交后才开始改代码。遇到需要人工处理的同步失败时，保留本地改动，处理后重跑门禁。无远端或经远端确认空仓库的情况只用于首次初始化。
 
 Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使用 Node.js 标准库，严禁任何辅助脚本私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir` 或项目 `.cargo/config(.toml)` 中的 `target-dir`/`build-dir`）。发现 Python 脚本、依赖或调用时，`validate` 会给出非阻断警告和清理建议；发现私自修改 Rust 构建目录时，`validate` 直接阻断。维护源码时运行 `node scripts/harness.mjs validate --packs-dir .. --check-map`，并执行直接受影响的测试。
 
@@ -16,7 +20,7 @@ Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使
 
    多个子项目共用的资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。
 4. **既有项目接入与动态调整**：为既有项目接入（`upgrade --adopt`）或下游增删能力（`upgrade --select` / `upgrade --deselect`）时，先提交 Markdown/JSON Plan 供用户确认，再凭摘要应用，由 Harness 写入所选成员状态目录中的 `bifang/` 受管文件。详见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级) 与 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)。
-5. **治理与验证**。Harness 维护角色协作、Logo、表单与工程记录（`record plan|adr|changelog`）。共用 Git（`bifang-skills-for-git`）、版本（`bifang-skills-for-version`）和发布（`bifang-skills-for-release`）均为内置能力，初始化时自动纳入。编码前用 `branch start` 从远端主分支创建需求（`feature`）、修复（`fixed`）或重构（`reconstructor`）分支。用户完成本地提交后，通过 `push` 校验并直接推送工作分支、创建或更新 PR，无需再次询问。下游非空远端的 `main` 和 `master` 通过 PR 合入变更。用户提出「清理分支」时用 `branch clean` 核对并清理已合入且无后续变更的分支。
+5. **治理与验证**。Harness 维护角色协作、Logo、表单与工程记录（`record plan|adr|changelog`）。共用 Git（`bifang-skills-for-git`）、版本（`bifang-skills-for-version`）和发布（`bifang-skills-for-release`）均为内置能力，初始化时自动纳入。新任务用 `branch start` 从远端主分支创建需求（`feature`）、修复（`fixed`）或重构（`reconstructor`）分支。每轮改动源码前，在当前工作分支执行 `branch sync --root <Workspace 或项目根>` 同步最新远端主线，继续已有工作和发布修复也须执行。用户说「提交」时，先提交本轮变更，再直接用 `push` 校验、推送工作分支并创建或更新 PR。下游非空远端的 `main` 和 `master` 通过 PR 合入变更。用户提出「清理分支」时用 `branch clean` 核对并清理已合入且无后续变更的分支。
 
    **源码发布**。从所选远端最新的 `main` 或 `master` 拉取源码，检查通过后将同一提交打标签，发布到用户指定的 `test`、`beta` 或 `release`，复核本地与远端渠道分支和标签的提交一致。检查发现需改源码时，从最新远端主分支创建 `fixed` 分支，修复、验证并提交，直接推送并向该主分支创建 PR。提供 PR 链接后结束本次发布。用户合并后重新运行发布流程。源码发布完成后直接交付结果，仅在用户明确要求打包时进入打包流程。各阶段的检查及证据要求见 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)。
 6. **更新 Harness 与全量合规复检**：当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，按 [更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md) 运行 `node scripts/harness.mjs self-update [--packs-dir ..] [--root <Workspace或项目根> ...] [--project <ID> ...]` 检查上游 Harness 工程版本与各 Skills 能力包。存在安全可更新项时凭预览摘要执行 `--apply <sha256>`：先安全快进替换 Harness 并切换新进程加载新版 Harness，再将全部 Skills 能力包同步至与上游一致，更新现有项目受管层与 Workspace 运行脚本；随后依据最新 Skills 与门禁全面检查当前项目结构、各类脚本合规性（包括禁止私自修改 Rust 构建目录及 Python 脚本清理/转换）和文件位置与引用关系。所有不合规脚本完成清理/转换、文件位置与引用关系完成重构并通过校验后，再由新版升级 Skill 运行 `self-update --recheck` 执行二次复检，二次复检全部通过才算升级完成；遇到脏工作区、分叉分支或本地改动的受管层时停止并如实报告。
