@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
 import { ordinaryPath, projectStatePath, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { agentsPath, appendRustAgentInstructions, planRustAgentInstructions } from './rust-project-agents.mjs';
 import { frameworkDirectory, librarySnapshot } from './workspace-framework.mjs';
 
 function projectFile(root, relative) {
@@ -46,7 +47,8 @@ export function frameworkChanges(root, workspace, filename, defaults = {}) {
     libraries.push({ from: move.from, name: move.name, to, ...snapshot });
   }
   const files = new Map();
-  for (const edit of [...edits, ...(defaults.edits ?? []).filter(item => !edits.some(entry => entry?.path === item.path))]) {
+  const requested = [...edits, ...(defaults.edits ?? []).filter(item => !edits.some(entry => entry?.path === item.path))];
+  for (const edit of requested) {
     assertFields(edit, ['path', 'content', 'afterMove'], 'framework 文件变更');
     const target = projectFile(root, edit.path);
     const afterMove = edit.afterMove === true;
@@ -60,11 +62,17 @@ export function frameworkChanges(root, workspace, filename, defaults = {}) {
     }
     const stat = afterMove ? undefined : fs.lstatSync(target, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error('只能修改普通文件：' + edit.path);
-    if (!stat && edit.content === null) throw new Error('删除目标不存在：' + edit.path);
+    const content = edit.path === agentsPath ? appendRustAgentInstructions(edit.content, defaults.rustInstructions) : edit.content;
+    if (!stat && content === null) throw new Error('删除目标不存在：' + edit.path);
     const before = stat ? sha256(fs.readFileSync(target)) : null;
-    const after = edit.content === null ? null : sha256(Buffer.from(edit.content));
+    const after = content === null ? null : sha256(Buffer.from(content));
     if (before === after) continue;
-    files.set(key, { ...edit, before, after });
+    files.set(key, { ...edit, content, before, after });
+  }
+  if (!requested.some(edit => edit.path === agentsPath)) {
+    const agents = planRustAgentInstructions(root, defaults.rustInstructions);
+    if (agents) files.set(agentsPath, { path: agentsPath, content: agents.after.toString('utf8'),
+      before: agents.before ? sha256(agents.before) : null, after: sha256(agents.after) });
   }
   const ordered = [...files.values()].sort((left, right) => Number(left.afterMove === true) - Number(right.afterMove === true));
   const summary = { moves: libraries,

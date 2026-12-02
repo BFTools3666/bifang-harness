@@ -22,7 +22,7 @@ function write(root, relative, bytes) {
   fs.writeFileSync(file, bytes);
 }
 
-function createFixture(t) {
+function createFixture(t, { realRustPack = false } = {}) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-self-update-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const config = path.join(scratch, 'gitconfig');
@@ -78,7 +78,7 @@ function createFixture(t) {
     packRemotes.set(id, directory);
     git('init', '--quiet', '--initial-branch=' + branch, directory);
     git('config', '--file', config, '--add', 'url.' + pathToFileURL(directory).href + '.insteadOf', url);
-    if (governance.includes(id)) {
+    if (governance.includes(id) || (realRustPack && id === 'rust')) {
       const parent = process.env.BIFANG_TEST_PACKS_DIR ?? path.join(harnessRoot, '..');
       const source = path.resolve(parent, 'bifang-skills-for-' + id);
       fs.cpSync(path.join(source, '.agents'), path.join(directory, '.agents'), { recursive: true });
@@ -127,6 +127,38 @@ function createFixture(t) {
     packRemotes, initialPacks, engineRun, harness,
   };
 }
+
+test('self-update backfills missing Rust project guidance with current Harness and Skills', t => {
+  const f = createFixture(t, { realRustPack: true });
+  const { cache } = f.harness('packs', 'sync', '--pack', 'rust', '--pack', 'git');
+  const root = path.join(f.scratch, 'cargo_project');
+  write(root, 'Cargo.toml', '[package]\nname = "cargo_project"\nversion = "0.1.0"\n');
+  write(root, 'src/lib.rs', '');
+  const adoption = ['upgrade', '--root', root, '--adopt', '--cache-dir', cache];
+  const planned = f.harness(...adoption);
+  const { root: member } = f.harness(...adoption, '--apply', planned.sha256);
+  const local = '# Local Rust review rules\n';
+  write(member, 'AGENTS.md', local);
+
+  const update = ['self-update', '--root', member];
+  const preview = f.harness(...update);
+  assert.equal(preview.harness.status, 'current');
+  assert.ok(preview.packs.packs.every(pack => pack.status === 'current'));
+  const [project] = preview.targets[0].projects;
+  assert.equal(project.status, 'update-available');
+  assert.equal(project.before, project.after);
+  assert.deepEqual(project.operations, []);
+  assert.deepEqual(project.projectFiles.map(item => item.path), ['AGENTS.md']);
+  assert.equal(fs.readFileSync(path.join(member, 'AGENTS.md'), 'utf8'), local);
+
+  const applied = f.harness(...update, '--apply', preview.sha256);
+  assert.equal(applied.upgradeComplete, true);
+  assert.equal(applied.targets[0].projects[0].status, 'updated');
+  const contents = fs.readFileSync(path.join(member, 'AGENTS.md'), 'utf8');
+  assert.ok(contents.startsWith(local));
+  assert.match(contents, /https:\/\/github\.com\/deterministic-machines\/deslop-please/u);
+  assert.equal(f.harness(...update).hasUpdates, false);
+});
 
 test('self-update replaces upstream Harness and remote cache Skills, then checks and updates existing Workspace', t => {
   const f = createFixture(t);

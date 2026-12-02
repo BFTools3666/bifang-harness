@@ -4,6 +4,7 @@ import { digest, fileRecords, jsonBytes, ordinaryPath, sha256, writeTree } from 
 import { ensureFramework, workspaceFiles, workspaceLock, workspaceMemberId, workspaceRuntimeFiles, withFramework } from './workspace-layout.mjs';
 import { frameworkDirectory } from './workspace-framework.mjs';
 import { readWorkspace } from './workspace-runner.mjs';
+import { planRustAgentInstructions } from './rust-project-agents.mjs';
 
 function developmentEntries(scan, verified) {
   const routes = [];
@@ -34,7 +35,7 @@ function developmentEntries(scan, verified) {
 }
 
 /** repositoryIdentity 由 Git 能力包提供，用于在预览与应用之间复核仓库状态。 */
-export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified = []) {
+export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified = [], rustInstructions) {
   if (parent?.manifest.repository === 'monorepo' && fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) {
     throw new Error('Monorepo 成员中存在单独的 Git 仓库，须先明确其历史的迁移方式：' + root);
   }
@@ -67,6 +68,10 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
       const before = previous ? fs.readFileSync(file) : null;
       const after = files.get(relative).bytes;
       if (!before?.equals(after)) workspaceEdits.push({ file, relative, before, after, mode: previous?.mode });
+    }
+    if (manifest.repository === 'monorepo') {
+      const agents = planRustAgentInstructions(workspace, rustInstructions);
+      if (agents) workspaceEdits.push(agents);
     }
   }
   const beforeGit = repositoryIdentity(root, moving);
@@ -115,7 +120,7 @@ function assertOwnedWorkspace(root, member, files, expected) {
   if (remaining.size) changed(remaining.keys().next().value);
 }
 
-function replaceWorkspaceFile(lock, token, edit, undo) {
+export function replaceWorkspaceFile(lock, token, edit, undo) {
   const { file, before, after, mode } = edit;
   const entry = fs.lstatSync(file, { throwIfNoEntry: false });
   if (entry ? !entry.isFile() || !before?.equals(fs.readFileSync(file)) : before !== null) {

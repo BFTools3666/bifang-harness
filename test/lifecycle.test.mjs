@@ -14,6 +14,17 @@ import { createLogoFixture } from './logo-fixture.mjs';
 const brandSupportRoot = fileURLToPath(new URL('../.agents/skills/bifang-ui-brand-support/assets/brand-support/', import.meta.url));
 const managed = '.harness/bifang';
 const selections = (...ids) => ids.flatMap(id => ['--select', id]);
+const deslopUrl = 'https://github.com/deterministic-machines/deslop-please';
+
+function assertRustAgents(root) {
+  const instructions = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  assert.equal(instructions.split(deslopUrl).length, 2);
+  for (const requirement of ['cargo install deslop-please', 'deslop-please --lang rust',
+    'module-cycle', 'tangle', 'field-leak', 'shallow-module']) {
+    assert.ok(instructions.includes(requirement), requirement);
+  }
+  return instructions;
+}
 
 function invoke(root, command, args, options = {}) {
   if (args[0] === harness) args = [harness, ...engineArgs(args.slice(1))];
@@ -353,6 +364,7 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   const result = engine(root, 'create', ...packs, ...createArgs, '--apply');
   assert.equal(result.status, 'created');
   assert.equal(engine(root, 'verify', ...packs).inventorySha256, preview.inventorySha256);
+  assertRustAgents(root);
   const cargoManifest = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
   const frontendManifest = JSON.parse(fs.readFileSync(path.join(root, 'sample_tauri_gui/package.json'), 'utf8'));
   const tauriConfig = JSON.parse(fs.readFileSync(path.join(root, 'sample_tauri_gui/src-tauri/tauri.conf.json'), 'utf8'));
@@ -406,6 +418,9 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   const created = engine(root, 'create', ...packs, ...createArgs, '--apply');
   assert.equal(created.status, 'created');
   assert.deepEqual(created.initialized.map(item => item.capability), ['nsh.rust-core', 'nsh.adapter']);
+  assertRustAgents(root);
+  const agents = path.join(root, 'AGENTS.md');
+  fs.unlinkSync(agents);
   const runner = path.join(root, managed, 'skills/desktop-add-nsh-adapter/assets/runtime/run_scoped_tests.mjs');
   assert.match(invoke(root, process.execPath, [runner, 'rust']).stderr, /Rust 定向测试要求/u);
   const nshSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-nsh-adapter/SKILL.md'), 'utf8');
@@ -417,11 +432,14 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   const args = [...packs, '--select', 'nsh.core-review'];
   const upgrade = engine(root, 'upgrade', ...args);
   assert.deepEqual(upgrade.addedCapabilities, ['nsh.core-review', 'workflow.records']);
+  assert.ok(upgrade.framework.files.some(item => item.path === 'AGENTS.md'));
   assert.ok(upgrade.operations.some(item => item.path.endsWith('/check_core_first.mjs') && item.action === 'add'));
   assert.ok(upgrade.operations.every(item => item.action !== 'remove'));
   failed(root, 'upgrade', /摘要不匹配/u, ...args, '--apply', 'wrong');
+  assert.ok(!fs.existsSync(agents));
   const applied = engine(root, 'upgrade', ...args, '--apply', upgrade.sha256);
   const member = applied.root;
+  assertRustAgents(member);
   product = path.join(member, 'Cargo.toml');
   assert.equal(applied.verification.inventorySha256, upgrade.after);
   assert.ok(applied.verification.skills.includes('rust.core-review'));
@@ -458,18 +476,28 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   assert.match(fs.readFileSync(edited, 'utf8'), /Local edit/u);
 });
 
-test('legacy adoption installs locally linked roles and preserves the project entry', t => {
+test('legacy Rust adoption adds structure review instructions and preserves the project entry', t => {
   const { root, scratch, createArgs } = fixture(t, 'adoption_sample', 'nsh.desktop');
   const creation = engine(root, 'create', ...createArgs);
   engine(root, 'create', ...createArgs, '--apply');
   fs.renameSync(path.join(root, managed), path.join(scratch, 'prior-layer'));
   const agents = path.join(root, 'AGENTS.md');
+  const localRules = 'Legacy entry with local rules.\n\nFollow the local review conventions.\n';
   fs.writeFileSync(agents, 'Legacy entry with local rules.\n');
   const argv = ['--adopt', '--select', 'nsh.desktop'];
+  const stale = engine(root, 'upgrade', ...argv);
+  fs.writeFileSync(agents, localRules);
+  failed(root, 'upgrade', /摘要不匹配/u, ...argv, '--apply', stale.sha256);
   const preview = engine(root, 'upgrade', ...argv);
   assert.equal(preview.before, null);
+  assert.ok(preview.framework.files.some(item => item.path === 'AGENTS.md'));
+  assert.equal(fs.readFileSync(agents, 'utf8'), localRules);
   const applied = engine(root, 'upgrade', ...argv, '--apply', preview.sha256);
-  assert.equal(fs.readFileSync(path.join(applied.root, 'AGENTS.md'), 'utf8'), 'Legacy entry with local rules.\n');
+  const instructions = assertRustAgents(applied.root);
+  assert.ok(instructions.startsWith(localRules));
+  const repeat = engine(applied.root, 'upgrade');
+  engine(applied.root, 'upgrade', '--apply', repeat.sha256);
+  assert.equal(assertRustAgents(applied.root), instructions);
   const localRoot = path.join(applied.root, managed);
   const index = fs.readFileSync(path.join(localRoot, 'SKILLS.md'), 'utf8');
   const workflow = fs.readFileSync(path.join(localRoot, 'WORKFLOWS.md'), 'utf8');

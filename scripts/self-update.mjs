@@ -8,6 +8,7 @@ import { readLayer } from './managed-layer.mjs';
 import { currentSources, gitOptions, openPackCatalog, packCache, packStatus, remoteHead, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { auditTargetCompliance } from './project-compliance.mjs';
 import { upgradeProject, verifyProject } from './project-lifecycle.mjs';
+import { scanProject } from './project-scan.mjs';
 import { findCargoTargetOverrides, officialCargoGatePaths } from './script-policy.mjs';
 import { orderCapabilities } from './selection.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt, workspaceFiles, workspaceLock, workspaceRuntimeFiles } from './workspace-layout.mjs';
@@ -221,7 +222,7 @@ function applyWorkspaceRuntimeUpdates(workspaceRoot, manifest) {
   }
 }
 
-function memberExternalPackIds(layer, registeredIds) {
+function memberExternalPackIds(layer, registeredIds, root) {
   const ids = new Set(['git']);
   for (const source of layer.packSources ?? []) {
     if (registeredIds.has(source.id)) ids.add(source.id);
@@ -230,6 +231,8 @@ function memberExternalPackIds(layer, registeredIds) {
     const pack = capability.split('.')[0];
     if (registeredIds.has(pack)) ids.add(pack);
   }
+  if (registeredIds.has('rust') && !ids.has('rust') &&
+      scanProject(root).projects.some(project => project.technologies.includes('Rust'))) ids.add('rust');
   return [...ids].sort();
 }
 
@@ -279,7 +282,7 @@ function collectProjectPackIds(targets, registeredIds) {
       try {
         const layer = readLayer(member.root);
         if (!layer) continue;
-        for (const id of memberExternalPackIds(layer, registeredIds)) ids.add(id);
+        for (const id of memberExternalPackIds(layer, registeredIds, member.root)) ids.add(id);
       } catch { /* reported during member inspection */ }
     }
   }
@@ -340,6 +343,7 @@ async function inspectPacks(registry, { packsDir, cache, targets }) {
 function upgradeHasChanges(preview) {
   return preview.operations.length > 0 ||
     (preview.packUpdates?.length ?? 0) > 0 ||
+    (preview.framework?.files?.length ?? 0) > 0 ||
     (preview.migration?.workspaceFiles?.length ?? 0) > 0 ||
     Boolean(preview.migration?.updateWorkspaceManifest) ||
     Boolean(preview.migration?.createFramework) ||
@@ -356,7 +360,7 @@ async function inspectMemberPreview(member, { harness, packInfo, previewCatalog,
   if (!layer) {
     return { id: member.id, root: member.root, status: 'unmanaged', message: '该项目尚未接入受管层，如需接入请运行 upgrade --adopt' };
   }
-  const requiredPacks = memberExternalPackIds(layer, registeredIds);
+  const requiredPacks = memberExternalPackIds(layer, registeredIds, member.root);
   const byId = new Map(packInfo.packs.map(pack => [pack.id, pack]));
   const upstreamPackUpdates = [];
   for (const id of requiredPacks) {
@@ -388,6 +392,7 @@ async function inspectMemberPreview(member, { harness, packInfo, previewCatalog,
         ...(changed ? { upgradeSha256: preview.sha256 } : {}),
         migrationAction: preview.migration?.action,
         operations: preview.operations,
+        projectFiles: preview.framework?.files ?? [],
         packUpdates: preview.packUpdates ?? [],
         workspaceFiles: preview.migration?.workspaceFiles ?? [],
       };
@@ -610,6 +615,7 @@ async function applyPostHarness({ harnessRoot, values }) {
           after: preview.after,
           migrationAction: preview.migration?.action,
           operations: preview.operations,
+          projectFiles: preview.framework?.files ?? [],
           packUpdates: preview.packUpdates ?? [],
           workspaceFiles: preview.migration?.workspaceFiles ?? [],
           verification: verified,
@@ -904,6 +910,12 @@ export function renderSelfUpdateReport(report) {
         }
         if (project.operations?.length) {
           lines.push('  - 受管文件：' + project.operations.map(item => item.action + ' ' + item.path).join('，'));
+        }
+        if (project.projectFiles?.length) {
+          lines.push('  - 项目文件 ' + project.projectFiles.map(item => item.path).join('、'));
+        }
+        if (project.workspaceFiles?.length) {
+          lines.push('  - Workspace 文件 ' + project.workspaceFiles.map(item => item.path).join('、'));
         }
         if (project.issues?.length) lines.push('  - 待确认：' + project.issues.join('；'));
         if (project.verifyError) lines.push('  - verify 失败：' + project.verifyError);

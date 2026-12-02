@@ -5,6 +5,7 @@ import { readWorkspace, validateWorkspace, workspaceManifest } from './workspace
 import { stageRunnerName } from './stage-runner.mjs';
 import { workspaceCargoIgnore } from './workspace-cargo.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
+import { appendRustAgentInstructions } from './rust-project-agents.mjs';
 
 export const workspaceRunner = '.harness/run-workspace.mjs';
 export const workspaceLock = '.harness/workspace-add.lock';
@@ -76,7 +77,7 @@ export function ensureFramework(root) {
   return !current;
 }
 
-export function workspaceFiles(manifest) {
+export function workspaceFiles(manifest, rustInstructions) {
   const packageJson = {
     name: 'bifang-workspace',
     private: true,
@@ -131,6 +132,6 @@ export function workspaceFiles(manifest) {
       ['.gitattributes', { bytes: Buffer.from(releaseAttributes) }],
       ['framework/.gitkeep', { bytes: Buffer.alloc(0) }]] : []),
     ...[...runtimeSources].map(([target, source]) => [target, { bytes: fs.readFileSync(new URL('./' + source, import.meta.url)) }]),
-    ['AGENTS.md', { bytes: Buffer.from(agents) }],
+    ['AGENTS.md', { bytes: Buffer.from(appendRustAgentInstructions(agents, rustInstructions)) }],
   ]);
 }

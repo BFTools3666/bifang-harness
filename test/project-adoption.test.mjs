@@ -147,6 +147,34 @@ test('Go adoption fingerprints Node and legacy packaging entries without executi
   assert.equal(fs.existsSync(path.join(root, '.harness')), false);
 });
 
+test('a standalone Cargo project gets structure review guidance during automatic adoption', t => {
+  const root = fixture(t, 'legacy_cargo');
+  write(root, 'Cargo.toml', '[package]\nname = "legacy_cargo"\nversion = "0.1.0"\n');
+  write(root, 'src/lib.rs');
+  const url = 'https://github.com/deterministic-machines/deslop-please';
+  const listing = '# 能力地图\n\n[deslop-please](' + url + ') 诊断代码 module-cycle、tangle、field-leak、shallow-module。\n';
+  write(root, 'AGENTS.md', listing);
+  const preview = run('upgrade', root, '--adopt');
+  assert.equal(preview.mode, 'workflow');
+  assert.ok(preview.selection.includes('rust.best-practices'));
+  assert.ok(preview.framework.files.some(item => item.path === 'AGENTS.md'));
+  const adopted = run('upgrade', root, '--adopt', '--apply', preview.sha256);
+  const agents = path.join(adopted.root, 'AGENTS.md');
+  const instructions = fs.readFileSync(agents, 'utf8');
+  assert.ok(instructions.startsWith(listing));
+  assert.match(instructions, /`deslop-please --lang rust`/u);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), /deslop-please/u);
+
+  const manual = '# Existing Rust rules\n\nUse [deslop-please](' + url + ') to review module structure.\n' +
+    'Check layers for module-cycle and tangle. Encapsulate field-leak and shallow-module together.\n' +
+    'Draw a diagram of the current and proposed module structure.\n';
+  fs.writeFileSync(agents, manual);
+  const upgrade = run('upgrade', adopted.root);
+  assert.equal(upgrade.framework.files.some(item => item.path === 'AGENTS.md'), false);
+  run('upgrade', adopted.root, '--apply', upgrade.sha256);
+  assert.equal(fs.readFileSync(agents, 'utf8'), manual);
+});
+
 test('an existing frontend can adopt the workflow and later enable its adapter', t => {
   const root = fixture(t, 'legacy_web');
   web(root, '.', { entry: false });

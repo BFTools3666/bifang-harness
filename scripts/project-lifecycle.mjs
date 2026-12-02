@@ -20,6 +20,7 @@ import { applyWorkspaceMigration, planWorkspaceMigration } from './workspace-mig
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
 import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
+import { agentsPath, appendRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
 
 const creationPath = '.harness/creation.json';
 
@@ -262,6 +263,11 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     identityResources: resources.receipt,
     initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
   const files = scaffoldFiles(identity, record, workspace, adapterLayout?.command);
+  const rustInstructions = rustAgentInstructions(bundle);
+  if (rustInstructions) {
+    const entry = files.get(agentsPath);
+    entry.bytes = Buffer.from(appendRustAgentInstructions(entry.bytes.toString('utf8'), rustInstructions));
+  }
   if (adapterLayout?.flatAdapter && fs.lstatSync(path.join(directory, 'README.md'), { throwIfNoEntry: false })?.isFile()) {
     files.delete('README.md');
   }
@@ -387,7 +393,12 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const additions = recommended?.selected ?? chosen ?? [];
   const nextSelection = [...new Set([...remaining, ...adoptionDefaults, ...additions,
     ...(removeSet.has('workflow.records') ? [] : ['workflow.records'])])];
-  const plan = planSelection(catalog, nextSelection);
+  let plan = planSelection(catalog, nextSelection);
+  const rustQuality = 'rust.best-practices';
+  if (catalog.capabilities.has(rustQuality) && !removeSet.has(rustQuality) &&
+      !plan.steps.some(step => step.id === rustQuality) && scan.projects.some(project => project.technologies.includes('Rust'))) {
+    plan = planSelection(catalog, [...plan.selected, rustQuality]);
+  }
   for (const id of removeSet) {
     if (plan.steps.some(step => step.id === id)) {
       throw new Error('能力 ' + id + ' 仍被其他已保留能力依赖，无法移除');
@@ -402,7 +413,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const verified = await checkProject(root, plan, true);
   const { repositoryIdentity } = await importCapabilityScript([catalog.capabilities.get('git.release')], 'git.release',
     'scripts/repository.mjs', '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
-  const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified);
+  const bundle = buildLayer(plan, catalog, harnessRoot);
+  const rustInstructions = rustAgentInstructions(bundle);
+  const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified, rustInstructions);
   const migratedRoot = migration.summary.projectRoot;
   const created = projectStatePath(root, 'creation.json');
   const projectId = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile() ? readCreation(root).project?.projectId : undefined;
@@ -411,7 +424,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   if (core && parent && fs.lstatSync(ordinaryPath(parent.root, core.to), { throwIfNoEntry: false })) {
     throw new Error('framework 库目录已存在：' + core.to);
   }
-  const changes = frameworkChanges(root, parent?.root, values['framework-plan'], { edits: stageEdits(root, scan, verified, core) });
+  const changes = frameworkChanges(root, parent?.root, values['framework-plan'], {
+    edits: stageEdits(root, scan, verified, core), rustInstructions,
+  });
   const currentFramework = inspectFramework(root, parent?.root, { snapshot: true });
   const patchedPaths = new Map(changes.files.map(edit => [edit.path, edit.content]));
   const references = patchedPaths.size ? dependencyReferences(root, patchedPaths)
@@ -433,7 +448,6 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     return { status: 'needs-review', workflow: 'upgrade', action: current ? 'upgrade' : 'adopt',
       root, scan, migration: migration.summary, framework: plannedFramework, issues };
   }
-  const bundle = buildLayer(plan, catalog, harnessRoot);
   const operations = diffFiles(current?.files ?? [], bundle.lock.files);
   if (current?.sha256 !== bundle.lock.sha256) operations.push({ action: current ? 'update' : 'add', path: 'inventory.json' });
   const previous = new Map(current?.packSources?.map(source => [source.id, source.commit]));

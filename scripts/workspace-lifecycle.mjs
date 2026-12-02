@@ -13,11 +13,13 @@ import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
 import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspaceCreationTitle } from './workflow-forms.mjs';
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
+import { replaceWorkspaceFile } from './workspace-migration.mjs';
+import { planRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 import { cargoManifest, liftProjectWorkspace, validateWorkspaceCargo, workspaceCargoTemplate } from './workspace-cargo.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
-async function installNewWorkspace(root, values, manifest, { populate, plan, catalog } = {}) {
+async function installNewWorkspace(root, values, manifest, { populate, plan, catalog, rustInstructions } = {}) {
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
   try {
     const stagedRoot = path.join(stage, 'workspace');
@@ -25,7 +27,7 @@ async function installNewWorkspace(root, values, manifest, { populate, plan, cat
     fs.mkdirSync(path.join(stagedRoot, frameworkDirectory));
     fs.writeFileSync(path.join(stagedRoot, cargoManifest), workspaceCargoTemplate(), { flag: 'wx' });
     const members = populate ? await populate(stagedRoot) : [];
-    writeTree(stagedRoot, workspaceFiles(withFramework({ ...manifest, projects: members })));
+    writeTree(stagedRoot, workspaceFiles(withFramework({ ...manifest, projects: members }), rustInstructions));
     validateWorkspaceCargo(stagedRoot);
     if (plan) await initializeGitWorkspace(plan, stagedRoot);
     else await initializeGitWorkspaceFromCatalog(catalog, stagedRoot);
@@ -136,6 +138,10 @@ function workspaceCreationSummary(workspace, entries, backend) {
     projects: entries.map(({ prepared }) => ({ ...prepared.preview, purpose: prepared.purpose })) };
 }
 
+function workspaceRustInstructions(entries) {
+  return entries.map(({ prepared }) => rustAgentInstructions(prepared.bundle)).find(Boolean);
+}
+
 export async function createWorkspaceProjects(input) {
   const { values, catalog, harnessRoot } = input;
   const root = creationRoot(values.root);
@@ -147,6 +153,7 @@ export async function createWorkspaceProjects(input) {
   if (!values.apply) return { status: 'preview', ...result };
   const projects = await installNewWorkspace(root, values, workspaceBlueprint(names, backend), {
     plan: entries[0].prepared.plan,
+    rustInstructions: workspaceRustInstructions(entries),
     populate: async stagedRoot => {
       const staged = await scaffoldMembers(entries, stagedRoot, harnessRoot, true);
       return staged.map(({ member }) => member);
@@ -236,9 +243,10 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend) {
   try {
     const current = readWorkspace(workspace);
     assertVacantEntries(entries, current.manifest);
+    const monorepo = current.manifest.repository === 'monorepo';
+    const agents = monorepo ? planRustAgentInstructions(workspace, workspaceRustInstructions(entries)) : null;
     const stage = fs.mkdtempSync(path.join(directory, '.bifang-project-'));
     let preserveStage = false;
-    const monorepo = current.manifest.repository === 'monorepo';
     const rootCargo = ordinaryPath(workspace, cargoManifest);
     const cargoBefore = fs.lstatSync(rootCargo, { throwIfNoEntry: false })?.isFile() ? fs.readFileSync(rootCargo) : null;
     try {
@@ -253,6 +261,7 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend) {
       assertVacantEntries(entries, current.manifest);
       const frameworkCreated = ensureFramework(workspace);
       const installed = [];
+      const workspaceUndo = [];
       try {
         for (const name of fs.readdirSync(path.join(stage, frameworkDirectory))) {
           const relative = frameworkDirectory + '/' + name;
@@ -275,11 +284,13 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend) {
         }
         if (installed.some(item => item.cargo)) validateWorkspaceCargo(workspace);
         if (!fs.readFileSync(current.file).equals(current.bytes)) throw new Error('Workspace 清单已改变，请重新核对');
+        if (agents) replaceWorkspaceFile(stage, 'next-workspace-agents', agents, workspaceUndo);
         fs.renameSync(stagedManifest, current.file);
       } catch (error) {
         // A published directory may have received user edits while its name was visible.
         preserveStage = installed.some(item => !item.cargo);
         try {
+          for (const undo of workspaceUndo.reverse()) undo();
           for (const { source, target, entry, cargo } of installed.reverse()) {
             if (cargo) {
               if (cargoBefore) fs.writeFileSync(rootCargo, cargoBefore);

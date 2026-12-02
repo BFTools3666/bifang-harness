@@ -350,6 +350,8 @@ Rust 库移到根 `framework/` 后仍可属于原产品的 Cargo workspace。例
 
 对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Tauri、NSH，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原文件、Git 和本地改动整体进入同名子目录。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)，Harness 源码维护走本仓 [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)。
 
+Rust 项目在创建时写入 `AGENTS.md` 的结构检查规则，包含 deslop-please 的安装、运行和诊断处理。接入、升级和自更新会检查项目原有的规则，并在应用 Plan 时补齐缺失内容。Monorepo 同时检查仓库根的 `AGENTS.md`，以覆盖共享 Rust 库。
+
 ```sh
 node scripts/harness.mjs upgrade --root /path/to/existing_project --adopt --format markdown
 node scripts/harness.mjs upgrade --root /path/to/existing_project --adopt --apply '<用户确认的 Plan 摘要>'

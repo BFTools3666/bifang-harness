@@ -363,6 +363,13 @@ test('Workspace member creation reviews and creates NSH, Go and React Web as sib
   assert.deepEqual(nsh.targetPlatforms, ['macos', 'ios', 'android']);
   assert.deepEqual(nsh.development.map(route => route.id), ['nsh-desktop', 'nsh-android', 'nsh-ios']);
   const nshRoot = path.join(root, nsh.directory);
+  const readAgents = directory => fs.readFileSync(path.join(directory, 'AGENTS.md'), 'utf8');
+  for (const directory of [root, nshRoot]) {
+    assert.match(readAgents(directory), /https:\/\/github\.com\/deterministic-machines\/deslop-please/u);
+  }
+  for (const directory of [path.join(root, server.directory), path.join(root, web.directory)]) {
+    assert.doesNotMatch(readAgents(directory), /deslop-please/u);
+  }
   assert.ok(!fs.existsSync(path.join(nshRoot, 'member_suite_nsh/backend.ts')));
   const core = fs.readFileSync(path.join(root, 'framework/member_suite_domain/src/lib.rs'), 'utf8');
   assert.match(core, /pub async fn scaffold_status/u);
@@ -635,6 +642,10 @@ test('Workspace starts empty and accepts many separate projects of different and
   const created = harness('create', '--empty-workspace', '--root', root, '--apply');
   assert.equal(created.name, 'Product Workspace');
   assert.deepEqual(manifest().projects, []);
+  const agents = path.join(root, 'AGENTS.md');
+  fs.appendFileSync(agents, '\nKeep the local Workspace rules.\n');
+  const originalAgents = fs.readFileSync(agents, 'utf8');
+  const deslopUrl = /https:\/\/github\.com\/deterministic-machines\/deslop-please/gu;
   const packagePath = path.join(root, 'package.json');
   const packageBytes = fs.readFileSync(packagePath);
   assert.deepEqual(Object.keys(JSON.parse(packageBytes).scripts), ['projects', 'dev', 'debug', 'test']);
@@ -678,8 +689,19 @@ test('Workspace starts empty and accepts many separate projects of different and
     const stages = JSON.parse(fs.readFileSync(path.join(memberRoot, '.harness/stages.json'), 'utf8'));
     assert.deepEqual(stages.test.unit.map(unit => unit.capability), creation.verified.map(item => item.capability));
     assert.deepEqual(fs.readFileSync(packagePath), packageBytes);
+    if (technology === 'Go') assert.equal(fs.readFileSync(agents, 'utf8'), originalAgents);
   }
   assert.deepEqual(manifest().projects.map(item => item.id), projects.map(row => row[6]));
+  const appendedAgents = fs.readFileSync(agents, 'utf8');
+  assert.ok(appendedAgents.startsWith(originalAgents));
+  assert.equal([...appendedAgents.matchAll(deslopUrl)].length, 1);
+  fs.writeFileSync(agents, originalAgents);
+  const rustMember = ['--root', root, '--project', 'ops_nsh'];
+  const rustUpgrade = harness('upgrade', ...rustMember);
+  assert.deepEqual(rustUpgrade.migration.workspaceFiles.map(item => item.path), ['AGENTS.md']);
+  assert.equal(fs.readFileSync(agents, 'utf8'), originalAgents);
+  harness('upgrade', ...rustMember, '--apply', rustUpgrade.sha256);
+  assert.equal(fs.readFileSync(agents, 'utf8'), appendedAgents);
   for (const id of ['ops_nsh', 'ledger_tauri']) {
     const scope = ['--root', root, '--project', id];
     const [form] = harness('form', 'package', ...scope).forms;
