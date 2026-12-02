@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { buildProject, prepareRelease, releaseStateHost, shipRelease } from '../scripts/release-lifecycle.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { engineArgs, engineFile as harness, packRoot, resource, testCatalog } from './workspace.mjs';
@@ -148,7 +148,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       const [form] = readForm('package', ['--root', root]).forms;
       assert.deepEqual(form.targets.map(target => target.value), ['firefox-mv2']);
       const release = readForm('release', ['--selection', path.join(root, managed, 'capabilities.json')]);
-      assert.deepEqual(release.packageTargets, [{ capability: form.capability, targets: form.targets }]);
+      assert.equal(release.packageTargets, undefined);
       assert.deepEqual(fs.readFileSync(path.join(root, id, 'assets/icon.png')), selectedIcons.get('icon.png'));
       const locale = JSON.parse(fs.readFileSync(path.join(root, id, 'locales/en/messages.json'), 'utf8'));
       assert.equal(locale.projectName.message, 'Web & $$ Extension');
@@ -232,101 +232,79 @@ test('existing frontend service requires a URL and never scaffolds a server', t 
     /VITE_APP_ENV=beta\nVITE_API_BASE_URL=https:\/\/beta-api\.example\.invalid\/v1/u);
 });
 
-test('a combined release uses each adapter version and operations runs the selected packaging route', async t => {
+test('independent package builds verify a clean release tag and run requested artifact E2E', async t => {
   const { root, scratch, request, logo, createArgs } = fixture(t, 'combined_release', 'react-web.adapter', 'plasmo-extension.adapter');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'combined_release', nameZh: '组合发布', nameEn: 'Combined Release', owner: 'Test Owner',
     targetPlatforms: ['web', 'chrome-mv3', 'firefox-mv2'], ...logo,
   }));
   engine(root, 'create', ...createArgs, '--apply');
-  const readForm = stage => JSON.parse(command(root, process.execPath, [harness, 'form', stage, '--root', root]));
-  assert.deepEqual(readForm('package').forms.map(form => form.capability), ['plasmo-extension.package', 'react-web.build']);
-  assert.deepEqual(readForm('release').selection, ['react-web.adapter', 'plasmo-extension.adapter']);
-  assert.deepEqual(engine(root, 'version', '--expect', '0.1.0').sources, [
-    { capability: 'plasmo-extension.adapter', version: '0.1.0' },
-    { capability: 'react-web.adapter', version: '0.1.0' },
-  ]);
-  failed(root, 'version', /目标版本 0\.2\.0 不一致/u, '--expect', '0.2.0');
-  assert.ok(!fs.existsSync(path.join(root, '.git')));
+  const packageForm = JSON.parse(command(scratch, process.execPath, [harness, 'form', 'package', '--root', root]));
+  assert.deepEqual(packageForm.forms.map(form => form.capability),
+    ['plasmo-extension.package', 'react-web.build']);
   const git = (...args) => command(root, 'git', args);
   fs.copyFileSync(resource('rust.core', 'assets/core-workspace/.gitignore'), path.join(root, '.gitignore'));
   git('init', '--template=', '--initial-branch=main');
-  git('config', '--local', 'user.name', 'Lifecycle Fixture');
-  git('config', '--local', 'user.email', 'fixture@example.invalid');
-  git('config', '--local', 'commit.gpgSign', 'false');
-  git('config', '--local', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
+  git('config', 'user.name', 'Lifecycle Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
+  const { file, stages } = registerFixtureUnit(root);
+  stages.release.e2e.push({ cwd: '.', command: 'node', args: ['.harness/artifact.e2e.mjs'] });
+  fs.writeFileSync(file, JSON.stringify(stages));
+  fs.writeFileSync(path.join(root, '.harness/artifact.e2e.mjs'), [
+    'import assert from "node:assert/strict";',
+    'import fs from "node:fs";',
+    'assert.equal(process.env.BIFANG_STAGE, "release");',
+    'const [artifact] = JSON.parse(process.env.BIFANG_ARTIFACTS);',
+    'assert.ok(artifact.includes(".pending-"));',
+    'assert.equal(fs.readFileSync(artifact, "utf8"), "<h1>Fixture</h1>");',
+  ].join('\n'));
+  git('add', '--all');
+  git('commit', '-m', 'chore: Initialize combined fixture');
+  const remote = path.join(scratch, 'combined.git');
+  git('init', '--bare', '--template=', '--initial-branch=main', remote);
+  git('remote', 'add', 'origin', remote);
+  git('push', 'origin', 'main');
   const release = path.join(scratch, 'release.json');
-  const releaseRequest = {
-    branch: 'main', channel: 'release', version: '0.1.0', date: '2026-11-29',
-    notes: { featureOptimizations: [{ 'zh-CN': '增加 Web 页面', 'en-US': 'Added a web page' }] },
-    gates: { ...skipGates, e2e: { enabled: true } },
-    after: { action: 'package', capability: 'react-web.build', target: 'web' },
-  };
-  fs.writeFileSync(release, JSON.stringify(releaseRequest));
-  const manifest = path.join(root, 'combined_release_extension/package.json');
-  const original = fs.readFileSync(manifest);
-  fs.writeFileSync(manifest, JSON.stringify({ ...JSON.parse(original), version: '0.2.0' }));
-  failed(root, 'version', /plasmo-extension\.adapter=0\.2\.0、react-web\.adapter=0\.1\.0/u);
-  failed(root, 'release', /需要干净的工作区/u, '--request', release);
-  git('add', '--all');
-  git('commit', '-m', 'test: 记录适配器版本不一致的组合工程');
-  failed(root, 'release', /发布版本须一致/u, '--request', release);
-  fs.writeFileSync(manifest, original);
-  const { file: stageFile, stages } = registerFixtureUnit(root);
-  git('add', '--all');
-  git('commit', '-m', 'chore: 初始化组合夹具');
-  for (const member of ['combined_release_web', 'combined_release_extension']) {
-    for (const stage of ['dev', 'test', 'beta', 'release']) {
-      assert.match(git('show', 'HEAD:' + member + '/.env.' + stage), new RegExp('_APP_ENV=' + stage + '\\b', 'u'));
-    }
-  }
-
-  fs.writeFileSync(release, JSON.stringify({ ...releaseRequest, after: { ...releaseRequest.after, target: 'linux' } }));
-  failed(root, 'release', /打包表单未提供此 ship 目标：linux/u, '--request', release);
-  assert.equal(git('tag', '--list'), '');
-  assert.ok(!fs.existsSync(path.join(root, '.harness/release-context.json')));
-  fs.writeFileSync(release, JSON.stringify(releaseRequest));
-  failed(root, 'release', /登记 release\.e2e 命令/u, '--request', release);
-  stages.release.e2e.push({ cwd: '.', command: 'node', args: ['.harness/phase.e2e.mjs'] });
-  fs.writeFileSync(stageFile, JSON.stringify(stages));
-  fs.writeFileSync(path.join(root, '.harness/phase.e2e.mjs'),
-    'import assert from "node:assert/strict";\nimport fs from "node:fs";\n' +
-    'assert.equal(process.env.BIFANG_STAGE, "release");\n' +
-    'const [artifact] = JSON.parse(process.env.BIFANG_ARTIFACTS);\n' +
-    'assert.ok(artifact.includes(".pending-"));\n' +
-    'assert.equal(fs.readFileSync(artifact, "utf8"), "<h1>Fixture</h1>");\n');
-  git('add', '--all');
-  git('commit', '-m', 'test: 登记组合夹具验收');
-
+  fs.writeFileSync(release, JSON.stringify({ channel: 'release', date: '2026-11-29', gates: skipGates }));
   const preview = engine(root, 'release', '--request', release);
-  assert.equal(preview.nextRole, undefined);
   const released = engine(root, 'release', '--request', release, '--apply', preview.sha256);
   assert.equal(released.status, 'released');
-  assert.equal(released.nextRole, 'operations');
-  const ship = engine(root, 'ship');
-  assert.deepEqual(engine(root, 'build'), ship);
+  assert.equal(released.nextRole, undefined);
+  assert.ok(!fs.existsSync(path.join(root, '.harness/release-context.json')));
+  assert.ok(!fs.existsSync(path.join(root, 'release/artifacts')));
+  failed(root, 'build', /--tag/u);
+  git('switch', '--detach', released.release.tag);
+  const args = ['--tag', released.release.tag, '--stage', 'release', '--capability', 'react-web.build', '--target', 'web', '--e2e'];
+  const ship = engine(root, 'ship', ...args);
+  assert.deepEqual(engine(root, 'build', ...args), ship);
   assert.equal(ship.route.cwd, path.join(root, 'combined_release_web'));
   assert.deepEqual(ship.route.args, ['run', 'build']);
-  assert.equal(ship.route.target, 'web');
-  assert.equal(path.basename(ship.route.skill), 'SKILL.md');
-  assert.equal(path.basename(ship.route.form), 'package-form.json');
-  assert.equal(ship.nextRole, undefined);
-  assert.ok(!fs.existsSync(ship.route.artifact));
+  assert.equal(ship.releaseHead, released.head);
+  failed(root, 'build', /未提供此 ship 目标：linux/u, ...args.slice(0, 6), '--target', 'linux');
 
   const catalog = testCatalog();
   const script = path.join(scratch, 'package.cjs');
   const artifact = path.join(scratch, 'index.html');
+  const options = { root, tag: released.release.tag, stage: 'release', capability: 'react-web.build', target: 'web', e2e: true };
+  const notesHook = path.join(scratch, 'notes-ship.mjs');
+  fs.writeFileSync(notesHook, 'export const ship = () => ({ requiresReleaseNotes: true });\n');
+  catalog.capabilities.get('react-web.build').hooks.ship = notesHook;
+  await assert.rejects(buildProject({ catalog, values: options }), /标签中已提交的 release-notes\.json/u);
   const hook = path.join(scratch, 'ship.mjs');
-  fs.writeFileSync(hook, 'export function ship({ root }) {\n' +
-    '  return { cwd: root, command: process.execPath, args: ' + JSON.stringify([script, artifact]) + ' };\n}\n' +
-    'export function collectArtifacts({ stdout }) { return [stdout.split("\\n")[0]]; }\n');
+  fs.writeFileSync(hook, [
+    'export function ship({ root }) {',
+    '  return { cwd: root, command: process.execPath, args: ' + JSON.stringify([script, artifact]) + ' };',
+    '}',
+    'export function collectArtifacts({ stdout }) { return [stdout.split("\\n")[0]]; }',
+  ].join('\n'));
   catalog.capabilities.get('react-web.build').hooks.ship = hook;
-  const planned = await shipRelease({ catalog, values: { root } });
-  const values = { root, apply: planned.sha256 };
+  const planned = await shipRelease({ catalog, values: options });
+  const values = { ...options, apply: planned.sha256 };
   fs.writeFileSync(script, 'process.exit(1);\n');
   await assert.rejects(shipRelease({ catalog, values }), /能力包打包失败/u);
   assert.equal(fs.existsSync(artifact), false);
-
   const packagingScript = contents => 'require("node:assert/strict").equal(process.env.BIFANG_STAGE, "release");\n' +
     'require("node:fs").writeFileSync(process.argv[2], ' + JSON.stringify(contents) + ');\n' +
     'console.log(process.argv[2]);\nconsole.log("x".repeat(9000));\n';
@@ -339,33 +317,21 @@ test('a combined release uses each adapter version and operations runs the selec
   assert.deepEqual(shipped.verification.e2e, { status: 'passed', commands: 1 });
   assert.equal(shipped.verification.unit.results.length, 2);
   assert.notEqual(shipped.artifacts[0], artifact);
-  assert.equal(path.dirname(shipped.manifest), path.dirname(path.dirname(shipped.artifacts[0])));
   const collected = JSON.parse(fs.readFileSync(shipped.manifest));
   assert.equal(collected.releaseHead, released.head);
   assert.equal(collected.tag, released.release.tag);
-  assert.equal(collected.artifacts[0].source, artifact);
   assert.equal(collected.artifacts[0].sha256, createHash('sha256').update('<h1>Fixture</h1>').digest('hex'));
   assert.deepEqual(collected.verification, shipped.verification);
   assert.equal(git('status', '--porcelain'), '');
   assert.equal(shipped.output.length, 8000);
   assert.equal(fs.readFileSync(shipped.artifacts[0], 'utf8'), '<h1>Fixture</h1>');
 
-  // An older release pack offers the same validated preview, but owned its build step.
-  const releaseSkill = catalog.capabilities.get('release.workflow');
   const oldSkill = path.join(scratch, 'old-release');
   fs.mkdirSync(path.join(oldSkill, 'scripts'), { recursive: true });
-  const workflow = pathToFileURL(path.join(path.dirname(releaseSkill.skill), 'scripts/release-workflow.mjs')).href;
   fs.writeFileSync(path.join(oldSkill, 'scripts/release-workflow.mjs'),
-    'import { createReleaseWorkflow as current } from ' + JSON.stringify(workflow) + ';\n' +
-    'export function createReleaseWorkflow(host) { const api = current(host); return {\n' +
-    '  shipRelease(input) { if (input.values.apply) throw Error("legacy pack executed the build");\n' +
-    '    return api.shipRelease(input); } }; }\n');
-  releaseSkill.skill = path.join(oldSkill, 'SKILL.md');
-  await assert.rejects(prepareRelease({ catalog, values: { root, request: release } }), /工程记录归档.*upgrade/u);
-  const legacy = await shipRelease({ catalog, values });
-  assert.equal(legacy.status, 'package-command-completed');
-  assert.notEqual(legacy.manifest, shipped.manifest);
-  assert.equal(JSON.parse(fs.readFileSync(legacy.manifest)).artifacts[0].sha256, collected.artifacts[0].sha256);
+    'export function createReleaseWorkflow() { return {}; }\n');
+  catalog.capabilities.get('release.workflow').skill = path.join(oldSkill, 'SKILL.md');
+  await assert.rejects(prepareRelease({ catalog, values: { root, request: release } }), /远端主分支同步.*upgrade/u);
 });
 
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {
@@ -602,62 +568,58 @@ test('a pinned release workflow can publish only its channel and its tag', async
   assert.equal(calls.length, 1);
 });
 
-test('release binds notes to a local source commit and independently verifies pushed refs', t => {
+test('release binds to the latest remote primary commit and synchronizes every release ref', t => {
   const { root, scratch, createArgs } = fixture(t, 'release_sample', 'tauri.adapter');
   engine(root, 'create', ...createArgs, '--apply');
   const git = (...args) => command(root, 'git', args);
   git('init', '--template=', '--initial-branch=main');
-  git('config', '--local', 'user.name', 'Lifecycle Fixture');
-  git('config', '--local', 'user.email', 'fixture@example.invalid');
-  git('config', '--local', 'commit.gpgSign', 'false');
-  git('config', '--local', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
+  git('config', 'user.name', 'Lifecycle Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
   registerFixtureUnit(root);
   git('add', '--all');
-  git('commit', '-m', 'chore: 初始化隔离夹具');
+  git('commit', '-m', 'chore: Initialize release fixture');
+  const local = git('rev-parse', 'HEAD');
   const remote = path.join(scratch, 'remote.git');
   git('init', '--bare', '--template=', '--initial-branch=main', remote);
   git('remote', 'add', 'fixture', remote);
   const request = path.join(scratch, 'release.json');
-  const data = {
-    version: '9.0.0', branch: 'main', date: '2026-11-29', channel: 'release',
-    notes: { featureOptimizations: [{ 'zh-CN': '增加工作区状态', 'en-US': 'Added workspace status' }] },
-    gates: skipGates,
-    after: { action: 'push', remote: 'fixture' },
-  };
-  fs.writeFileSync(request, JSON.stringify(data));
-  failed(root, 'release', /先更新项目版本/u, '--request', request);
-  data.version = '0.1.0';
-  fs.writeFileSync(request, JSON.stringify(data));
-  const first = engine(root, 'release', '--request', request);
-  fs.writeFileSync(path.join(root, 'product.txt'), 'Source commit after first preview\n');
-  git('add', 'product.txt');
-  git('commit', '-m', 'feat: 更新测试源');
-  failed(root, 'release', /发布预览摘要不匹配/u, '--request', request, '--apply', first.sha256);
-  assert.ok(!fs.existsSync(path.join(root, 'release-notes.json')));
-  const preview = engine(root, 'release', '--request', request);
-  const released = engine(root, 'release', '--request', request, '--apply', preview.sha256);
+  fs.writeFileSync(request, JSON.stringify({ remote: 'fixture', channel: 'release', date: '2026-11-29', gates: skipGates }));
+  const args = ['--request', request];
+  failed(root, 'release', /main 或 master/u, ...args);
+  git('push', 'fixture', 'main');
+  const first = engine(root, 'release', ...args);
+  const peer = path.join(scratch, 'peer');
+  git('clone', '--template=', remote, peer);
+  fs.writeFileSync(path.join(peer, 'product.txt'), 'Remote source\n');
+  git('-C', peer, 'add', 'product.txt');
+  git('-C', peer, '-c', 'user.name=Peer', '-c', 'user.email=peer@example.invalid', '-c', 'commit.gpgsign=false',
+    'commit', '-m', 'feat: Update remote source');
+  git('-C', peer, 'push', 'origin', 'main');
+  const changed = git('-C', peer, 'rev-parse', 'HEAD');
+  git('switch', '-c', 'work/local');
+  git('commit', '--allow-empty', '-m', 'Local-only work');
+  const unpublished = git('rev-parse', 'HEAD');
+  failed(root, 'release', /发布预览摘要不匹配/u, ...args, '--apply', first.sha256);
+  assert.equal(git('rev-parse', 'main'), local);
+  assert.equal(git('tag', '--list'), '');
+  const preview = engine(root, 'release', ...args);
+  const released = engine(root, 'release', ...args, '--apply', preview.sha256);
   assert.equal(released.status, 'released');
-  assert.equal(git('rev-parse', 'HEAD'), released.head);
-  assert.equal(git('rev-parse', released.release.tag), released.head);
-  assert.equal(git('ls-remote', 'fixture'), '');
-  assert.equal(engine(root, 'release', '--request', request, '--apply', preview.sha256).head, released.head);
-
-  const ship = engine(root, 'ship');
-  const shipped = engine(root, 'ship', '--apply', ship.sha256);
-  assert.equal(shipped.status, 'refs-verified');
-  assert.equal(shipped.nextRole, undefined);
-  assert.equal(shipped.verification.unit.results[0].passed, 1);
-  assert.deepEqual(shipped.verification.e2e, { status: 'skipped' });
-  assert.deepEqual(shipped.refs.map(item => item.ref), ['refs/heads/release', 'refs/tags/v0.1.0-20261129']);
-  assert.equal(git('ls-remote', 'fixture', 'refs/heads/main'), '');
-  assert.equal(git('rev-parse', 'refs/heads/release'), released.head);
-  assert.ok(shipped.refs.every(item => item.actual === released.head));
-  assert.equal(git('status', '--porcelain'), '');
-  const context = path.join(root, '.harness/release-context.json');
-  for (const obsolete of [{ branch: 'topic' }, { channelRef: 'main' }, { channelRef: 'portal/release' }]) {
-    fs.writeFileSync(context, JSON.stringify({ ...released.release, ...obsolete }));
-    failed(root, 'ship', /必须从 main 或 master 到/u);
+  assert.equal(released.release.sourceHead, changed);
+  assert.equal(released.head, changed);
+  assert.equal(released.release.tag, 'v0.1.0-20261129');
+  assert.equal(released.verification.unit.results[0].passed, 1);
+  for (const ref of ['refs/heads/main', 'refs/heads/release', 'refs/tags/v0.1.0-20261129']) {
+    assert.equal(git('rev-parse', ref + '^{commit}'), changed);
+    assert.equal(git('--git-dir', remote, 'rev-parse', ref + '^{commit}'), changed);
   }
+  assert.equal(git('rev-parse', 'work/local'), unpublished);
+  assert.equal(git('rev-parse', 'refs/remotes/fixture/main'), changed);
+  assert.equal(git('status', '--porcelain'), '');
+  assert.ok(!fs.existsSync(path.join(root, 'release-notes.json')));
+  const replay = engine(root, 'release', ...args);
+  assert.equal(engine(root, 'release', ...args, '--apply', replay.sha256).head, changed);
 });
 
 test('dev establishes a local baseline while test and push require nonempty unit passes', t => {
@@ -684,8 +646,7 @@ test('dev establishes a local baseline while test and push require nonempty unit
   git('remote', 'add', 'fixture', path.join(scratch, 'remote.git'));
   git('switch', '-c', 'work/unit');
   failed(root, 'test', /单元测试未报告非空通过结果/u);
-  const blocked = engine(root, 'push', '--remote', 'fixture');
-  failed(root, 'push', /单元测试未报告非空通过结果/u, '--remote', 'fixture', '--apply', blocked.sha256);
+  failed(root, 'push', /单元测试未报告非空通过结果/u, '--remote', 'fixture');
   assert.equal(git('ls-remote', 'fixture'), '');
   fs.writeFileSync(unit, goodUnit);
   git('add', '--all');
@@ -693,142 +654,68 @@ test('dev establishes a local baseline while test and push require nonempty unit
   assert.equal(engine(root, 'test').results[0].passed, 1);
   git('config', '--local', 'push.followTags', 'true');
   git('tag', '--no-sign', '-a', 'fixture-unreleased-tag', '-m', 'Fixture tag');
-  const push = engine(root, 'push', '--remote', 'fixture');
-  assert.equal(push.stage, 'test');
-  const pushed = engine(root, 'push', '--remote', 'fixture', '--apply', push.sha256);
+  const pushed = engine(root, 'push', '--remote', 'fixture');
+  assert.equal(pushed.stage, 'test');
   assert.deepEqual(pushed.refs.map(item => item.ref), ['refs/heads/work/unit']);
   assert.equal(git('ls-remote', 'fixture'), pushed.head + '\trefs/heads/work/unit');
   for (const channel of ['test', 'beta', 'release']) {
     git('switch', '-c', channel);
-    failed(root, 'push', /渠道从 release 与 ship 发布/u, '--remote', 'fixture');
+    failed(root, 'push', /渠道通过 release 发布/u, '--remote', 'fixture');
   }
 });
 
-test('local beta requires explicit gate choices and validates semantic evidence against source', t => {
+test('master-based beta validates review evidence bound to the release source', t => {
   const { root, scratch, createArgs } = fixture(t, 'beta_sample', 'tauri.adapter');
   engine(root, 'create', ...createArgs, '--apply');
-  registerFixtureUnit(root);
+  const { file: stageFile, stages } = registerFixtureUnit(root);
+  stages.beta.e2e.push({ cwd: '.', command: 'node', args: ['.harness/source.e2e.mjs'] });
+  fs.writeFileSync(stageFile, JSON.stringify(stages));
+  fs.writeFileSync(path.join(root, '.harness/source.e2e.mjs'), 'import assert from "node:assert/strict";\n' +
+    'assert.equal(process.env.BIFANG_STAGE, "beta");\nassert.deepEqual(JSON.parse(process.env.BIFANG_ARTIFACTS), []);\n');
   const git = (...args) => command(root, 'git', args);
-  git('init', '--template=', '--initial-branch=dev');
+  git('init', '--template=', '--initial-branch=master');
   git('config', 'user.name', 'Lifecycle Fixture');
   git('config', 'user.email', 'fixture@example.invalid');
-  git('config', 'commit.gpgSign', 'false');
-  git('config', 'tag.gpgSign', 'false');
-  git('config', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
+  git('config', 'commit.gpgsign', 'false');
   git('add', '--all');
-  git('commit', '-m', 'chore: 初始化 beta 夹具');
+  git('commit', '-m', 'chore: Initialize beta fixture');
   const head = git('rev-parse', 'HEAD');
+  const remote = path.join(scratch, 'remote.git');
+  git('init', '--bare', '--template=', '--initial-branch=master', remote);
+  git('remote', 'add', 'origin', remote);
+  git('push', 'origin', 'master');
   const request = path.join(scratch, 'beta.json');
-  const data = { branch: 'dev', channel: 'beta', version: '0.1.0', date: '2026-11-29',
-    notes: { bugFixes: [{ 'zh-CN': '修复示例', 'en-US': 'Fixed the fixture' }] }, after: { action: 'none' } };
-  fs.writeFileSync(request, JSON.stringify(data));
-  failed(root, 'release', /main 或 master/u, '--request', request);
-  data.branch = 'master';
-  fs.writeFileSync(request, JSON.stringify({ ...data, gates: skipGates }));
-  failed(root, 'release', /切换到本次已确认的分支/u, '--request', request);
-  git('switch', '--detach', 'HEAD');
-  failed(root, 'release', /切换到 Git 工作分支/u, '--request', request);
-  git('switch', '-c', 'master');
+  const args = ['--request', request];
+  const data = { channel: 'beta', date: '2026-11-29', gates: skipGates };
+  fs.writeFileSync(request, JSON.stringify({ ...data, branch: 'dev' }));
+  failed(root, 'release', /main 或 master/u, ...args);
   for (const targetBranch of ['main', 'qa', 'portal/beta', 'release']) {
-    fs.writeFileSync(request, JSON.stringify({ ...data, targetBranch, gates: skipGates }));
-    failed(root, 'release', /targetBranch/u, '--request', request);
+    fs.writeFileSync(request, JSON.stringify({ ...data, targetBranch }));
+    failed(root, 'release', /targetBranch/u, ...args);
   }
-  fs.writeFileSync(request, JSON.stringify(data));
-  failed(root, 'release', /gates 应为 JSON 对象/u, '--request', request);
   const file = path.join(scratch, 'review.md');
-  fs.writeFileSync(file, 'Reviewed changed behavior against the fixture contract.\n');
-  const evidence = { file, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex'),
+  const text = 'Reviewed changed behavior against the fixture contract.\n';
+  fs.writeFileSync(file, text);
+  const evidence = { file, sha256: createHash('sha256').update(text).digest('hex'),
     sourceHead: '0'.repeat(head.length), summary: 'Fixture semantic review' };
-  const gates = { e2e: { enabled: false, reason: 'Fixture', risk: 'Native UI unverified' },
+  const gates = { e2e: { enabled: true },
     semanticReview: { enabled: true, evidence } };
   fs.writeFileSync(request, JSON.stringify({ ...data, gates }));
-  failed(root, 'release', /语义审查证据未绑定/u, '--request', request);
+  failed(root, 'release', /语义审查证据未绑定/u, ...args);
   evidence.sourceHead = head;
   fs.writeFileSync(request, JSON.stringify({ ...data, gates }));
-  git('switch', '-c', 'beta');
-  git('commit', '--allow-empty', '-m', 'test: 渠道独立提交');
-  const divergent = git('rev-parse', 'HEAD');
-  git('switch', 'master');
-  failed(root, 'release', /渠道分支无法快进/u, '--request', request);
-  assert.equal(git('rev-parse', 'refs/heads/beta'), divergent);
+  const preview = engine(root, 'release', ...args);
+  fs.appendFileSync(file, 'Edited\n');
+  failed(root, 'release', /语义审查证据文件缺失、为空或摘要不匹配/u, ...args, '--apply', preview.sha256);
   assert.equal(git('tag', '--list'), '');
-  git('branch', '-D', 'beta');
-  const preview = engine(root, 'release', '--request', request);
-  const previous = fs.readFileSync(file);
-  fs.appendFileSync(file, '\nEdited\n');
-  failed(root, 'release', /语义审查证据文件缺失、为空或摘要不匹配/u, '--request', request, '--apply', preview.sha256);
-  assert.equal(git('tag', '--list'), '');
-  fs.writeFileSync(file, previous);
-  const released = engine(root, 'release', '--request', request, '--apply', preview.sha256);
+  fs.writeFileSync(file, text);
+  const released = engine(root, 'release', ...args, '--apply', preview.sha256);
+  assert.equal(released.release.branch, 'master');
   assert.equal(released.release.channel, 'beta');
   assert.equal(released.release.tag, 'v0.1.0-beta.20261129');
   assert.equal(released.verification.unit.results[0].passed, 1);
+  assert.deepEqual(released.verification.e2e, { status: 'passed', commands: 1 });
   assert.deepEqual(released.verification.semanticReview, { status: 'recorded' });
-  assert.equal(released.release.gates.e2e.risk, 'Native UI unverified');
   assert.equal(released.release.gates.semanticReview.evidence.file, undefined);
   assert.equal(git('rev-parse', 'refs/heads/beta'), released.head);
-  fs.writeFileSync(request, JSON.stringify({ ...data, channel: 'test', targetBranch: 'test', gates: skipGates }));
-  const testPreview = engine(root, 'release', '--request', request);
-  const testRelease = engine(root, 'release', '--request', request, '--apply', testPreview.sha256);
-  assert.equal(testRelease.release.tag, 'v0.1.0-test.20261129');
-  assert.equal(git('rev-parse', 'refs/heads/test'), testRelease.head);
-  fs.writeFileSync(request, JSON.stringify({ ...data, channel: 'release', gates: skipGates }));
-  const promoted = engine(root, 'release', '--request', request);
-  assert.equal(engine(root, 'release', '--request', request, '--apply', promoted.sha256).release.tag, 'v0.1.0-20261129');
-});
-
-test('version bump is tested before commit, rolls back failed gates, and replays the same release', t => {
-  const { root, scratch, request, createArgs } = fixture(t, 'versioned_web', 'react-web.adapter');
-  const web = JSON.parse(fs.readFileSync(request));
-  web.targetPlatforms = ['web'];
-  web.adapterOptions = { 'react-web': { serverMode: 'none' } };
-  fs.writeFileSync(request, JSON.stringify(web));
-  engine(root, 'create', ...createArgs, '--apply');
-  const git = (...args) => command(root, 'git', args);
-  git('init', '--template=', '--initial-branch=main');
-  git('config', 'user.name', '版本回归');
-  git('config', 'user.email', 'release@example.invalid');
-  git('config', 'commit.gpgsign', 'false');
-  git('config', 'tag.gpgsign', 'false');
-  git('config', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
-  registerFixtureUnit(root);
-  const blocked = path.join(scratch, 'gate-failed');
-  fs.writeFileSync(path.join(root, '.harness/phase.unit.mjs'), [
-    'import assert from "node:assert/strict";',
-    'import test from "node:test";',
-    'import fs from "node:fs";',
-    'test("units see the new version before commit", () => {',
-    '  assert.equal(JSON.parse(fs.readFileSync("versioned_web_web/package.json")).version, "0.1.1");',
-    '  assert.equal(fs.existsSync(' + JSON.stringify(blocked) + '), false);',
-    '});',
-  ].join('\n'));
-  git('add', '--all'); git('commit', '-m', 'chore: 建立基线');
-  git('tag', 'v0.1.0');
-  fs.writeFileSync(path.join(root, 'bug.txt'), '修正');
-  git('add', 'bug.txt'); git('commit', '-m', 'fix: 修正结果');
-  const source = git('rev-parse', 'HEAD');
-  const releaseRequest = path.join(scratch, 'release.json');
-  fs.writeFileSync(releaseRequest, JSON.stringify({ branch: 'main', channel: 'release', date: '2026-12-01',
-    notes: { bugFixes: [{ 'zh-CN': '修正结果', 'en-US': 'Corrected results' }] }, gates: skipGates, after: { action: 'none' } }));
-  const args = ['--request', releaseRequest];
-  const preview = engine(root, 'release', ...args);
-  assert.equal(preview.versionPlan.expectedVersion, '0.1.1');
-  assert.ok(preview.release.versionFiles.some(item => item.path === 'versioned_web_web/package.json'));
-  const product = () => JSON.parse(fs.readFileSync(path.join(root, 'versioned_web_web/package.json'))).version;
-  assert.equal(product(), '0.1.0');
-  fs.writeFileSync(blocked, '');
-  const result = invoke(scratch, process.execPath, [harness, 'release', '--root', root, ...args, '--apply', preview.sha256]);
-  assert.notEqual(result.status, 0);
-  assert.equal(git('rev-parse', 'HEAD'), source);
-  assert.equal(git('tag', '--list'), 'v0.1.0');
-  assert.equal(git('status', '--porcelain'), '');
-  assert.equal(product(), '0.1.0');
-  fs.unlinkSync(blocked);
-  const released = engine(root, 'release', ...args, '--apply', preview.sha256);
-  assert.equal(product(), '0.1.1');
-  assert.equal(released.status, 'released');
-  assert.equal(git('rev-parse', 'HEAD^'), source);
-  const replay = engine(root, 'release', ...args, '--apply', preview.sha256);
-  assert.equal(replay.head, released.head);
-  assert.equal(git('status', '--porcelain'), '');
 });

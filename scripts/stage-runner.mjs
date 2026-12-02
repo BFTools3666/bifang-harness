@@ -132,7 +132,11 @@ function execute(root, route, stage, extra) {
     });
     if (result.status !== 0) {
       const detail = result.error?.message ?? (result.stderr + result.stdout).trim().slice(-5000);
-      throw new Error(stage + ' 阶段命令失败：' + route.command + ' ' + route.args.join(' ') + '\n' + detail);
+      const failure = new Error(stage + ' 阶段命令失败：' + route.command + ' ' + route.args.join(' ') + '\n' + detail);
+      if (!result.error && result.status !== null && ![126, 127].includes(result.status)) {
+        failure.code = 'BIFANG_STAGE_CHECK_FAILED';
+      }
+      throw failure;
     }
     return report ? fs.readFileSync(report, 'utf8') : result.stdout;
   } finally {

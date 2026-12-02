@@ -43,6 +43,12 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   const tauri = runRaw(['discover', '--query', 'Tauri', '--cache-dir', cache]);
   assert.equal(tauri.status, 0, tauri.stderr);
   assert.ok(JSON.parse(tauri.stdout).matches.some(item => item.pack === 'tauri' && item.synced === false));
+
+  const release = runRaw(['discover', '--pack', 'release', '--query', '修复 PR', '--cache-dir', cache]);
+  assert.equal(release.status, 0, release.stderr);
+  const [releasePack] = JSON.parse(release.stdout).matches;
+  assert.equal(releasePack.id, 'release');
+  assert.equal(releasePack.synced, false);
   assert.ok(!fs.existsSync(cache), 'pre-sync discover must not mutate cache');
 });
 
@@ -190,9 +196,11 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   assert.match(run(['form', 'create', '--root', path.join(scratch, '中文路径', 'app')]).stderr, /不能包含汉字/u);
 
   const release = harness('form', 'release', '--select', 'react-web.adapter');
-  const notes = release.fields.find(f => f.id === 'notes');
-  assert.deepEqual(notes.fields.map(f => f.id), ['featureOptimizations', 'bugFixes']);
-  assert.equal(release.fields.find(f => f.id === 'after').actionField, 'action');
+  const [channel, remote, branch] = release.fields;
+  assert.deepEqual([channel.id, channel.required, channel.options], ['channel', true, ['test', 'beta', 'release']]);
+  assert.deepEqual([remote.id, remote.required, remote.derived], ['remote', false, true]);
+  assert.deepEqual([branch.id, branch.required, branch.options], ['branch', false, ['main', 'master']]);
+  assert.ok(!release.fields.some(field => ['notes', 'after'].includes(field.id)));
 
   // Create a workspace with react-web + optional list-view, then verify scope selection and upgrade --deselect.
   const ws = path.join(scratch, 'dynamic-ws');
@@ -210,6 +218,13 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   assert.ok(!fs.existsSync(path.join(memberDir, 'LICENSE.en.md')));
   const policy = fs.readFileSync(path.join(memberDir, 'docs/AGENT_POLICY.md'), 'utf8');
   assert.doesNotMatch(policy, /superpowers|task_worktrees|parallel_worktree_subagents/u);
+  assert.match(policy, /完成 Git 同步后结束/u);
+  assert.match(policy, /完成本地提交后直接推送工作分支并创建或更新 PR/u);
+  const workspaceInstructions = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
+  assert.match(workspaceInstructions, /完成本地提交后，直接用 `push`.*创建或更新 PR/u);
+  assert.match(workspaceInstructions, /最新远端 `main` 或 `master`.*`test`、`beta` 或 `release`/u);
+  assert.match(workspaceInstructions, /建 `fixed` 分支.*创建 PR。交付 PR 后结束本次发布/u);
+  assert.match(workspaceInstructions, /仅在用户明确要求打包时，从已发布标签/u);
 
   const unscoped = harness('form', 'release', '--root', ws);
   assert.deepEqual(unscoped.fields.map(field => field.id), ['projects']);

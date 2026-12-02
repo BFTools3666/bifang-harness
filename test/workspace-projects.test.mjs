@@ -601,7 +601,9 @@ test('Workspace release and package forms select members and share one release g
           [id === 'member_suite_web' ? 'web' : 'macos']);
       } else {
         assert.deepEqual(result.fields, single.fields.filter(field => field.id !== 'gates'));
-        assert.deepEqual(result.packageTargets, single.packageTargets);
+        assert.equal(result.packageTargets, undefined);
+        assert.equal(single.packageTargets, undefined);
+        assert.ok(!result.fields.some(field => ['after', 'notes'].includes(field.id)));
         const [gateSchema] = result.inheritedFields;
         assert.equal(gateSchema.id, 'gates');
         assert.deepEqual(gateSchema.choices, single.fields.find(field => field.id === 'gates').choices);
@@ -683,7 +685,8 @@ test('Workspace starts empty and accepts many separate projects of different and
     const [form] = harness('form', 'package', ...scope).forms;
     assert.deepEqual(form.targets.map(target => target.value), ['macos']);
     const release = harness('form', 'release', ...scope);
-    assert.deepEqual(release.packageTargets, [{ capability: form.capability, targets: form.targets }]);
+    assert.equal(release.packageTargets, undefined);
+    assert.equal(release.forms, undefined);
   }
   const web = path.join(root, 'portal_web');
   const skill = path.join(web, '.harness/bifang/skills/web-implement-list-view/SKILL.md');

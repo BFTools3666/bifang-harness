@@ -34,6 +34,7 @@ const workspaceMembers = { 'workspace-members': { type: 'boolean' } };
 const project = { root: string };
 const workspaceScope = { ...project, project: multiple };
 const rolePlan = { ...choice, ...workspaceScope, focus: multiple, role: string };
+const packageSource = { tag: string, stage: string, capability: string, target: string, e2e: { type: 'boolean' } };
 const commands = {
   scope: workspaceScope,
   backend: { ...workspaceScope, stage: string, url: string, apply: { type: 'boolean' } },
@@ -45,19 +46,20 @@ const commands = {
   load: rolePlan,
   form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string },
   version: { ...workspaceScope, expect: string, stage: string, next: { type: 'boolean' } },
-  branch: { ...workspaceScope, type: string, summary: string, date: string, remote: string, apply: string },
+  branch: { ...workspaceScope, type: string, summary: string, date: string, remote: string, base: string, apply: string },
   validate: { 'check-map': { type: 'boolean' } },
   create: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' }, 'empty-workspace': { type: 'boolean' } },
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
   verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
   test: workspaceScope,
-  push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string, apply: string },
+  push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string,
+    preview: { type: 'boolean' }, apply: string },
   finalize: { ...workspaceScope, evidence: string, 'fallback-username': string, apply: string },
   upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
   'self-update': { root: multiple, project: multiple, format: string, apply: string, continue: { type: 'boolean' } },
   release: { ...workspaceScope, request: string, apply: string },
-  build: { ...workspaceScope, local: string, apply: string },
-  ship: { ...workspaceScope, apply: string },
+  build: { ...workspaceScope, ...packageSource, local: string, apply: string },
+  ship: { ...workspaceScope, ...packageSource, apply: string },
 };
 const help = `用法
   node scripts/harness.mjs scope --root <Workspace> --project <ID> [--project <ID> ...]
@@ -77,7 +79,7 @@ const help = `用法
   node scripts/harness.mjs form create [--phase <base|capabilities|details|logo|review>] [--select <id> ...]  # 独立项目
   node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
   node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
-  node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote origin] [--apply <摘要>]
+  node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main|master>] [--apply <摘要>]
   node scripts/harness.mjs branch clean --root <项目根> [--project <ID>] [--remote origin] [--apply <摘要>]
   node scripts/harness.mjs validate [--check-map]
   node scripts/harness.mjs <create|add> --workspace-members --root <Workspace> --request <项目 JSON> --select <能力 ID> ... [--apply]
@@ -86,12 +88,12 @@ const help = `用法
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
-  node scripts/harness.mjs push --root <项目根> --remote <远端名> [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--apply <摘要>]
+  node scripts/harness.mjs push --root <项目根> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview | --apply <摘要>]
   node scripts/harness.mjs upgrade --root <下游项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--deselect <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
-  node scripts/harness.mjs build --root <项目根或 Workspace> [--project <ID>] [--local <能力 ID>] [--apply <摘要>]
-  node scripts/harness.mjs ship --root <项目根> [--apply <摘要>]
+  node scripts/harness.mjs build --root <项目根或 Workspace> [--project <ID>] [--tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> [--e2e] | --local <能力 ID>] [--apply <摘要>]
+  node scripts/harness.mjs ship --root <项目根> [--tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> [--e2e]] [--apply <摘要>]
 从 Workspace 根运行发布和打包表单时，省略 --project 可查看成员多选题；已确定范围时为每个成员传入 --project <ID>。
 plan、load、discover、test、verify、packs status/sync 和 Monorepo finalize、push 可选择多个成员。
 可用 --cache-dir <目录> 指定远端检出缓存，开发联调命令接受 --packs-dir <目录>。
@@ -428,7 +430,11 @@ async function runSingle(command, values, stage, backend) {
     const result = await upgradeProject(lifecycle);
     return format === 'markdown' ? renderUpgradePlan(result) : json(result);
   }
-  if (command === 'release') return json(await prepareRelease(lifecycle));
+  if (command === 'release') {
+    const result = await prepareRelease(lifecycle);
+    if (result.status === 'needs-fix') process.exitCode = 1;
+    return json(result);
+  }
   if (command === 'build') return json(await buildProject(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
   const plan = members ? planWorkspaceMembers(catalog, chosen ?? []) : planSelection(catalog, chosen ?? [], values.focus);

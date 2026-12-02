@@ -29,9 +29,10 @@ export async function manageDevelopmentBranch({ root, plan, action, values }) {
   if (typeof driver[start ? 'planBranch' : 'planCleanup'] !== 'function') {
     throw new Error('请升级成员的 git.release 能力以使用 branch ' + action);
   }
-  const remote = values.remote ?? 'origin';
+  if (!start && values.base !== undefined) throw new Error('--base 仅适用于 branch start');
+  const remote = driver.resolveRemote ? driver.resolveRemote(values.remote) : values.remote ?? 'origin';
   const inspect = () => start
-    ? driver.planBranch({ type: values.type, summary: values.summary, date: values.date, remote })
+    ? driver.planBranch({ type: values.type, summary: values.summary, date: values.date, remote, base: values.base })
     : driver.planCleanup(remote);
   const execute = () => {
     const current = inspect();

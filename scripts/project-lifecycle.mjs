@@ -100,7 +100,8 @@ function scaffoldFiles(identity, record, workspace, creationCommand = workspace 
   put('docs/AGENT_POLICY.md', '---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
     'confirmed_by: "bifang-harness ' + creationCommand + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
     'user_owned_tasks: disabled\nstage_config: .harness/stages.json\n---\n\n' +
-    '# Agent 运行策略\n\n项目能力来自已确认的选择。每次向 test、beta 或 release 发布时确认门禁与交付动作。\n');
+    '# Agent 运行策略\n\n项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
+    '用户明确要求打包时，单独按标签执行构建。用户完成本地提交后直接推送工作分支并创建或更新 PR。\n');
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
   return files;

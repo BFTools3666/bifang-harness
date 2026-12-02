@@ -57,8 +57,6 @@ function fixture(t) {
   const refs = root => git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads').split('\n');
   const pullRequests = () => fs.readdirSync(prDirectory).filter(file => file.endsWith('.json')).map(file =>
     JSON.parse(fs.readFileSync(path.join(prDirectory, file), 'utf8')));
-  const requestReleaseMerge = version => execFileSync(cli, ['pr', 'create', '--base', 'main', '--head', 'release',
-    '--title', 'Publish ' + version, '--body', 'Merge the reviewed release metadata for ' + version], { env });
   const acceptPullRequest = (head, headRefOid, mergeOid, oldBase) => {
     const record = pullRequests().find(item => item.head === head && item.state === 'open');
     assert.ok(record, 'PR must exist before merging ' + head);
@@ -68,11 +66,11 @@ function fixture(t) {
       state: 'merged', isCrossRepository: false, headRefName: head, baseRefName: record.base,
       headRefOid, mergeCommit: { oid: mergeOid } }));
   };
-  return { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, requestReleaseMerge, acceptPullRequest };
+  return { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, acceptPullRequest };
 }
 
 test('independent developers open and update PRs, release merged changes and clean only unchanged merged branches', async t => {
-  const { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, requestReleaseMerge, acceptPullRequest } = fixture(t);
+  const { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, acceptPullRequest } = fixture(t);
   const maintainer = path.join(scratch, 'orders');
   const request = path.join(scratch, 'request.json');
   fs.writeFileSync(request, JSON.stringify({ projectId: 'orders', nameZh: '订单', nameEn: 'Orders',
@@ -94,24 +92,19 @@ test('independent developers open and update PRs, release merged changes and cle
   await apply(maintainer, 'finalize');
 
   const productVersion = () => JSON.parse(fs.readFileSync(manifestPath, 'utf8')).version;
-  const release = async (version, { unchanged = false, publish = false } = {}) => {
-    fs.writeFileSync(request, JSON.stringify({ branch: 'main', channel: 'release', date, ...(version ? { version } : {}),
-      notes: { featureOptimizations: [{ 'zh-CN': '维护订单', 'en-US': 'Maintain orders' }] },
-      gates: { e2e: { enabled: false }, semanticReview: { enabled: false } },
-      after: publish ? { action: 'push', remote: 'origin' } : { action: 'none' } }));
+  const release = (version, releaseDate = date, preview = false) => {
+    fs.writeFileSync(request, JSON.stringify({ channel: 'release', date: releaseDate, version }));
     const args = ['release', '--request', request];
-    const report = unchanged ? await run(maintainer, ...args) : await apply(maintainer, ...args);
-    assert.equal(report.status, unchanged ? 'unchanged' : 'released');
-    return report;
+    return preview ? run(maintainer, ...args) : apply(maintainer, ...args);
   };
   git(scratch, 'init', '--bare', '--template=', '--initial-branch=main', remote);
   git(maintainer, 'remote', 'add', 'origin', remote);
-  const initial = await release('1.2.5', { publish: true });
-  const push = root => apply(root, 'push', '--remote', 'origin');
+  const push = root => run(root, 'push');
   const bootstrap = await push(maintainer);
   assert.equal(git(remote, 'rev-parse', 'main'), bootstrap.head);
   for (const branch of ['main', 'master']) git(remote, 'config', '--add', 'receive.hideRefs', 'refs/heads/' + branch);
-  assert.equal((await apply(maintainer, 'ship')).status, 'refs-verified');
+  const initial = await release('1.2.5');
+  assert.equal(initial.status, 'released');
   assert.equal(git(remote, 'rev-parse', 'main'), bootstrap.head);
   assert.equal(git(remote, 'rev-parse', 'refs/tags/' + initial.release.tag + '^{commit}'), initial.head);
   assert.equal(pullRequests().length, 0);
@@ -153,19 +146,21 @@ test('independent developers open and update PRs, release merged changes and cle
   const remoteSnapshot = () => Object.fromEntries(git(remote, 'for-each-ref', '--format=%(refname) %(objectname)')
     .split('\n').map(line => line.split(' ')));
   const publish = async expectedVersion => {
+    const branch = await start(maintainer, 'fixed', 'version-' + expectedVersion.replaceAll('.', '-'));
+    commit(maintainer, 'package.json', JSON.stringify({ ...manifest, version: expectedVersion }, null, 2) + '\n',
+      'chore: prepare product version ' + expectedVersion);
+    await push(maintainer);
+    git(maintainer, 'switch', 'main');
+    merge(branch);
     const before = remoteSnapshot();
-    const result = await release(undefined, { publish: true });
+    const result = await release(expectedVersion);
+    assert.equal(result.status, 'released');
     assert.equal(result.release.version, expectedVersion);
     assert.equal(productVersion(), expectedVersion);
-    assert.deepEqual(remoteSnapshot(), before);
-    const shipment = await apply(maintainer, 'ship');
-    assert.equal(shipment.status, 'refs-verified');
     const tag = 'refs/tags/' + result.release.tag;
     assert.deepEqual(remoteSnapshot(), { ...before,
       'refs/heads/release': result.head, [tag]: git(maintainer, 'rev-parse', tag) });
-    requestReleaseMerge(expectedVersion);
-    merge('release', '--ff-only');
-    assert.equal(git(remote, 'rev-parse', 'main'), result.head);
+    assert.equal(before['refs/heads/main'], result.head);
   };
 
   // Advance remote main after both clones exist. Neither developer fetches manually.
@@ -226,7 +221,7 @@ test('independent developers open and update PRs, release merged changes and cle
   merge(refactor, '--squash');
   assert.equal((await next()).expectedVersion, '1.3.1');
   const before = git(maintainer, 'show-ref', '--head');
-  await release('1.3.1', { unchanged: true });
+  assert.equal((await release('1.3.1', '2026-12-02', true)).status, 'preview');
   assert.equal(git(maintainer, 'show-ref', '--head'), before);
 
   // A late remote commit invalidates the previously reviewed cleanup in Alice's clone.

@@ -91,7 +91,7 @@ test('build --local compiles the uncommitted Go member and collects a runnable d
   assert.equal(git('tag', '--list'), '');
 });
 
-test('build rejects an unselected local capability and a release configured for pushing source', t => {
+test('build keeps legacy source delivery and explicit package selection separate', t => {
   const { scratch, request, cli, harness, git } = fixture(t, false);
   const scope = ['--project', project];
   rejected(cli('build', ...scope, '--local', capability), /能力|选择/u);
@@ -99,14 +99,37 @@ test('build rejects an unselected local capability and a release configured for 
   const remote = path.join(scratch, 'remote.git');
   git('init', '--bare', '--initial-branch=main', '--template=', remote);
   git('remote', 'add', 'fixture', remote);
-  fs.writeFileSync(request, JSON.stringify({ branch: 'main', channel: 'release', version: '0.1.0', date: '2026-12-01',
-    notes: { featureOptimizations: [{ 'zh-CN': '验证源码发布', 'en-US': 'Verify source delivery' }] },
-    gates: { e2e: { enabled: false }, semanticReview: { enabled: false } }, after: { action: 'push', remote: 'fixture' } }));
-  const release = harness('release', ...scope, '--request', request);
-  harness('release', ...scope, '--request', request, '--apply', release.sha256);
+  const member = path.join(path.dirname(request), 'workspace', project);
+  const state = path.join(member, '.harness');
+  const inventory = JSON.parse(fs.readFileSync(path.join(state, 'bifang/inventory.json')));
+  const stagesFile = path.join(state, 'stages.json');
+  const stages = JSON.parse(fs.readFileSync(stagesFile));
+  stages.test.unit = [{ capability: 'go-server.adapter', cwd: '.', command: 'node', reporter: 'tap',
+    args: ['--test', '--test-reporter=tap', 'legacy.test.mjs'] }];
+  fs.writeFileSync(stagesFile, JSON.stringify(stages));
+  fs.writeFileSync(path.join(member, 'legacy.test.mjs'), 'import test from "node:test";\ntest("legacy checkout", () => {});\n');
+  git('add', '--all');
+  git('commit', '-m', 'Register a historical release check');
+  const notes = Buffer.from('{}\n');
+  fs.writeFileSync(path.join(member, 'release-notes.json'), notes);
+  const tag = project + '/v0.1.0-20261201';
+  fs.writeFileSync(path.join(state, 'release-context.json'), JSON.stringify({
+    schemaVersion: 1, project, sourceHead: git('rev-parse', 'HEAD'), branch: 'main', channel: 'release', channelRef: 'release',
+    version: '0.1.0', tag, selectionSha256: inventory.sha256, notesSha256: createHash('sha256').update(notes).digest('hex'),
+    after: { action: 'push', remote: 'fixture' },
+  }));
+  git('add', '--all');
+  git('commit', '-m', 'Create a historical source delivery tag');
+  git('tag', tag);
+  git('branch', 'release');
   const ship = harness('ship', ...scope);
   assert.equal(ship.route.action, 'push');
   rejected(cli('build', ...scope), /打包|构建|package/u);
   rejected(cli('build', ...scope, '--apply', ship.sha256), /打包|构建|package/u);
+  rejected(cli('build', ...scope, '--tag', tag), /--capability/u);
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)'), '');
+  const delivered = harness('ship', ...scope, '--apply', ship.sha256);
+  assert.equal(delivered.status, 'refs-verified');
+  assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/release\nrefs/tags/' + tag);
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'release'), git('rev-parse', tag + '^{commit}'));
 });

@@ -258,7 +258,7 @@ test('creation forms expose only the documented phases', t => {
   assert.ok(!fs.existsSync(cache[1]), 'common forms must not write an external pack cache');
 });
 
-test('Harness derives release and package choices from the selected adapter', t => {
+test('release forms describe source publication and package forms expose adapter targets', t => {
   const cache = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
   const search = harness('discover', '--pack', 'version', '--query', '版本管理', ...cache);
   assert.deepEqual(search.matches.map(({ id, synced, syncCommand }) => [id, synced, syncCommand]),
@@ -273,24 +273,21 @@ test('Harness derives release and package choices from the selected adapter', t 
   assert.deepEqual(harness('form', 'create', ...args).adapterPacks, ['tauri']);
   const release = harness('form', 'release', ...args);
   assert.deepEqual(release.fields.map(field => field.id),
-    ['branch', 'channel', 'targetBranch', 'tag', 'version', 'date', 'notes', 'gates', 'after']);
-  for (const id of ['targetBranch', 'tag']) assert.equal(release.fields.find(field => field.id === id).required, false);
+    ['channel', 'remote', 'branch', 'targetBranch', 'tag', 'version', 'date', 'gates']);
+  assert.deepEqual(release.fields.filter(({ required }) => required).map(({ id }) => id), ['channel']);
+  assert.equal(release.packageTargets, undefined);
+  assert.equal(release.forms, undefined);
   const gates = release.fields.find(field => field.id === 'gates');
   assert.deepEqual(gates.choices.map(choice => choice.id), ['e2e', 'semanticReview']);
   assert.match(gates.help, /一次回答/u);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'BIFANG_STAGE', ...cache).matches.map(item => item.id),
     ['workflow.stages']);
-  assert.deepEqual(release.fields.find(field => field.id === 'after').actions.map(({ value, fields }) => [value, fields]),
-    [['none', []], ['package', ['capability', 'target']], ['push', ['remote']]]);
   const packageForm = harness('form', 'package', ...args);
   const [form] = packageForm.forms;
   assert.ok(packageForm.confirmations.some(item => item.includes('产品版本')));
   assert.ok(packageForm.confirmations.some(item => item.includes('release/artifacts/')));
   assert.equal(form.capability, 'tauri.package');
   assert.ok(form.targets.some(option => option.value === 'linux' && option.workflow === 'ship'));
-  assert.deepEqual(release.packageTargets, [
-    { capability: form.capability, targets: form.targets.filter(option => option.workflow === 'ship') },
-  ]);
   const localBuild = harness('form', 'package', '--select', 'go-server.local-build');
   assert.deepEqual(localBuild.localBuilds.map(({ capability, stage }) => [capability, stage]), [['go-server.local-build', 'dev']]);
   assert.equal(packageForm.localBuilds, undefined);
@@ -300,11 +297,12 @@ test('Harness derives release and package choices from the selected adapter', t 
   assert.deepEqual(webPackage.confirmations, packageForm.confirmations);
   assert.deepEqual(webForm.targets.map(target => target.value), ['web']);
   const webRelease = harness('form', 'release', ...web);
-  assert.deepEqual(webRelease.packageTargets, [{ capability: 'nsh.package', targets: webForm.targets }]);
-  assert.deepEqual(webRelease.fields.find(field => field.id === 'after').actions.map(action => action.value), ['none', 'package', 'push']);
   const tuiRelease = harness('form', 'release', '--select', 'nsh.tui');
-  assert.deepEqual(tuiRelease.packageTargets, []);
-  assert.deepEqual(tuiRelease.fields.find(field => field.id === 'after').actions.map(action => action.value), ['none', 'push']);
+  for (const candidate of [webRelease, tuiRelease]) {
+    assert.deepEqual(candidate.fields, release.fields);
+    assert.equal(candidate.packageTargets, undefined);
+    assert.equal(candidate.forms, undefined);
+  }
   const webPlan = harness('plan', ...web);
   const nshPackage = webPlan.steps.find(step => step.id === 'nsh.package');
   assert.throws(() => requireShipTarget(nshPackage, 'macos', webPlan), /未提供此 ship 目标：macos/u);

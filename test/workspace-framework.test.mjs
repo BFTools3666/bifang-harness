@@ -288,7 +288,7 @@ test('upgrading a legacy Workspace refreshes its launchers and registers a direc
   assert.match(command(workspace, process.execPath, [runner, 'list']), /My second-app.*my_second_app/u);
 });
 
-test('release binds a framework library fingerprint and ship detects source drift', t => {
+test('release and independent tagged packaging bind the framework library snapshot', t => {
   const temporary = fixture(t);
   const workspace = path.join(temporary, 'product_workspace');
   run(workspace, 'create', '--empty-workspace', '--apply');
@@ -299,6 +299,11 @@ test('release binds a framework library fingerprint and ship detects source drif
   });
   run(workspace, 'add', '--workspace-members', '--request', request, '--select', 'react-web.adapter', '--apply');
   const root = path.join(workspace, 'web_product_web');
+  const stages = read(root, '.harness/stages.json');
+  stages.test.unit = [{ capability: 'react-web.adapter', cwd: '.', command: 'node',
+    args: ['--test', '--test-reporter=tap', '.harness/unit.test.mjs'], reporter: 'tap' }];
+  write(root, '.harness/stages.json', stages);
+  write(root, '.harness/unit.test.mjs', "import test from 'node:test';\ntest('framework fixture', () => {});\n");
   const packagePath = 'package.json';
   const manifest = read(root, packagePath);
   manifest.dependencies['@fixture/shared'] = 'file:../framework/shared';
@@ -308,39 +313,49 @@ test('release binds a framework library fingerprint and ship detects source drif
   git(workspace, 'config', 'user.name', 'Framework Fixture');
   git(workspace, 'config', 'user.email', 'fixture@example.test');
   git(workspace, 'config', 'commit.gpgsign', 'false');
+  git(workspace, 'config', 'tag.gpgSign', 'false');
   git(workspace, 'config', 'core.hooksPath', path.join(temporary, 'fixture-hooks'));
   git(workspace, 'add', '.');
   git(workspace, 'commit', '-m', 'fixture app');
+  const initial = git(workspace, 'rev-parse', 'HEAD');
+  const remote = path.join(temporary, 'remote.git');
+  git(workspace, 'init', '--bare', '--initial-branch=main', '--template=', remote);
+  git(workspace, 'remote', 'add', 'origin', remote);
+  git(workspace, 'push', 'origin', 'main');
   const releaseRequest = write(temporary, 'release.json', {
-    version: manifest.version, branch: 'main', date: '2026-11-30', channel: 'release',
-    notes: { featureOptimizations: [{ 'zh-CN': '添加共享业务库', 'en-US': 'Added shared library' }] },
+    branch: 'main', date: '2026-11-30', channel: 'release',
     gates: { e2e: { enabled: false }, semanticReview: { enabled: false } },
-    after: { action: 'package', capability: 'react-web.build', target: 'web' },
   });
-  const detached = path.join(temporary, 'single-checkout', 'web_product_web');
-  fs.mkdirSync(path.dirname(detached));
-  fs.cpSync(root, detached, { recursive: true });
-  fails(detached, /当前 Workspace 的 framework/u, 'verify');
-  git(detached, 'init', '-b', 'main');
-  fails(detached, /当前 Workspace 的 framework/u, 'release', '--request', releaseRequest);
   const preview = run(root, 'release', '--request', releaseRequest);
-  assert.equal(preview.release.framework[0].manifests[0].version, '1.4.0');
-  write(workspace, 'framework/shared/index.js', 'export const total = 43;\n');
-  git(workspace, 'add', 'framework/shared/index.js');
-  git(workspace, 'commit', '-m', 'fixture framework update');
+  assert.equal(preview.release.sourceHead, initial);
+  const previousFramework = run(root, 'verify').framework.libraries;
+  const upstream = path.join(temporary, 'upstream');
+  git(workspace, 'clone', '--template=', remote, upstream);
+  write(upstream, 'framework/shared/index.js', 'export const total = 43;\n');
+  git(upstream, 'commit', '-am', 'fixture framework update');
+  git(upstream, 'push', 'origin', 'main');
   fails(root, /发布预览摘要不匹配/u, 'release', '--request', releaseRequest, '--apply', preview.sha256);
+  assert.equal(git(workspace, 'rev-parse', 'HEAD'), initial);
   const next = run(root, 'release', '--request', releaseRequest);
-  run(root, 'release', '--request', releaseRequest, '--apply', next.sha256);
-  assert.deepEqual(run(root, 'ship').framework, next.release.framework);
+  const released = run(root, 'release', '--request', releaseRequest, '--apply', next.sha256);
+  assert.equal(released.status, 'released');
+  assert.equal(released.head, git(upstream, 'rev-parse', 'HEAD'));
+  const { tag, framework } = released.release;
+  assert.equal(framework[0].manifests[0].version, '1.4.0');
+  assert.notEqual(framework[0].sourceSha256, previousFramework[0].sourceSha256);
+  const packageArgs = ['--tag', tag, '--stage', 'release', '--capability', 'react-web.build', '--target', 'web'];
+  const build = run(root, 'build', ...packageArgs);
+  assert.equal(build.route.target, 'web');
+  assert.deepEqual(build.framework, framework);
   const checkout = path.join(temporary, 'tagged-crlf');
-  git(workspace, 'clone', '--config', 'core.autocrlf=true', '--template=', '--branch', next.release.tag, workspace, checkout);
-  const context = '.harness/release-context.json';
-  assert.deepEqual(fs.readFileSync(path.join(checkout, 'web_product_web', context)), fs.readFileSync(path.join(root, context)));
-  const tagged = run(checkout, 'ship', '--project', 'web_product_web');
-  assert.equal(tagged.releaseHead, git(workspace, 'rev-parse', next.release.tag + '^{commit}'));
-  assert.deepEqual(tagged.framework, next.release.framework);
-  write(workspace, 'framework/shared/index.js', 'export const total = 44;\n');
-  fails(root, /framework 源码与发布版本不一致/u, 'ship');
+  git(workspace, 'clone', '--config', 'core.autocrlf=true', '--template=', '--branch', tag, remote, checkout);
+  assert.equal(git(checkout, 'branch', '--show-current'), '');
+  const shipArgs = ['--project', 'web_product_web', ...packageArgs];
+  const tagged = run(checkout, 'ship', ...shipArgs);
+  assert.equal(tagged.releaseHead, released.head);
+  assert.deepEqual(tagged.framework, framework);
+  write(checkout, 'framework/shared/index.js', 'export const total = 44;\n');
+  fails(checkout, /需要干净的工作区/u, 'ship', ...shipArgs);
 });
 
 test('a flat Rust app routes tests to its directly referenced framework core', t => {

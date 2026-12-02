@@ -74,8 +74,8 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-release",
       "branch": "main",
       "title": "产品发布与交付流程",
-      "summary": "由开发人员从主分支发布到 test、beta 或 release，归档工程记录、核对门禁与标签并交付。",
-      "keywords": ["发布流程", "release.workflow", "工程记录归档", "test", "beta", "release", "ship", "目标分支", "标签", "更新日志", "运维交接", "统一构建", "构建产物", "制品归档"]
+      "summary": "检查所选远端 main 或 master 的最新提交，将该提交同步到本地及远端的发布渠道与标签。",
+      "keywords": ["发布流程", "release.workflow", "test", "beta", "release", "远端主分支", "目标分支", "标签", "发布门禁", "修复 PR", "打包"]
     },
     "rust": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust",
@@ -183,7 +183,7 @@
           "id": "workflow.records",
           "title": "Workspace Plan、ADR 与 ChangeLog",
           "phase": "prepare",
-          "keywords": ["工程记录", "发布归档", "实施计划", "架构决策记录", "变更日志", "用户确认"],
+          "keywords": ["工程记录", "实施计划", "架构决策记录", "变更日志", "用户确认"],
           "skill": ".agents/skills/bifang-workflow-records/SKILL.md"
         },
         {

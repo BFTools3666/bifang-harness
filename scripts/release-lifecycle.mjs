@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { buildPackage, loadArtifactCollector } from './package-build.mjs';
 import { collectionDirectory } from './build-artifacts.mjs';
@@ -6,7 +7,7 @@ import { digest, hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath, s
 import { readLayer } from './managed-layer.mjs';
 import { checkProject } from './project-lifecycle.mjs';
 import { releaseGateConfiguration, releaseGateResults, testProjectUnits } from './project-gates.mjs';
-import { planVersionEdits, readNextVersion, readProjectVersion } from './project-version.mjs';
+import { readProjectVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
 import { planSelection } from './selection.mjs';
 import { releaseStages, spawnStage, stageEnvironment } from './stage-runner.mjs';
@@ -18,11 +19,11 @@ import { readWorkspace, resolveWorkspaceProjects } from './workspace-runner.mjs'
 
 function workspaceChannels(manifest) {
   // Preserve the protection of branches created by the earlier per-member release workflow.
-  return manifest.projects.flatMap(member => ['beta', 'release'].map(stage => member.id + '/' + stage));
+  return manifest.projects.flatMap(member => releaseStages.map(stage => member.id + '/' + stage));
 }
 
-function projectFramework(root, versionEdits) {
-  return checkProjectFramework(root, versionEdits && new Map(versionEdits.map(edit => [edit.file, edit.payload.toString('utf8')]))).report;
+function projectFramework(root) {
+  return checkProjectFramework(root).report;
 }
 
 function verifyFramework(root, expected) {
@@ -63,14 +64,26 @@ async function resolvePackageRoute(catalog, root, plan, { capability, target, ve
     throw new Error('打包能力不匹配当前项目的适配器');
   }
   const route = await (await hook(delivery, 'ship'))({ root, target, version, stage, plan });
+  if (route.notesInputs || route.requiresReleaseNotes) {
+    const { loadDocument, normalizeDisplayVersion } = await loadReleaseComponent(catalog, 'scripts/release-notes.mjs');
+    const notesPath = ordinaryPath(root, 'release-notes.json');
+    if (!fs.existsSync(notesPath)) throw new Error('所选打包目标需要标签中已提交的 release-notes.json，请先通过 PR 合入更新日志并重新发布');
+    const notes = loadDocument(notesPath);
+    if (notes.releases[0].version !== normalizeDisplayVersion(version)) {
+      throw new Error('release-notes.json 的最新版本应与标签源码版本一致：' + version);
+    }
+  }
   return { route: { ...route, collectionDirectory: collectionDirectory(root, capability, target, stage, version) },
     skill: delivery.skill, form: delivery.packageForm?.file };
 }
 
 async function applyPackage({ catalog, root, release, preview, checks, config, driver }) {
   const verifySource = () => {
-    const now = driver.inspectShip(release.branch, release.channelRef ?? release.channel, release.tag);
-    if (now.head !== preview.releaseHead || now.tagged !== now.head || now.parent !== release.sourceHead) {
+    const ownSource = release.schemaVersion === 3;
+    const now = ownSource ? driver.inspectTaggedSource(release.tag) :
+      driver.inspectShip(release.branch, release.channelRef ?? release.channel, release.tag);
+    const source = ownSource ? now.head : now.parent;
+    if (now.head !== preview.releaseHead || now.tagged !== now.head || source !== release.sourceHead) {
       throw new Error('发布引用发生变化');
     }
     verifyFramework(root, release.framework);
@@ -91,6 +104,12 @@ async function applyPackage({ catalog, root, release, preview, checks, config, d
     });
     return { status: 'package-command-completed', ...preview, ...result, nextRole: 'operations' };
   });
+}
+
+function startReleaseFix(driver, source) {
+  const plan = driver.planBranch({ type: 'fixed', summary: 'release-' + source.head.slice(0, 12),
+    remote: source.remote, base: source.branch, sourceHead: source.head });
+  return driver.createBranch(plan);
 }
 
 // Pinned release packs use the original logical context path for filesystem and Git operations.
@@ -128,7 +147,7 @@ async function releaseWorkflow(catalog) {
   if (typeof createReleaseWorkflow !== 'function') throw new Error('release.workflow 缺少发布流程入口');
   return createReleaseWorkflow({
     digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
-    readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion, readNextVersion, planVersionEdits,
+    readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion, startReleaseFix,
     readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration, releaseGateResults,
     spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector, applyPackage, parentWorkspace,
   });
@@ -136,17 +155,24 @@ async function releaseWorkflow(catalog) {
 
 export async function prepareRelease(input) {
   const workflow = await releaseWorkflow(input.catalog);
-  if (!workflow.ownsRecordArchive) throw new Error('新发布需要自带工程记录归档的 release.workflow，请先预览并应用成员 upgrade');
-  if (!workflow.derivesVersion) throw new Error('新发布需要支持按变更计算版本的 release.workflow，请先预览并应用成员 upgrade');
+  if (!workflow.usesRemoteSource) throw new Error('新发布需要支持远端主分支同步的 release.workflow，请先预览并应用成员 upgrade');
   return workflow.prepareRelease(input);
 }
+
+const packageOptions = ['tag', 'stage', 'capability', 'target', 'e2e'];
 
 export async function shipRelease(input, { packageOnly = false } = {}) {
   const { catalog, values } = input;
   const root = projectRoot(values.root);
-  const release = readJson(projectStatePath(root, 'release-context.json'));
-  if (release.after?.action === 'push') assertReleasePush(release.branch, release.channel, release.channelRef ?? release.channel);
   const workflow = await releaseWorkflow(catalog);
+  if (packageOptions.some(key => values[key] !== undefined)) {
+    if (!workflow.usesRemoteSource) throw new Error('按标签打包需要更新 release.workflow 与 git.release 能力');
+    return workflow.shipRelease({ ...input, packageOnly: true });
+  }
+  const context = projectStatePath(root, 'release-context.json');
+  if (!fs.existsSync(context)) throw new Error('按标签打包需要 --tag、--stage、--capability 和 --target');
+  const release = readJson(context);
+  if (release.after?.action === 'push') assertReleasePush(release.branch, release.channel, release.channelRef ?? release.channel);
   if (workflow.buildsWithHarness) return workflow.shipRelease({ ...input, packageOnly });
   if (values.apply === undefined && !packageOnly) return workflow.shipRelease(input);
   // A pinned older release pack still owns its tag checks and preview format.
@@ -168,6 +194,7 @@ export async function buildProject(input) {
   const { catalog, values } = input;
   const root = projectRoot(values.root);
   if (values.local === undefined) return shipRelease(input, { packageOnly: true });
+  if (packageOptions.some(key => values[key] !== undefined)) throw new Error('--local 使用 dev 阶段，仅从当前工作树构建');
 
   const { layer, plan } = releaseProject(catalog, root);
   const step = plan.steps.find(item => item.id === values.local && item.hooks.build);
@@ -194,10 +221,10 @@ export async function pushProject({ catalog, values, installed }) {
   const state = releaseProject(catalog, root, installed);
   const { layer, plan } = state;
   const driver = await releaseGit(state, root, 'test');
-  const { remote } = values;
+  const remote = driver.resolveRemote ? driver.resolveRemote(values.remote) : values.remote ?? 'origin';
   driver.remoteKnown(remote);
   const position = driver.inspectBranch();
-  if (releaseStages.includes(position.branch)) throw new Error('test、beta 和 release 渠道从 release 与 ship 发布');
+  if (releaseStages.includes(position.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
   driver.assertPushAllowed(remote, position.branch);
   const pullRequest = driver.describePullRequest(remote, {
     branch: position.branch,
@@ -211,9 +238,8 @@ export async function pushProject({ catalog, values, installed }) {
   const preview = { root, stage: 'test', ...position, remote, inventorySha256: layer.sha256,
     ...(pullRequest ? { pullRequest } : {}),
     ...(framework.libraries.length ? { framework: framework.libraries } : {}) };
-  const expected = digest(preview);
-  if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
-  if (values.apply !== expected) throw new Error('推送预览摘要不匹配');
+  const proposed = pushPreview(values, preview);
+  if (proposed) return proposed;
   return driver.withLock(() => {
     const verifySource = () => {
       if (driver.inspectBranch(position.branch).head !== position.head) throw new Error('源码提交发生变化');
@@ -229,6 +255,14 @@ export async function pushProject({ catalog, values, installed }) {
   });
 }
 
+function pushPreview(values, preview) {
+  if (values.preview && values.apply !== undefined) throw new Error('--preview 与 --apply 请选择一种');
+  if (!values.preview && values.apply === undefined) return;
+  const expected = digest(preview);
+  if (values.preview) return { status: 'preview', sha256: expected, ...preview };
+  if (values.apply !== expected) throw new Error('推送预览摘要不匹配');
+}
+
 export async function pushWorkspaceProjects({ root: input, targets, catalogFor, values }) {
   const root = projectRoot(input);
   const { manifest } = readWorkspace(root);
@@ -241,11 +275,18 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   const driver = await workspaceGitDriver(states.map(({ plan }) => plan), { root, env: stageEnvironment('test') });
   const position = driver.inspectBranch();
   const channels = [...releaseStages, ...workspaceChannels(manifest)];
-  if (channels.includes(position.branch)) throw new Error('test、beta 和 release 渠道从 release 与 ship 发布');
-  const { remote } = values;
+  if (channels.includes(position.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
+  const remote = driver.resolveRemote ? driver.resolveRemote(values.remote) : values.remote ?? 'origin';
   driver.assertPushAllowed(remote, position.branch);
   const remoteHead = driver.remoteBranch(remote, position.branch);
-  const changes = driver.branchChanges(remoteHead, position.head);
+  const pullRequest = driver.describePullRequest(remote, {
+    branch: position.branch,
+    head: position.head,
+    base: values.base,
+    title: values['pr-title'],
+    body: values['pr-body'],
+  });
+  const changes = driver.branchChanges(remoteHead ?? pullRequest?.baseHead, position.head, { fromMergeBase: !remoteHead });
   const affected = new Set();
   for (const file of changes ?? []) {
     const recordOwner = /^docs\/(?:work_plan|adr|changelog)\/([^/]+)\/[^/]+\.md$/u.exec(file)?.[1];
@@ -258,13 +299,6 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   const selected = new Set(members.map(member => member.id));
   const omitted = [...affected].filter(id => !selected.has(id));
   if (omitted.length) throw new Error('推送会影响其他子项目，请同时选择：' + omitted.join('、'));
-  const pullRequest = driver.describePullRequest(remote, {
-    branch: position.branch,
-    head: position.head,
-    base: values.base,
-    title: values['pr-title'],
-    body: values['pr-body'],
-  });
   const tests = [];
   for (const { member, layer, plan } of states) {
     const framework = projectFramework(member.root);
@@ -274,9 +308,8 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   }
   const preview = { root, stage: 'test', ...position, remote, remoteHead,
     ...(pullRequest ? { pullRequest } : {}), projects: tests.map(test => test.identity) };
-  const expected = digest(preview);
-  if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
-  if (values.apply !== expected) throw new Error('推送预览摘要不匹配');
+  const proposed = pushPreview(values, preview);
+  if (proposed) return proposed;
   return driver.withLock(() => {
     const verifySource = () => {
       if (driver.inspectBranch(position.branch).head !== position.head) throw new Error('源码提交发生变化');

@@ -150,8 +150,9 @@ export function describeBatchForm(stage, workspace, projects) {
   return {
     schemaVersion: 1, stage, workspace,
     interaction: { ...interaction, instructions: interaction.instructions + ' 本次范围为 projects 所列成员。' +
-      '本批通用选择只回答一次，沿用已确认的阶段和门禁。各成员的版本、可用目标、产物和证据分别核对。' +
-      (stage === 'release' ? ' 将同一份门禁开关填入每个适用成员的 inheritedFields，对每个成员分别生成请求和预览。' : '') },
+      '本批通用选择只回答一次，沿用已确认的阶段和门禁。' +
+      (stage === 'release' ? '逐成员核对发布提交、版本、标签和检查证据。将同一份门禁开关填入每个适用成员的 inheritedFields，对每个成员分别生成请求和预览。'
+        : '逐成员核对版本、打包目标、产物和证据。') },
     fields: options.size ? [{ id: 'gates', label: '本次所选项目统一启用哪些发布门禁？', type: 'list',
       required: true, multiple: true, minItems: 0, options: [...options.values()], help: gateHelp }] : [],
     projects: members,
@@ -173,7 +174,7 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
       (stage === 'add' ? '' : '用户只提供上级目录时，将建议的英文目录名接在该目录下，用 --root 传完整的最终路径。') +
       ` 收齐表单后，以「${header.title}」为标题展示完整汇总和实际保存目录。` +
       ` 用户确认后将命令校验返回的绝对路径 ${previewField} 作为 --root，沿用其余参数并加 --apply。`;
-  } else {
+  } else if (stage === 'package') {
     header.interaction.instructions += ' 收集完成后提交汇总和相应预览供用户确认。';
   }
   if (stage === 'workspace') {
@@ -184,33 +185,34 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
     return { ...header, fields: [displayName, rootField], request: { fields: workspaceFields, option: '--request' } };
   }
   if (phase) return describeCreationForm(header, plan, phase, members, workspaceRoot, catalogFor);
-  const forms = (await Promise.all(plan.steps.filter(step => step.packageForm)
-    .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
-    .filter(form => form.targets.length);
   const workspace = root ? parentWorkspace(root) : null;
   const workspaceBackend = publicWorkspaceBackend(backend ?? (workspace ? await inspectWorkspaceBackend(
     workspace.root, catalogFor, workspace.member ? [workspace.member.id] : undefined) : null));
   if (workspaceBackend) {
-    header.interaction.instructions += ' 同一 Workspace 的服务地址（dev/test/beta/release）只需配置一次；对应阶段已配置时默认直接沿用，不再重复询问，除非用户要求更换。首次配置或更换阶段地址可用 backend --root <Workspace> --stage <阶段> --url <地址> --apply 一次同步到所有接入端。';
+    header.interaction.instructions += ' 同一 Workspace 同一阶段的服务地址直接沿用已提交的共用配置。' +
+      (stage === 'release' ? '发布检查确认必须新增或更换地址时，使用 fixed 分支更新配置并提 PR，用户合并后重新发布。'
+        : '打包读取已发布标签中的配置。');
   }
   if (stage === 'package') {
+    const forms = (await Promise.all(plan.steps.filter(step => step.packageForm)
+      .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
+      .filter(form => form.targets.length);
     const localBuilds = plan.steps.filter(step => step.hooks.build)
       .map(({ id, title }) => ({ capability: id, title, stage: 'dev' }));
     if (localBuilds.length) header.interaction.instructions += ' 使用当前源码编译开发制品时，从 localBuilds 选择能力并运行 build --local <能力 ID>。';
-    header.interaction.instructions += ' 根据所选成员核对交付目标和端侧检查。构建入口要求 E2E 或语义审查时，沿用本次已确认的开关，' +
-      '对其余适用门禁一次提问，将答复应用于全部所选成员并分别验证。';
-    header.interaction.instructions += ' 源码发布成功后，用 Harness build 预览并按摘要执行构建，从 artifacts 和 manifest 取得最终制品与清单。' +
+    header.interaction.instructions += ' 用户要求发布制品时，核对所选成员、标签、渠道和端侧目标。' +
+      '用 build --tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> 预览并按摘要执行构建，从 artifacts 和 manifest 取得最终制品与清单。' +
       '旧版能力的可构建目标仍标为 project 时，先预览 upgrade 并经确认后升级。仅供运行验证的目标按其指南验收。';
     if (!forms.length) header.interaction.instructions += ' 此成员未登记可选打包目标，请报告受阻的成员和缺少的受管目标。';
     return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), confirmations: packageConfirmations, forms,
       ...(localBuilds.length ? { localBuilds } : {}) };
   }
-  const packageTargets = forms.map(form => ({ capability: form.capability, targets: shipTargets(form) }))
-    .filter(form => form.targets.length);
   const { describeReleaseFields } = await loadReleaseComponent(catalog, 'scripts/release-forms.mjs');
-  const fields = describeReleaseFields({ releaseStages, hasPackageTargets: packageTargets.length > 0 })
+  const fields = describeReleaseFields({ releaseStages })
+    .filter(field => !['after', 'notes'].includes(field.id))
     .map(field => field.id === 'gates' ? { ...field, help: gateHelp } : field);
-  return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), fields, packageTargets };
+  header.interaction.instructions += ' 用户指定渠道和门禁后，预览并按摘要发布远端主分支源码。完成同步即结束发布。';
+  return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), fields };
 }
 
 async function describeCreationForm(header, plan, phase, members, workspaceRoot, catalogFor) {
@@ -263,7 +265,8 @@ async function describeCreationForm(header, plan, phase, members, workspaceRoot,
         '已确认的能力型表单字段写入 --select，再读取更新后的详情。' +
         '存在待选目标能力（如 NSH 目标）时先确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
         '同一 Workspace 的服务端地址（dev、test、beta、release）只需配置一次：只要 Workspace 或同批已有成员配置过，NSH、Tauri、Web、Extension 等其他端及后续新增成员默认直接沿用，不再重复询问，除非用户明确要求更换。' +
-        '接入同 Workspace 或本次创建的后端时开发地址默认使用已有配置或 ' + defaultBackendDevUrl + '，不单独询问；未配置的 test、beta、release 地址留待后续发布时统一配置一次。按当前成员的 when 和 requiredWhen 判定后续问题。' +
+        '接入同 Workspace 或本次创建的后端时，开发地址默认使用已有配置或 ' + defaultBackendDevUrl + '。' +
+        '未配置的 test、beta、release 地址在创建时跳过，后续按需在工作分支统一配置并通过 PR 合入。按当前成员的 when 和 requiredWhen 判定后续问题。' +
         (usesBrandSupport ? '品牌资料默认直接使用内置毕方预设，不单独询问。' : '') +
         '项目用途和需求仅记录用户主动提供的内容，不单独询问。' +
         (members ? '分别记录每个适配器成员确认的目标平台。' : '将各端所选平台合并去重。') + '填写完整后读取 --phase logo。');
