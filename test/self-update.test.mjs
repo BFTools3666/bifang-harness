@@ -452,4 +452,28 @@ test('self-update blocks upgradeComplete on non-compliant scripts, Rust target o
   assert.equal(passedRecheck.compliancePassed, true);
   assert.deepEqual(passedRecheck.issues, []);
   assert.equal(passedRecheck.skill.sha256, applied.recheck.skill.sha256);
+
+  // 被忽略的 .bifang-skill-sources 与未追踪的 release/ 日志不触发误报；
+  // 但如果将 release/ 下的文件提交到 Git，会被结构检查拦截。
+  write(ws, '.bifang-skill-sources/ext-skill/tools/helper.py', 'print("ignored")\n');
+  write(ws, 'release/audit/test-0.log', '+ python3 -m unittest\n');
+  const ignoredRecheck = f.harness('self-update', '--recheck', '--root', ws);
+  assert.equal(ignoredRecheck.passed, true);
+  assert.equal(ignoredRecheck.compliancePassed, true);
+
+  f.git('-C', ws, 'add', '-f', 'release/audit/test-0.log');
+  const trackedReleaseRecheck = f.engineRun(['self-update', '--recheck', '--root', ws]);
+  assert.equal(trackedReleaseRecheck.status, 1);
+  const trackedReport = JSON.parse(trackedReleaseRecheck.stdout);
+  assert.ok(trackedReport.targets[0].compliance.structureIssues.some(item => item.relative === 'release'));
+  f.git('-C', ws, 'rm', '--cached', '--quiet', 'release/audit/test-0.log');
+
+  // 根 Cargo.toml + Git 追踪的 Cargo.lock 时，根 .gitignore 只需包含 /target/ 而无需忽略 /Cargo.lock。
+  write(ws, 'Cargo.toml', '[workspace]\nmembers = []\n');
+  write(ws, 'Cargo.lock', '# tracked workspace lock\nversion = 4\n');
+  write(ws, '.gitignore', '/target/\n/release/\n/.bifang-skill-sources/\n');
+  f.git('-C', ws, 'add', 'Cargo.toml', 'Cargo.lock', '.gitignore');
+  const trackedLockRecheck = f.harness('self-update', '--recheck', '--root', ws);
+  assert.equal(trackedLockRecheck.passed, true);
+  assert.equal(trackedLockRecheck.compliancePassed, true);
 });

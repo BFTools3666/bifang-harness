@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { projectStateDirectory, projectStatePath, sha256 } from './lifecycle-io.mjs';
@@ -30,8 +31,25 @@ function readJsonSafe(file) {
   }
 }
 
+function isGitTracked(root, relativePath) {
+  const result = spawnSync('git', ['-C', root, 'ls-files', '--error-unmatch', '--', relativePath], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+  return result.status === 0;
+}
+
+function trackedFilesUnder(root, relativeDir) {
+  const result = spawnSync('git', ['-C', root, 'ls-files', '--', relativeDir], {
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  if (result.status !== 0 || !result.stdout) return [];
+  return result.stdout.split(/\r?\n/u).map(line => line.trim()).filter(Boolean);
+}
+
 function managedPrefixesFor(target) {
-  const prefixes = ['release/artifacts'];
+  const prefixes = ['release', '.bifang-skill-sources'];
   const root = target.root;
   const addManaged = dir => {
     const relative = toPosix(path.relative(root, dir));
@@ -200,6 +218,18 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
   // 核对根目录 package.json 脚本引用。
   checkScriptReferencesInPackageJson(root, root, brokenReferences);
 
+  // release/ 目录仅保存本地发布产物与验收证据，整个目录不应提交到 Git。
+  const trackedRelease = trackedFilesUnder(root, 'release');
+  if (trackedRelease.length) {
+    structureIssues.push({
+      file: path.join(root, 'release'),
+      relative: 'release',
+      category: 'structure',
+      reason: `release/ 目录不应提交到 Git（发现 ${trackedRelease.length} 个已追踪文件，如 ${trackedRelease[0]}）`,
+      recommendation: '从 Git 移除 release/ 目录并在根 .gitignore 中添加 /release/',
+    });
+  }
+
   if (target.kind === 'workspace') {
     const manifest = target.manifest;
     const workspaceFile = path.join(root, 'workspace.json');
@@ -243,14 +273,20 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
         const gitignoreFile = path.join(root, '.gitignore');
         if (fs.lstatSync(gitignoreFile, { throwIfNoEntry: false })?.isFile()) {
           const ignoreLines = new Set(fs.readFileSync(gitignoreFile, 'utf8').split(/\r?\n/u).map(line => line.trim()));
-          const missingIgnore = workspaceCargoIgnore.filter(entry => !ignoreLines.has(entry));
+          const trackedLock = isGitTracked(root, 'Cargo.lock');
+          const requiredIgnore = trackedLock
+            ? workspaceCargoIgnore.filter(entry => entry !== '/Cargo.lock')
+            : workspaceCargoIgnore;
+          const missingIgnore = requiredIgnore.filter(entry => !ignoreLines.has(entry));
           if (missingIgnore.length) {
             structureIssues.push({
               file: gitignoreFile,
               relative: '.gitignore',
               category: 'structure',
               reason: 'Workspace 根 .gitignore 缺少 Cargo 忽略项：' + missingIgnore.join('、'),
-              recommendation: '在根 .gitignore 补齐 /target/ 与 /Cargo.lock',
+              recommendation: trackedLock
+                ? '在根 .gitignore 补齐 /target/（Cargo.lock 已由 Git 追踪，无需忽略）'
+                : '在根 .gitignore 补齐 /target/ 与 /Cargo.lock',
             });
           }
         }
