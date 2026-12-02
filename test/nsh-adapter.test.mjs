@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { hook } from '../scripts/lifecycle-io.mjs';
 import { planSelection } from '../scripts/selection.mjs';
 import { engineArgs, engineFile as engine, resource, testCatalog } from './workspace.mjs';
@@ -65,11 +66,23 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', async t
   const facts = cargoMetadata.metadata['bifang-harness'];
   assert.deepEqual(facts.interfaces, ['nsh']);
   assert.deepEqual(facts['nsh-targets'], result.nshTargets);
-  assert.ok(cargoMetadata.packages.some(pkg => pkg.name === 'example_tool_nsh'));
+  const app = cargoMetadata.packages.find(pkg => pkg.name === 'example_tool_nsh');
+  assert.ok(app);
+  const runtime = resource('nsh.adapter', 'scripts/nsh_runtime_policy.mjs');
+  const { NSH_OFFICIAL_GIT, NSH_STABLE_REVISION, NSH_STABLE_VERSION } = await import(pathToFileURL(runtime));
+  const nshCore = app.dependencies.find(dependency => dependency.name === 'nsh-core');
+  assert.ok(nshCore);
+  assert.equal(nshCore.source, `git+${NSH_OFFICIAL_GIT}?rev=${NSH_STABLE_REVISION}`);
+  assert.ok([`^${NSH_STABLE_VERSION}`, `=${NSH_STABLE_VERSION}`].includes(nshCore.req), nshCore.req);
+  assert.equal(read(root, localHelpers + 'nsh_runtime_policy.mjs'), fs.readFileSync(runtime, 'utf8'));
   assert.ok(cargoMetadata.packages.every(pkg => pkg.rust_version === '1.100.0'));
   assert.equal(JSON.parse(execute(process.execPath, [coreAudit, '--workspace-root', root, '--json'], root)).ok, true);
 
-  const { scripts } = JSON.parse(read(root, 'package.json'));
+  const manifest = JSON.parse(read(root, 'package.json'));
+  for (const key of ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies']) {
+    assert.deepEqual(Object.keys(manifest[key] ?? {}), []);
+  }
+  const { scripts } = manifest;
   for (const command of Object.values(scripts)) {
     const match = /^node (\S+)/u.exec(command);
     assert.ok(match, command);

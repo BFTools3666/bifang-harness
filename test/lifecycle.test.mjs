@@ -489,7 +489,7 @@ test('NSH support pages use the shared brand assets through project creation', t
   const projectId = 'nsh_support_sample';
   const { root, request, logo, createArgs } = fixture(t, projectId, 'nsh.desktop', 'nsh.about', 'nsh.sponsor');
   fs.writeFileSync(request, JSON.stringify({
-    projectId, nameZh: '支持页示例', nameEn: 'Support Pages', owner: 'Test Owner', targetPlatforms: ['macos'],
+    projectId, nameZh: '支持页示例', nameEn: 'Support Pages', owner: 'Test %{owner}', targetPlatforms: ['macos'],
     brandSupportRoot, ...logo,
   }));
   assert.equal(engine(root, 'create', ...createArgs, '--apply').status, 'created');
@@ -504,10 +504,12 @@ test('NSH support pages use the shared brand assets through project creation', t
   const content = JSON.parse(read('locales/en.json'));
   assert.match(app, /\{page\(\) === "settings" &&/u);
   assert.match(app, /SponsorPage language=\{language\(\)\} availableWidth=\{Math\.max\(0, windowSize\(\)\.width - \(narrow\(\) \? 0 : Number\(sidebarWidth\(\)\)\)/u);
-  assert.equal(content['about.owner'], 'Test Owner');
+  assert.equal(content['about.owner'], undefined);
+  assert.match(about, /const owner = "Test %\{owner\}"/u);
   for (const key of ['contact', 'contactDetail', 'releaseNotes']) assert.equal(typeof content['about.' + key], 'string');
   assert.equal(Object.keys(content).filter(key => key.startsWith('about.disclaimerItems.')).length, 3);
-  assert.match(about, /tr\(props\.language, "about\.releaseNotes"\)/u);
+  assert.match(about, /"about\.releaseNotes"/u);
+  assert.equal(typeof JSON.parse(read('locales/zh.json'))['about.releaseNotes'], 'string');
   assert.doesNotMatch(about, /CONTENT_ZH|CONTENT_EN/u);
   assert.doesNotMatch(sponsor, /const copy|\[props\.language\]/u);
   assert.match(about, /labels\(\)\.disclaimerItems\.map/u);
