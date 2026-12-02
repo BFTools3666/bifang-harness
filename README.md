@@ -63,7 +63,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 | `workflow.workspace` | `adopt` 或按需加载 | 创建 Monorepo、登记子项目、解析本轮成员范围，生成接入和升级 Plan | 各项目的用途、技术栈、开发入口及已确认的接入范围 |
 | `workflow.records` | 成员创建/升级自动加载 | 为所选成员生成 Plan、ADR 与 ChangeLog | 实施步骤、决策证据、用户确认和验收结果 |
 | `workflow.stages` | 随适配器自动加载 | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
-| `workflow.self-update` | 按需加载（「检查更新」触发） | 检查上游 Harness 与 Skills 更新，安全快进替换并同步检查更新现有项目受管层与运行脚本 | 上游仓库、能力包缓存或本地包目录、现有 Workspace/项目路径 |
+| `workflow.self-update` | 按需加载（「更新Harness」触发，兼容「检查更新」） | 检查上游 Harness 与全部 Skills 版本并升级；升级后依据最新 Skills 与门禁检查项目结构、脚本合规性与引用关系，整改通过后由新版 Skill 二次复检 | 上游仓库、能力包缓存或本地包目录、现有 Workspace/项目路径 |
 | `version.project` | 强制内置自动加载 | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
 | `git.commits`、`git.release`、`git.cleanup` | 强制内置自动加载 | 下游 Workspace 根 Git、提交模板、基线、非空远端主分支保护、工作分支推送创建 PR、发布分支与标签的引用复核 | 实际仓库状态、远端主分支和发布渠道 |
 | `release.workflow` | 强制内置自动加载 | 在所选远端主分支的最新提交上执行发布检查，同步本地及远端的目标渠道和标签 | 发布渠道、源提交和本次门禁选择 |
@@ -73,7 +73,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
 - Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 - Mantine 列表页模板、列表状态纯函数和契约测试统一由共用 React 包的 `react.list-page` 提供；React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 加载它，并补充各端的路由、数据接线与设计约束。交付时由 Harness 调用所选端的原生打包命令。
-- 独立 Rust CLI 和 stdio MCP 目前暂停加载，[deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) 仅保留其能力包清单与说明，不含 Skill 源码。
+- 独立 Rust CLI 和 stdio MCP 目前暂停加载，[deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) 保留其归档能力包（含清单、说明及已暂停的 Skill 源码），由 `scripts/catalog.json` 的 `disabledPacks` 排除在活动加载之外。
 
 ## 查看、选择和加载
 
@@ -106,12 +106,13 @@ node scripts/harness.mjs load --root /path/to/workspace --project demo_nsh --rol
 ```sh
 node scripts/harness.mjs self-update [--root /path/to/workspace] [--format markdown]
 node scripts/harness.mjs self-update [--root /path/to/workspace] --apply '<预览 sha256>'
+node scripts/harness.mjs self-update --recheck [--root /path/to/workspace] [--format markdown]
 node scripts/harness.mjs packs status --root /path/to/workspace --project portal
 node scripts/harness.mjs packs sync --root /path/to/workspace --project portal
 node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 ```
 
-0. **一键自检与同步更新（`self-update`）**：当用户说「检查更新」时，使用 `self-update` 同时检查上游 `bifang-harness` 仓库与各登记 Skills 能力包（默认远端缓存，传 `--packs-dir ..` 检查并更新本地同级包仓库），并在提供 `--root <Workspace或项目根>` 时一并检查 Workspace 运行脚本与成员受管层。预览返回确定性 `sha256` 摘要；凭 `--apply <sha256>` 执行安全快进替换（Harness 更新后自动拉起新进程加载新版脚本与 `catalog.json`）、同步 Skills，并对现有受管项目自动执行 `upgrade` 与 `verify`。本地工作区脏、分支不匹配、分叉或受管层被手动修改时会安全阻断并如实报告。 [自检更新 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)
+0. **更新 Harness 与全量合规复检（`self-update`）**：当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update` 检查上游 `bifang-harness` 工程版本与各登记 Skills 能力包（默认远端缓存，传 `--packs-dir ..` 检查并更新本地同级包仓库），并在提供 `--root <Workspace或项目根>` 时同步检查 Workspace 运行脚本、成员受管层、项目结构、脚本合规性（含 Python 脚本及私自修改 Rust 构建目录检测）和文件引用关系。预览返回确定性 `sha256` 摘要；凭 `--apply <sha256>` 执行安全快进替换（Harness 更新后自动拉起新进程加载新版脚本与 `catalog.json`）、同步全部 Skills、升级现有受管项目并执行 `verify`、运行合规检查并触发新版 Harness 的自动二次复检。若检出不合规脚本、私自修改 Rust 构建目录、结构偏差或失效引用，需先完成清理/转换与文件引用重构并重新通过 `self-update --recheck` 二次复检，方算升级完成。本地工作区脏、分支不匹配、分叉或受管层被手动修改时会安全阻断并如实报告。 [更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)
 1. `packs status` 比对已缓存的提交与登记分支的最新提交，报告可更新、缺失或远端不可达的包。传入 `--root <Workspace> --project <ID>`（或独立项目根）时只核对该成员实际锁定的能力包。
 2. `packs sync` 检出各包的精确提交，核对仓库身份、Skill 入口、表单和依赖关系，通过后激活缓存并自动复用本地已验证快照。新建项目用 `packs sync --pack <包 ID>` 同步所选包及前置包；已有项目用 `packs sync --root <Workspace> --project <ID>` 按需同步该项目依赖的包（可同时加 `--pack` 追加新包）；查看全量地图时用 `packs sync`。将命令输出的 `cache` 路径传给后续命令的 `--cache-dir`，同步后的缓存支持离线加载（默认位于 `~/.cache/bifang-harness/packs`，可用 `--cache-dir` 或 `BIFANG_PACKS_CACHE` 指定）。内置角色和能力可直接使用 `plan`、`load` 或 `discover`。
 3. 已有项目的受管清单（`inventory.json`）仅锁定本成员实际使用的能力包提交，默认从 `--root <Workspace> --project <ID>` 识别。`upgrade` 支持 `--select` 追加能力与 `--deselect` 移除不再需要的可选能力，预览列出文件差异和提交变更，确认后按摘要应用并复核实际安装与接线。
@@ -317,7 +318,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `branch clean --root <项目根> [--remote <远端名>]` | 列出已合入主分支的清理候选和保留原因，按预览摘要删除符合条件的本地与远端引用 |
 | `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` | 运行单元测试，直接推送工作分支并创建或更新 PR。加 `--preview` 可仅核对计划 |
 | `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
-| `self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json\|markdown] [--apply <摘要>]` | 检查上游 Harness 与 Skills 更新，有更新时安全快进替换并同步检查和更新现有项目受管层与运行脚本 |
+| `self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json\|markdown] [--apply <摘要> \| --recheck]` | 检查上游 Harness 与全部 Skills 更新，安全替换并执行合规审计与二次复检，全部通过方算升级完成 |
 | `release --root <项目根> --request <发布.json>` | 读取并复核最新远端主分支以预览发布。应用时运行检查，同步目标渠道分支和标签至本地及远端 |
 | `build --root <项目根> --tag <标签> --stage <阶段> --capability <能力 ID> --target <目标 ID> [--e2e]` | 用户明确要求打包时，从已发布标签构建所选制品。加 `--e2e` 执行已配置的制品 E2E |
 | `build --root <项目根> --local <能力 ID>` | 按已选开发能力构建当前工作树的本机制品 |
@@ -340,7 +341,7 @@ Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运�
 /framework/** -text
 ```
 
-NSH 成员可将应用的 `Cargo.toml`、`nsh.json` 和入口放在成员根，业务核心放在 Workspace 根 `framework/` 并通过根工作区的登记引用。Rust 工具配置可置于 Workspace 根 `.cargo/`。产品源码、运行入口、版本和 `release-notes.json` 仍由成员维护。
+NSH 成员可将应用的 `Cargo.toml`、`nsh.json` 和入口放在成员根，业务核心放在 Workspace 根 `framework/` 并通过根工作区的登记引用。项目级非路径类 Cargo 选项（如自定义别名、目标链接参数）可置于 Workspace 根 `.cargo/`，但**严禁**在项目或 Workspace 的 `.cargo/config(.toml)` 中覆盖 `build.target-dir`、`build.build-dir`（及 NSH 宿主构建的 `build.target`），构建输出目录必须严格沿用宿主全局 Cargo 配置。产品源码、运行入口、版本和 `release-notes.json` 仍由成员维护。
 
 Rust 库移到根 `framework/` 后仍可属于原产品的 Cargo workspace。例如外置 crate 声明 `[package]` 下的 `workspace = "../../my-app"` 和 `version.workspace = true` 时，发布快照从 `my-app/Cargo.toml` 的 `[workspace.package].version` 取值。独立定版的共享库保留自己的清单版本。产品升版时按该成员的规则同步平台版本、构建号和受跟踪的锁文件。
 
@@ -453,6 +454,8 @@ Go 能力包通过新建成员的 `node scripts/harness-release.mjs` 读取配�
 
 Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布和打包进程。先将要发布的工作通过 PR 合入远端 `main` 或 `master`。`release --apply` 从干净的工作区同步本地主分支，检查同一远端提交。检查通过后打标签，更新用户指定的本地及远端渠道分支，并复核分支和标签。产品版本、配置和工程记录随日常工作合入主分支。
 
+Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置（含 `$CARGO_HOME/config.toml`、`target-dir`、`build-dir`、`rustc-wrapper`、`profile`、`RUSTFLAGS` 等），并在脚本指定的 `manifestPath` 与 `buildDirectory` 下核对解析出的共享输出路径，不猜测或硬编码默认目录。直接调用 Cargo 的阶段命令、NSH 和 Tauri 的受管构建都适用。通过其他封装命令编译 Rust 时，须在阶段或开发入口登记 `"cargo": { "manifestPath": "path/to/Cargo.toml", "buildDirectory": "path/to/cargo-cwd" }`，路径相对于项目根。即使在临时源码目录或隔离环境中构建，子进程也须先完整继承宿主的 Cargo、Rustup 与 `sccache` 配置。严禁任何辅助脚本、项目 `.cargo/config(.toml)`、环境变量或命令行 `--target-dir` 私自修改 Rust 构建目录；缺少宿主全局共享目录或构建配置冲突时，门禁会在编译前立即停止。
+
 开发人员在下游开始工作时，按用户请求创建分支。日期取本地日历日，分支中的日期为 `YYYYMMDD`。
 
 | 用户请求 | 分支示例 | `version --next` 给出的升版建议 |
@@ -519,6 +522,8 @@ node scripts/harness.mjs build --root /path/to/workspace --project portal \
 
 NSH 的 `tui` 用于终端交互验证。若旧项目把上表的可构建目标锁定在 `workflow: "project"`，用 `upgrade` 预览该成员的能力变更，确认后应用并重新读取打包表单。历史标签沿用原有受管清单及交付配置。
 
+历史标签的 Rust 能力尚未包含构建门禁时，Harness 从已同步的 Rust 能力包加载宿主门禁。需要同步时运行 `packs sync --pack rust`，再按原标签打包。
+
 ### 构建本机 Go 开发制品
 
 已启用可选能力 `go-server.local-build` 的 Go 成员还可从当前工作树构建本机可执行文件。使用 `--local` 时直接预览和构建当前源码，无需发布记录或产品版本。归档目录中阶段为 `dev`、版本位置为 `working-tree`，开发制品清单省略 `tag` 和 `releaseHead`。该命令跳过发布门禁。
@@ -576,7 +581,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow` 和 `guidance`。可交付制品的目标使用 `workflow: "ship"`。表单也可显示 `workflow: "project"` 的项目验收项，例如 NSH 的 TUI 交互验证。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于打包表单筛选和构建验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的目标值数组，供受管项目的打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用各自 Harness 表单给出的字段。
 
-开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档。发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库。Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析。登记有变化时生成地图后复核。
+开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档：发现任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir`）时直接阻断并报错；发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库（Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析）。登记有变化时生成地图后复核。
 
 ```sh
 node scripts/harness.mjs map --packs-dir .. --format markdown > CAPABILITIES.md

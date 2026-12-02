@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { collectionDirectory } from '../scripts/build-artifacts.mjs';
+import { buildPackage } from '../scripts/package-build.mjs';
+import { cargoBuildResource, runUnitTests, spawnStage } from '../scripts/stage-runner.mjs';
+
+function fixture(t) {
+  const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-rust-gate-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  function write(relative, text = '') {
+    const file = path.join(directory, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, text);
+    return file;
+  }
+  const gate = `export function prepareCargoBuild({projectRoot, buildDirectory, manifestPath, environment, args}) {
+    const checked = JSON.stringify({projectRoot, buildDirectory, manifestPath, args});
+    if (environment.BIFANG_TEST_BLOCK_BUILD) throw new Error(checked);
+    return {targetDirectory: projectRoot + '-shared-target', environment: {...environment, BIFANG_TEST_RUST_CONFIG: checked}};
+  }`;
+  return { directory, write, gate };
+}
+
+test('managed unit routes load the registered Monorepo Cargo gate and pass the workspace scope', t => {
+  const { directory, write, gate } = fixture(t);
+  const member = path.join(directory, 'desktop');
+  write('workspace.json', JSON.stringify({ repository: 'monorepo', projects: [
+    { id: 'desktop', directory: 'desktop', stateDirectory: '.harness/projects/desktop' },
+  ] }));
+  write('.harness/run-workspace.mjs');
+  write('.harness/projects/desktop/bifang/skills/bifang-rust-core/' + cargoBuildResource, gate);
+  write('Cargo.toml');
+  const runner = write('desktop/unit.mjs', `import assert from 'node:assert/strict';
+    assert.deepEqual(JSON.parse(process.env.BIFANG_TEST_RUST_CONFIG), ${JSON.stringify({
+      projectRoot: directory, buildDirectory: member, args: [],
+    })});
+    console.log('test result: ok. 1 passed');`);
+  const result = runUnitTests(member, { unit: [{ command: process.execPath, args: [runner], cwd: '.',
+    capability: 'nsh.adapter', reporter: 'cargo' }] }, ['nsh.adapter'], {
+    cargoConfigFile() { throw new Error('current managed helper should take priority'); },
+  });
+  assert.deepEqual(result, { stage: 'test', results: [{ capability: 'nsh.adapter', passed: 1 }] });
+});
+
+test('direct Cargo checks the selected manifest and flags from its actual working directory before spawn', t => {
+  const { directory, write, gate } = fixture(t);
+  const helper = write('host-gate.mjs', gate);
+  write('core/Cargo.toml');
+  const cwd = path.dirname(write('app/present'));
+  const args = ['test', '--manifest-path=../core/Cargo.toml', '--target-dir=isolated'];
+  assert.throws(() => spawnStage({ command: 'cargo', args: [...args, '--', 'filter'] }, cwd, 'test',
+    { BIFANG_TEST_BLOCK_BUILD: '1' }, { projectRoot: directory, cargoConfigFile: () => helper }), error => {
+    assert.deepEqual(JSON.parse(error.message), { projectRoot: directory, buildDirectory: cwd, args });
+    return true;
+  });
+});
+
+test('older NSH packaging routes fall back to the host gate and keep artifact staging separate', async t => {
+  const { directory, write, gate } = fixture(t);
+  const candidate = write('pinned/' + cargoBuildResource, 'export function resolveCargoDeviceTarget() {}');
+  const helper = write('host-gate.mjs', gate);
+  const hook = write('ship.mjs', 'export function collectArtifacts({buildOutput}) { return [buildOutput + "/app.zip"]; }');
+  write('nsh_app/nsh.json', '{}');
+  const manifestPath = write('nsh_app/Cargo.toml');
+  const runner = write('build.mjs', `import assert from 'node:assert/strict';
+    import fs from 'node:fs';
+    assert.equal(process.env.CARGO_TARGET_DIR, ${JSON.stringify(directory + '-shared-target')});
+    fs.writeFileSync(process.env.BIFANG_BUILD_OUTPUT + '/app.zip', process.env.BIFANG_TEST_RUST_CONFIG);
+    console.log(process.env.BIFANG_BUILD_OUTPUT);`);
+  const capability = 'nsh.package';
+  const target = 'macos';
+  const identity = { stage: 'release', version: '1.0.0' };
+  const catalog = { capabilities: new Map([
+    ['rust.core', { skill: path.join(path.dirname(path.dirname(candidate)), 'SKILL.md') }],
+    [capability, { hooks: { ship: hook } }],
+  ]) };
+  const result = await buildPackage({ catalog, root: directory, identity, verify: () => ({}), cargoConfigFile: () => helper,
+    route: { capability, target, command: process.execPath, args: [runner], cwd: directory,
+      buildOutputEnv: 'BIFANG_BUILD_OUTPUT', collectionDirectory: collectionDirectory(directory, capability, target,
+        identity.stage, identity.version) } });
+  assert.deepEqual(JSON.parse(fs.readFileSync(result.artifacts[0], 'utf8')), {
+    projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args: [],
+  });
+  assert.equal(fs.existsSync(result.output), false, 'the per-build artifact staging directory was cleaned');
+});
+
+test('custom NSH package scripts check the project cwd with the application manifest across route versions', t => {
+  const { directory, write, gate } = fixture(t);
+  const cargoConfigFile = write('host-gate.mjs', gate);
+  write('app/nsh.json', '{}');
+  const manifestPath = write('app/Cargo.toml');
+  const legacy = { capability: 'nsh.package', command: 'pnpm', args: ['run', 'package:macos'] };
+  const current = { ...legacy, cargo: { manifestPath: 'app/Cargo.toml', buildDirectory: '.' } };
+  for (const route of [legacy, current]) {
+    assert.throws(() => spawnStage(route, directory, 'release',
+      { BIFANG_TEST_BLOCK_BUILD: '1' }, { cargoConfigFile }), error => {
+      assert.deepEqual(JSON.parse(error.message), {
+        projectRoot: directory, buildDirectory: directory, manifestPath, args: [],
+      });
+      return true;
+    });
+  }
+});
+
+test('malformed Rust route metadata fails before invoking its build wrapper', t => {
+  const { directory } = fixture(t);
+  const route = { command: process.execPath, args: ['--version'] };
+  for (const cargo of [null, {}, [], { manifestPath: '/app/Cargo.toml' }, { manifestPath: 'app/Cargo.toml', buildDirectory: 'C:/app' }]) {
+    assert.throws(() => spawnStage({ ...route, cargo }, directory, 'dev'), /相对于项目根/u);
+  }
+});
+
+test('Tauri wrappers check the native Cargo directory and forward only Cargo passthrough flags', t => {
+  const { directory, write, gate } = fixture(t);
+  const helper = write('host-gate.mjs', gate);
+  const cwd = path.dirname(write('gui/package.json', '{}'));
+  const manifestPath = write('gui/src-tauri/Cargo.toml');
+  const args = ['--config', 'build.target-dir="isolated"'];
+  assert.throws(() => spawnStage({ capability: 'tauri.package', command: 'pnpm',
+    args: ['exec', 'tauri', 'build', '--config', 'overlay.json', '--', ...args] }, cwd, 'release',
+  { BIFANG_TEST_BLOCK_BUILD: '1' }, { projectRoot: directory, cargoConfigFile: helper }), error => {
+    assert.deepEqual(JSON.parse(error.message), {
+      projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args,
+    });
+    return true;
+  });
+});

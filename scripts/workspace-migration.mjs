@@ -8,19 +8,19 @@ import { readWorkspace } from './workspace-runner.mjs';
 function developmentEntries(scan, verified) {
   const routes = [];
   const assigned = new Set();
-  function append(name, cwd, command, args) {
+  function append(name, cwd, command, args, cargo) {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '');
     const base = /^[a-z]/u.test(slug) ? slug : 'dev-' + slug;
     let id = base;
     for (let index = 2; assigned.has(id); index += 1) id = base + '-' + index;
     assigned.add(id);
-    routes.push({ id, cwd, command, args });
+    routes.push({ id, cwd, command, args, ...(cargo === undefined ? {} : { cargo }) });
   }
   // 适配器 check 报告的开发入口优先；未被适配器覆盖的目录沿用其 dev 或 start 脚本。
   const covered = new Set();
   for (const report of verified) {
-    for (const { id, cwd, command, args } of report.workspace?.development ?? []) {
-      append(id, cwd, command, args);
+    for (const { id, cwd, command, args, cargo } of report.workspace?.development ?? []) {
+      append(id, cwd, command, args, cargo);
       covered.add(cwd);
     }
   }

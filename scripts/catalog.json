@@ -210,9 +210,9 @@
         },
         {
           "id": "workflow.self-update",
-          "title": "Harness 与 Skills 上游自检及项目同步更新",
+          "title": "Harness 与 Skills 上游升级、合规整改与二次复检",
           "phase": "prepare",
-          "keywords": ["检查更新", "自检", "上游更新", "Harness 更新", "Skills 更新", "self-update", "项目检查", "同步更新"],
+          "keywords": ["更新Harness", "更新 Harness", "升级Harness", "升级 Harness", "检查更新", "自检", "上游更新", "Harness 更新", "Skills 更新", "self-update", "项目检查", "同步更新", "合规检查", "二次复检"],
           "skill": ".agents/skills/bifang-workflow-self-update/SKILL.md"
         }
       ]

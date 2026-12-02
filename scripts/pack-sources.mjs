@@ -134,6 +134,13 @@ export function openPackCatalog(cache, registry, pins) {
   return catalog;
 }
 
+export function openCurrentRustCatalog(cache, registry) {
+  const scoped = ordinaryPath(cacheScope(cache)?.root ?? cache, scopesDirectory + '/rust');
+  for (const candidate of fs.existsSync(path.join(scoped, 'current.json')) ? [scoped, cache] : [cache]) {
+    if (currentSources(candidate)?.some(source => source.id === 'rust')) return openPackCatalog(candidate, registry);
+  }
+}
+
 export async function packStatus(cache, registry, pins) {
   const scope = cacheScope(cache);
   const current = pins === undefined ? currentSources(cache) : undefined;

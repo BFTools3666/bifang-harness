@@ -15,6 +15,8 @@ description: 为毕方 Harness 源码或下游项目选择 dev、test、beta、r
 
 启动进程、测试命令、发布与打包共用 `BIFANG_STAGE`。源码检查通过后，所选 `test`、`beta` 或 `release` 分支及本次标签在本地与远端均指向这次检查通过的远端主分支提交。
 
+凡受管阶段命令需要编译 Rust，先通过 `rust.core` 的共用 Cargo 配置门禁：严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置及所有宿主配置选项，按脚本指定的 Cargo 清单和执行目录核对共享输出路径，禁止任何辅助脚本、项目 `.cargo/config(.toml)`、环境变量或命令行 `--target-dir` 私自修改构建目录。需要隔离源码或产物暂存目录时，启动编译子进程前先完整继承宿主配置。宿主全局配置缺失或解析结果冲突时立即停止。
+
 同一 Workspace 接入同一服务端时，各阶段（`dev`、`test`、`beta`、`release`）服务地址只需配置一次。NSH、Tauri、Web、Extension 等各端及后续新增成员默认沿用已有配置。首次配置或更换阶段地址时，在工作分支用 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 统一写入 `workspace.json` 并同步到所有已接入端（仅需单独覆盖某个成员时加 `--project <ID>`），再通过 PR 合入主分支。
 
 [阶段与门禁配置](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)

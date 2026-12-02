@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { findPythonUsage } from './script-policy.mjs';
+import { findCargoTargetOverrides, findPythonUsage, officialCargoGatePaths } from './script-policy.mjs';
 import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { canonicalCapabilityId, orderCapabilities, planSelection, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
@@ -11,7 +11,7 @@ import { buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipR
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
 import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
-import { openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
+import { openCurrentRustCatalog, openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readNextVersion, readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
 import { manageDevelopmentBranch } from './git-capability.mjs';
 import { describeBatchForm, describeForm, describeProjectSelection, formStages, resolveFormPhase } from './workflow-forms.mjs';
@@ -19,7 +19,7 @@ import { addWorkspaceProject, createWorkspace, createWorkspaceProjects } from '.
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { renderUpgradePlan } from './project-adoption.mjs';
 import { expandCreationPath } from './project-creation-location.mjs';
-import { releaseStages } from './stage-runner.mjs';
+import { cargoBuildResource, releaseStages } from './stage-runner.mjs';
 import { monorepoMember, workspaceAt } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 import { writeWorkspaceRecord } from './workspace-records.mjs';
@@ -56,7 +56,7 @@ const commands = {
     preview: { type: 'boolean' }, apply: string },
   finalize: { ...workspaceScope, evidence: string, 'fallback-username': string, apply: string },
   upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
-  'self-update': { root: multiple, project: multiple, format: string, apply: string, continue: { type: 'boolean' } },
+  'self-update': { root: multiple, project: multiple, format: string, apply: string, continue: { type: 'boolean' }, recheck: { type: 'boolean' } },
   release: { ...workspaceScope, request: string, apply: string },
   build: { ...workspaceScope, ...packageSource, local: string, apply: string },
   ship: { ...workspaceScope, ...packageSource, apply: string },
@@ -68,7 +68,7 @@ const help = `用法
   node scripts/harness.mjs packs status [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs sync [--pack <包 ID> ...] [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs restore --root <项目根> [--project <ID>]
-  node scripts/harness.mjs self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json|markdown] [--apply <摘要>]
+  node scripts/harness.mjs self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json|markdown] [--apply <摘要> | --recheck]
   node scripts/harness.mjs map [--format json|markdown]
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
@@ -222,6 +222,20 @@ function memberCatalogFor(values) {
     commandCatalog('verify', { ...values, root: directory, project: undefined }, installed, installed?.selection.selected);
 }
 
+function currentCargoGate(values) {
+  let file;
+  return () => {
+    if (file !== undefined) return file || undefined;
+    // The host gate may use the current Rust pack while the release keeps its tagged capability pins.
+    const catalog = values['packs-dir'] !== undefined
+      ? commandCatalog('test', values)
+      : openCurrentRustCatalog(packCache(values['cache-dir']), readPackRegistry());
+    const rust = catalog?.capabilities.get('rust.core');
+    file = rust ? path.join(path.dirname(rust.skill), cargoBuildResource) : null;
+    return file || undefined;
+  };
+}
+
 async function run([command, ...args]) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
@@ -319,7 +333,7 @@ function isMonorepoOperation(command, values) {
 }
 
 async function runMonorepoOperation(command, workspace, targets, values) {
-  const input = { root: workspace, targets, catalogFor: memberCatalogFor(values), values };
+  const input = { root: workspace, targets, catalogFor: memberCatalogFor(values), values, cargoConfigFile: currentCargoGate(values) };
   if (command === 'push') return json(await pushWorkspaceProjects(input));
   if (command === 'finalize') return json(await finalizeWorkspace(input));
   return json(await verificationWorkspaceSnapshot(input));
@@ -404,6 +418,15 @@ async function runSingle(command, values, stage, backend) {
       throw new Error('CAPABILITIES.md 已过期，请重新生成能力地图');
     }
     const sources = [...new Set(catalog.packs.map(pack => pack.root))];
+    const cargoOverrides = sources.flatMap(source =>
+      [...findCargoTargetOverrides(source, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
+    if (cargoOverrides.length > 0) {
+      const locations = cargoOverrides.map(({ file, line, reason }) => `  ${file}:${line} (${reason})`);
+      throw new Error([
+        '发现私自修改 Rust 构建目录的辅助脚本或配置，禁止覆盖宿主 Cargo 全局构建目录：',
+        ...locations,
+      ].join('\n'));
+    }
     const pythonUsage = sources.flatMap(source => [...findPythonUsage(source)]);
     if (pythonUsage.length > 0) {
       const locations = pythonUsage.map(({ file, line }) => '  ' + (line ? `${file}:${line}` : file));
@@ -415,7 +438,8 @@ async function runSingle(command, values, stage, backend) {
     }
     return json({ roles: catalog.roles.size, packs: catalog.packs.length, capabilities: catalog.capabilities.size, valid: true });
   }
-  const lifecycle = { catalog, chosen, values, installed, harnessRoot: root, catalogFor: memberCatalogFor(values) };
+  const lifecycle = { catalog, chosen, values, installed, harnessRoot: root, catalogFor: memberCatalogFor(values),
+    cargoConfigFile: currentCargoGate(values) };
   if (command === 'create') return json(await (members ? createWorkspaceProjects : createProject)({ ...lifecycle, chosen: chosen ?? [] }));
   if (command === 'add') return json(await addWorkspaceProject({ ...lifecycle, chosen: chosen ?? [] }));
   if (command === 'verify') return json(await (values.snapshot ? verificationSnapshot(lifecycle) : verifyProject(lifecycle)));

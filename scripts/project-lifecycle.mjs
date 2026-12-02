@@ -494,7 +494,7 @@ export async function verifyProject({ catalog, values, installed }) {
 
 export async function testProject(input) {
   const { root, evidence } = await verifyProject(input);
-  return { root, ...testProjectUnits(root, evidence) };
+  return { root, ...testProjectUnits(root, evidence, undefined, input.cargoConfigFile) };
 }
 
 export function readCreation(root) {

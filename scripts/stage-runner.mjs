@@ -2,8 +2,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { projectFromStateDirectory, projectStateDirectory, projectStatePath } from './lifecycle-io.mjs';
+import { monorepoProjectWorkspace, projectFromStateDirectory, projectStateDirectory, projectStatePath } from './lifecycle-io.mjs';
 
 export const releaseStages = ['test', 'beta', 'release'];
 export const stages = ['dev', ...releaseStages];
@@ -14,10 +15,15 @@ export function defaultStageConfiguration(reports) {
   const unit = [];
   for (const { capability, frameworkCore, unit: offered } of reports) {
     if (!offered) throw new Error(capability + ' 的 check 未提供单元测试入口 unit');
-    const route = frameworkCore && offered.command === 'cargo'
-      ? { ...offered, cwd: '.', args: ['test', '--manifest-path', frameworkCore, '--lib'] } : offered;
-    const { cwd, command, args, reporter } = route;
-    unit.push({ capability, cwd, command, args, reporter });
+    const { cwd, command, args, reporter, cargo } = offered;
+    const entry = { capability, cwd, command, args, reporter };
+    if (frameworkCore && command === 'cargo') {
+      entry.cwd = '.';
+      entry.args = ['test', '--manifest-path', frameworkCore, '--lib'];
+    } else if (cargo !== undefined) {
+      entry.cargo = cargo;
+    }
+    unit.push(entry);
   }
   return { schemaVersion: 1, dev: {}, test: { unit, e2e: [] }, beta: { e2e: [] }, release: { e2e: [] } };
 }
@@ -46,9 +52,97 @@ function ordinaryDirectory(root, relative) {
   return directory;
 }
 
-export function spawnStage(route, cwd, stage, extra, options = {}) {
+const require = createRequire(import.meta.url);
+export const cargoBuildResource = 'scripts/cargo_device_config.mjs';
+
+function cargoArguments(args, passthrough) {
+  const separator = args.indexOf('--');
+  if (passthrough) return separator < 0 ? [] : args.slice(separator + 1);
+  return separator < 0 ? args : args.slice(0, separator);
+}
+
+function nshPackageDirectory(root) {
+  const candidates = [root, ...fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules')
+    .map(entry => path.join(root, entry.name))].filter(directory =>
+    fs.lstatSync(path.join(directory, 'nsh.json'), { throwIfNoEntry: false })?.isFile() &&
+    fs.lstatSync(path.join(directory, 'Cargo.toml'), { throwIfNoEntry: false })?.isFile());
+  if (candidates.length !== 1) throw new Error('NSH 打包需要定位唯一的应用 Cargo.toml：' + root);
+  return candidates[0];
+}
+
+function cargoRouteConfiguration(route) {
+  if (!Object.hasOwn(route, 'cargo')) return;
+  const { cargo } = route;
+  const relative = value => typeof value === 'string' && value.trim().length > 0 &&
+    !path.posix.isAbsolute(value) && !/[\\:\u0000-\u001f]/u.test(value);
+  if (!cargo || typeof cargo !== 'object' || Array.isArray(cargo) ||
+      Object.keys(cargo).some(key => key !== 'manifestPath' && key !== 'buildDirectory') ||
+      !relative(cargo.manifestPath) || path.posix.basename(cargo.manifestPath) !== 'Cargo.toml' ||
+      (Object.hasOwn(cargo, 'buildDirectory') && !relative(cargo.buildDirectory))) {
+    throw new Error('Rust 构建入口的 cargo 需要相对于项目根的 manifestPath 和可选的 buildDirectory');
+  }
+  return cargo;
+}
+
+function cargoBuildRoute(route, cwd, projectRoot) {
+  const cargo = cargoRouteConfiguration(route);
+  const direct = /^cargo(?:\.exe)?$/iu.test(path.basename(route.command));
+  const [action, script] = route.args;
+  const tauri = route.capability === 'tauri.package' || route.id === 'tauri' ||
+    (route.command === 'pnpm' && (action === 'tauri' || (['run', 'exec'].includes(action) && script === 'tauri')));
+  const nshPackage = route.capability === 'nsh.package';
+  const nsh = route.capability === 'nsh.adapter' || route.id === 'nsh' || route.id?.startsWith('nsh-') || route.command === 'nsh';
+  const nshChecker = route.args.some(arg => /(?:^|[/\\])(?:check_nsh_toolchain|run_scoped_tests)\.mjs$/u.test(arg));
+  if (!(direct || tauri || nshPackage || nsh || nshChecker || route.reporter === 'cargo' || cargo)) return;
+
+  const args = direct ? cargoArguments(route.args, false) : tauri ? cargoArguments(route.args, true) : [];
+  // NSH can otherwise choose its own target directory when Cargo's setting comes from config.toml alone.
+  const forwardTarget = !direct && (nshPackage || nsh || nshChecker);
+  if (cargo) {
+    const { manifestPath, buildDirectory } = cargo;
+    return { manifestPath: path.resolve(projectRoot, manifestPath), args, forwardTarget,
+      buildDirectory: path.resolve(projectRoot, buildDirectory ?? path.dirname(manifestPath)) };
+  }
+  if (!direct) {
+    let native;
+    if (tauri) native = path.join(cwd, 'src-tauri');
+    else if (nshPackage || (nshChecker && route.args.includes('package'))) native = nshPackageDirectory(projectRoot);
+    if (native) {
+      const customNshPackage = nshPackage && route.command === 'pnpm' && action === 'run' && script?.startsWith('package:');
+      return { manifestPath: path.join(native, 'Cargo.toml'), buildDirectory: customNshPackage ? cwd : native, args, forwardTarget };
+    }
+  }
+  return { buildDirectory: cwd, args, forwardTarget };
+}
+
+function loadCargoBuildGate(file) {
+  if (!file || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  const { prepareCargoBuild } = require(file);
+  if (typeof prepareCargoBuild === 'function') return prepareCargoBuild;
+}
+
+function stageCargoEnvironment(route, cwd, projectRoot, cargoConfigFile, cargoConfigCandidate, environment) {
+  const cargo = cargoBuildRoute(route, cwd, projectRoot);
+  if (!cargo) return environment;
+
+  const managed = projectStatePath(projectRoot, 'bifang/skills/bifang-rust-core/' + cargoBuildResource);
+  const prepareCargoBuild = loadCargoBuildGate(managed) ?? loadCargoBuildGate(cargoConfigCandidate) ??
+    loadCargoBuildGate(typeof cargoConfigFile === 'function' ? cargoConfigFile() : cargoConfigFile);
+  if (!prepareCargoBuild) {
+    throw new Error('Rust 构建需要支持全局 Cargo 配置门禁的 rust.core，请运行 packs sync --pack rust 或更新项目受管层');
+  }
+
+  const root = monorepoProjectWorkspace(projectRoot) ?? projectRoot;
+  const { forwardTarget, ...build } = cargo;
+  const prepared = prepareCargoBuild({ ...build, projectRoot: root, environment });
+  return forwardTarget ? { ...prepared.environment, CARGO_TARGET_DIR: prepared.targetDirectory } : prepared.environment;
+}
+
+export function spawnStage(route, cwd, stage, extra, { projectRoot = cwd, cargoConfigFile, cargoConfigCandidate, ...options } = {}) {
   let { command, args } = route;
-  const settings = { ...options, cwd, env: stageEnvironment(stage, extra) };
+  const env = stageCargoEnvironment(route, cwd, projectRoot, cargoConfigFile, cargoConfigCandidate, stageEnvironment(stage, extra));
+  const settings = { ...options, cwd, env };
   if (process.platform === 'win32' && command === 'pnpm') {
     if (!args.every(arg => /^[a-z0-9_:@=./-]+$/iu.test(arg))) throw new Error('Windows pnpm 入口参数无效');
     command = ['pnpm', ...args].join(' ');
@@ -116,7 +210,7 @@ function passedTests(route, output, root) {
   return report.success === true ? report.numPassedTests : 0;
 }
 
-function execute(root, route, stage, extra) {
+function execute(root, route, stage, extra, options) {
   const cwd = ordinaryDirectory(root, route.cwd);
   // A relative report path also works through pnpm's Windows command shim.
   const temporary = route.reporter === 'vitest-json' && stage === 'test'
@@ -128,6 +222,7 @@ function execute(root, route, stage, extra) {
   try {
     const env = route.command === 'go' && stage === 'test' ? { ...extra, APP_ENV: 'test' } : extra;
     const result = spawnStage(entry, cwd, stage, env, {
+      ...options, projectRoot: root,
       encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], timeout: 30 * 60_000, maxBuffer: 32 * 1024 * 1024,
     });
     if (result.status !== 0) {
@@ -144,24 +239,24 @@ function execute(root, route, stage, extra) {
   }
 }
 
-export function runUnitTests(root, configuration, required = []) {
+export function runUnitTests(root, configuration, required = [], { cargoConfigFile } = {}) {
   const routes = configuration.unit;
   if (!routes.length) throw new Error('test 阶段需要已登记的单元测试命令');
   for (const capability of required) {
     if (!routes.some(route => route.capability === capability)) throw new Error('缺少单元测试命令：' + capability);
   }
   const results = routes.map(route => {
-    const passed = passedTests(route, execute(root, route, 'test'), root);
+    const passed = passedTests(route, execute(root, route, 'test', undefined, { cargoConfigFile }), root);
     if (!Number.isInteger(passed) || passed < 1) throw new Error('单元测试未报告非空通过结果：' + route.capability);
     return { capability: route.capability, passed };
   });
   return { stage: 'test', results };
 }
 
-export function runE2E(root, configuration, stage, artifacts = []) {
+export function runE2E(root, configuration, stage, artifacts = [], { cargoConfigFile } = {}) {
   const routes = configuration[stage];
   if (!routes?.length) throw new Error('已选择 E2E，需要在 ' + stageConfigPath + ' 登记 ' + stage + '.e2e 命令');
-  for (const route of routes) execute(root, route, stage, { BIFANG_ARTIFACTS: JSON.stringify(artifacts) });
+  for (const route of routes) execute(root, route, stage, { BIFANG_ARTIFACTS: JSON.stringify(artifacts) }, { cargoConfigFile });
   return { status: 'passed', commands: routes.length };
 }
 

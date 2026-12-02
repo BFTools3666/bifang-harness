@@ -128,8 +128,8 @@ function listProjects(projects) {
     '  开发入口 ' + (project.development.map(entry => entry.id).join('、') || '待登记')).join('\n\n');
 }
 
-function launch(cwd, entry, stage, env) {
-  const result = spawnStage(entry, cwd, stage, env, { stdio: 'inherit' });
+function launch(cwd, entry, stage, env, projectRoot = cwd) {
+  const result = spawnStage(entry, cwd, stage, env, { stdio: 'inherit', projectRoot });
   if (result.error) throw new Error('启动 ' + entry.command + ' 失败：' + result.error.message);
   return result.status ?? (result.signal ? 128 + constants.signals[result.signal] : 1);
 }
@@ -147,9 +147,9 @@ function run(root, [mode, id, route, ...extra]) {
   }
   const project = id === undefined ? projects[0] : projects.find(item => item.id === id);
   if (!project) throw new Error('未登记子项目：' + id);
-  requireFrameworkPaths(inspectFramework(workingDirectory(root, project, { cwd: '.' }), root));
+  const member = workingDirectory(root, project, { cwd: '.' });
+  requireFrameworkPaths(inspectFramework(member, root));
   if (mode === 'test') {
-    const member = workingDirectory(root, project, { cwd: '.' });
     const state = projectStateDirectory(member);
     const entry = state === path.join(member, '.harness')
       ? ordinaryPath(state, 'bifang/' + stageRunnerName) : ordinaryPath(root, '.harness/' + stageRunnerName);
@@ -164,7 +164,7 @@ function run(root, [mode, id, route, ...extra]) {
   if (!entry) throw new Error(project.id + ' 的可选开发入口：' + project.development.map(item => item.id).join('、'));
   const env = mode === 'debug' ? { RUST_BACKTRACE: '1', GOTRACEBACK: 'all', ...process.env } : {};
   if (entry.command === 'go') env.APP_ENV = 'dev';
-  return launch(workingDirectory(root, project, entry), entry, 'dev', env);
+  return launch(workingDirectory(root, project, entry), entry, 'dev', env, member);
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

@@ -4,8 +4,8 @@ import { assertFields } from './catalog.mjs';
 import { sha256 } from './lifecycle-io.mjs';
 import { defaultStageConfiguration, runE2E, runUnitTests, stageConfigPath, stageConfiguration } from './stage-runner.mjs';
 
-export function testProjectUnits(root, reports, config = stageConfiguration(root, defaultStageConfiguration(reports))) {
-  return runUnitTests(root, config, reports.map(item => item.capability));
+export function testProjectUnits(root, reports, config = stageConfiguration(root, defaultStageConfiguration(reports)), cargoConfigFile) {
+  return runUnitTests(root, config, reports.map(item => item.capability), { cargoConfigFile });
 }
 
 export function readReleaseGates(gates) {
@@ -54,11 +54,11 @@ export function releaseGateConfiguration(root, reports, release) {
   return config;
 }
 
-export function releaseGateResults(root, config, release, unit, artifacts) {
+export function releaseGateResults(root, config, release, unit, artifacts, cargoConfigFile) {
   const { e2e, semanticReview } = release.gates ?? {};
   return {
     unit,
-    e2e: e2e?.enabled ? runE2E(root, config, release.channel, artifacts) : { status: e2e ? 'skipped' : 'unrecorded' },
+    e2e: e2e?.enabled ? runE2E(root, config, release.channel, artifacts, { cargoConfigFile }) : { status: e2e ? 'skipped' : 'unrecorded' },
     semanticReview: { status: semanticReview ? semanticReview.enabled ? 'recorded' : 'skipped' : 'unrecorded' },
   };
 }

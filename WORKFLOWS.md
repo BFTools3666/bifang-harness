@@ -39,7 +39,7 @@ Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、�
 
 下游升级用 `upgrade`，首次接入既有项目用 `upgrade --adopt`。追加可选能力用 `--select` 或 `--selection`，移除不再需要的可选能力用 `--deselect`（核心适配器及仍被依赖的能力不可移除），业务库迁移用 `--framework-plan`。独立项目整体下移成为 Workspace 成员，原路径作为 Workspace 入口；已有成员按原目录升级。
 
-当用户说「检查更新」时，使用 `self-update`（[自检更新 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)）统一检查上游 Harness 工程与各 Skills 能力包是否有更新；存在安全可更新项时凭预览摘要加 `--apply <sha256>` 完成快进替换、同步能力包并检查与更新指定现有项目的受管层和 Workspace 运行脚本。
+当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update`（[更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)）检查上游 Harness 工程版本与各 Skills 能力包；存在安全可更新项时凭预览摘要加 `--apply <sha256>` 完成快进替换、将全部 Skills 同步至与上游一致并更新指定现有项目的受管层和 Workspace 运行脚本。随后依据更新后的 Skills 与门禁检查项目结构、各类脚本合规性（清理/转换不合规脚本、消除私自修改 Rust 构建目录的脚本或配置）以及文件位置与引用关系；全部整改并通过校验后，由新版升级 Skill 运行 `self-update --recheck` 完成二次复检，方算升级完成。
 
 项目经理核对扫描证据、迁移路径、Git 状态、能力增删、业务库拆分与文件变更，把 Markdown/JSON Plan 提交给用户确认，收到确认后按摘要执行 `--apply`。开发人员从 `verification` 核对清单、Skill 与打包表单入口、适配器接线和共享库引用；首次通过 `upgrade --adopt` 接入的成员在核对完成后由开发人员执行 `finalize` 建立或纳入基线。校验失败时 Harness 回退本次目录和文件改动，项目经理按失败项安排修正。步骤见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。
 

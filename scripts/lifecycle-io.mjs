@@ -46,6 +46,11 @@ function monorepoProjects(workspace) {
   return manifest.repository === 'monorepo' && Array.isArray(manifest.projects) ? manifest.projects : [];
 }
 
+export function monorepoProjectWorkspace(project) {
+  const parent = path.dirname(project);
+  if (monorepoProjects(parent).some(member => member.directory === path.basename(project))) return parent;
+}
+
 function hasMemberState(directory) {
   return ['bifang/inventory.json', 'bifang-source.json', 'stages.json', 'creation.json', 'verification.json',
     'release-context.json', '.bifang-write-lock'].some(name => fs.existsSync(ordinaryPath(directory, name)));

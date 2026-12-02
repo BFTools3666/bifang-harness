@@ -77,7 +77,7 @@ async function resolvePackageRoute(catalog, root, plan, { capability, target, ve
     skill: delivery.skill, form: delivery.packageForm?.file };
 }
 
-async function applyPackage({ catalog, root, release, preview, checks, config, driver }) {
+async function applyPackage({ catalog, root, release, preview, checks, config, driver, cargoConfigFile }) {
   const verifySource = () => {
     const ownSource = release.schemaVersion === 3;
     const now = ownSource ? driver.inspectTaggedSource(release.tag) :
@@ -90,14 +90,14 @@ async function applyPackage({ catalog, root, release, preview, checks, config, d
   };
   return driver.withLock(async () => {
     verifySource();
-    const unit = testProjectUnits(root, checks, config);
+    const unit = testProjectUnits(root, checks, config, cargoConfigFile);
     verifySource();
     const result = await buildPackage({
-      catalog, root, route: preview.route,
+      catalog, root, route: preview.route, cargoConfigFile,
       identity: { stage: release.channel, version: release.version, tag: release.tag, releaseHead: preview.releaseHead },
       verify(artifacts) {
         verifySource();
-        const verification = releaseGateResults(root, config, release, unit, artifacts);
+        const verification = releaseGateResults(root, config, release, unit, artifacts, cargoConfigFile);
         verifySource();
         return verification;
       },
@@ -142,19 +142,22 @@ export function releaseStateHost(releaseGit) {
   };
 }
 
-async function releaseWorkflow(catalog) {
+async function releaseWorkflow(catalog, cargoConfigFile) {
   const { createReleaseWorkflow } = await loadReleaseComponent(catalog, 'scripts/release-workflow.mjs');
   if (typeof createReleaseWorkflow !== 'function') throw new Error('release.workflow 缺少发布流程入口');
   return createReleaseWorkflow({
     digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
     readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion, startReleaseFix,
-    readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration, releaseGateResults,
-    spawnStage, testProjectUnits, resolvePackageRoute, loadArtifactCollector, applyPackage, parentWorkspace,
+    readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration,
+    releaseGateResults: (root, config, release, unit, artifacts) => releaseGateResults(root, config, release, unit, artifacts, cargoConfigFile),
+    spawnStage, resolvePackageRoute, loadArtifactCollector, parentWorkspace,
+    testProjectUnits: (root, reports, config) => testProjectUnits(root, reports, config, cargoConfigFile),
+    applyPackage: context => applyPackage({ ...context, cargoConfigFile }),
   });
 }
 
 export async function prepareRelease(input) {
-  const workflow = await releaseWorkflow(input.catalog);
+  const workflow = await releaseWorkflow(input.catalog, input.cargoConfigFile);
   if (!workflow.usesRemoteSource) throw new Error('新发布需要支持远端主分支同步的 release.workflow，请先预览并应用成员 upgrade');
   return workflow.prepareRelease(input);
 }
@@ -162,9 +165,9 @@ export async function prepareRelease(input) {
 const packageOptions = ['tag', 'stage', 'capability', 'target', 'e2e'];
 
 export async function shipRelease(input, { packageOnly = false } = {}) {
-  const { catalog, values } = input;
+  const { catalog, values, cargoConfigFile } = input;
   const root = projectRoot(values.root);
-  const workflow = await releaseWorkflow(catalog);
+  const workflow = await releaseWorkflow(catalog, cargoConfigFile);
   if (packageOptions.some(key => values[key] !== undefined)) {
     if (!workflow.usesRemoteSource) throw new Error('按标签打包需要更新 release.workflow 与 git.release 能力');
     return workflow.shipRelease({ ...input, packageOnly: true });
@@ -186,12 +189,12 @@ export async function shipRelease(input, { packageOnly = false } = {}) {
   if (values.apply !== expected) throw new Error('交付预览摘要不匹配');
   const state = releaseProject(catalog, root);
   const checks = await projectChecks(root, state.plan, projectFramework(root));
-  return applyPackage({ catalog, root, release, preview, checks,
+  return applyPackage({ catalog, root, release, preview, checks, cargoConfigFile,
     config: releaseGateConfiguration(root, checks, release), driver: await releaseGit(state, root, release.channel) });
 }
 
 export async function buildProject(input) {
-  const { catalog, values } = input;
+  const { catalog, values, cargoConfigFile } = input;
   const root = projectRoot(values.root);
   if (values.local === undefined) return shipRelease(input, { packageOnly: true });
   if (packageOptions.some(key => values[key] !== undefined)) throw new Error('--local 使用 dev 阶段，仅从当前工作树构建');
@@ -208,15 +211,15 @@ export async function buildProject(input) {
   const expected = digest(preview);
   if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
   if (values.apply !== expected) throw new Error('本地构建预览摘要不匹配');
-  const result = await buildPackage({ catalog, root, route, identity, action: 'build', verify: () => ({}) });
+  const result = await buildPackage({ catalog, root, route, identity, action: 'build', verify: () => ({}), cargoConfigFile });
   return { status: 'build-completed', ...preview, ...result };
 }
 
-export async function pushProject({ catalog, values, installed }) {
+export async function pushProject({ catalog, values, installed, cargoConfigFile }) {
   const root = projectRoot(values.root);
   const workspace = monorepoMember(root);
   if (workspace) {
-    return pushWorkspaceProjects({ root: workspace.root, targets: [workspace.member], catalogFor: () => catalog, values });
+    return pushWorkspaceProjects({ root: workspace.root, targets: [workspace.member], catalogFor: () => catalog, values, cargoConfigFile });
   }
   const state = releaseProject(catalog, root, installed);
   const { layer, plan } = state;
@@ -247,7 +250,7 @@ export async function pushProject({ catalog, values, installed }) {
       verifyFramework(root, preview.framework);
     };
     verifySource();
-    const verification = testProjectUnits(root, checks);
+    const verification = testProjectUnits(root, checks, undefined, cargoConfigFile);
     verifySource();
     const refs = driver.pushBranch(remote, position, pullRequest);
     const pr = driver.createPullRequest(remote, pullRequest);
@@ -263,7 +266,7 @@ function pushPreview(values, preview) {
   if (values.apply !== expected) throw new Error('推送预览摘要不匹配');
 }
 
-export async function pushWorkspaceProjects({ root: input, targets, catalogFor, values }) {
+export async function pushWorkspaceProjects({ root: input, targets, catalogFor, values, cargoConfigFile }) {
   const root = projectRoot(input);
   const { manifest } = readWorkspace(root);
   if (manifest.repository !== 'monorepo') throw new Error('Workspace 分支推送需要 Monorepo 清单');
@@ -317,7 +320,9 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
       for (const { member, identity } of tests) verifyFramework(member.root, identity.framework);
     };
     verifySource();
-    const verification = tests.map(({ member, checks }) => ({ id: member.id, unit: testProjectUnits(member.root, checks) }));
+    const verification = tests.map(({ member, checks }) => ({
+      id: member.id, unit: testProjectUnits(member.root, checks, undefined, cargoConfigFile),
+    }));
     verifySource();
     if (driver.remoteBranch(remote, position.branch) !== remoteHead) throw new Error('远端分支已改变，请重新预览');
     const refs = driver.pushBranch(remote, position, pullRequest);

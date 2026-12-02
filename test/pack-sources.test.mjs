@@ -7,6 +7,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readPackRegistry } from '../scripts/catalog.mjs';
 import { digest, fileRecords, readEntry, walk } from '../scripts/lifecycle-io.mjs';
+import { openCurrentRustCatalog } from '../scripts/pack-sources.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -196,6 +197,11 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   const useScope = ['--cache-dir', scoped.cache];
   assert.deepEqual(harness('packs', 'status', ...useScope).packs.map(pack => pack.id).sort(), scopedIds);
   const offline = { env: { ...env, GIT_ALLOW_PROTOCOL: '' } };
+  assert.equal(openCurrentRustCatalog(cache, fixtureRegistry).packSources.find(source => source.id === 'rust').commit,
+    initial.get('rust'));
+  const currentRust = harness('packs', 'sync', '--pack', 'rust');
+  const hostCatalog = openCurrentRustCatalog(scoped.cache, fixtureRegistry);
+  assert.deepEqual(hostCatalog.packSources, currentRust.sources);
   const load = ['load', '--select', 'go-server.adapter', ...useScope];
   const loaded = engineRun(load, offline);
   assert.equal(loaded.status, 0, loaded.stderr);

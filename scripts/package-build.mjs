@@ -4,7 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { artifactStamp, collectBuild, collectionDirectory } from './build-artifacts.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
-import { spawnStage } from './stage-runner.mjs';
+import { cargoBuildResource, spawnStage } from './stage-runner.mjs';
 import { ordinaryPath } from './lifecycle-io.mjs';
 import { parentWorkspace } from './workspace-layout.mjs';
 
@@ -23,7 +23,7 @@ function sourcePaths(paths, route) {
   return paths.map(file => path.resolve(route.cwd, file));
 }
 
-export async function buildPackage({ catalog, root, route, identity, action = 'ship', verify }) {
+export async function buildPackage({ catalog, root, route, identity, action = 'ship', verify, cargoConfigFile }) {
   const { capability, target } = route;
   const { stage, version } = identity;
   const collect = await loadArtifactCollector(catalog, capability, action);
@@ -53,7 +53,10 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
       env[route.buildOutputEnv] = buildOutput;
       args = args.map(argument => argument === '{buildOutput}' ? buildOutput : argument);
     }
+    const rust = catalog.capabilities.get('rust.core');
+    const cargoConfigCandidate = rust && path.join(path.dirname(rust.skill), cargoBuildResource);
     const result = spawnStage({ ...route, args }, route.cwd, stage, env, {
+      projectRoot: root, cargoConfigFile, cargoConfigCandidate,
       timeout: 30 * 60_000, maxBuffer: 24 * 1024 * 1024, encoding: 'utf8',
     });
     if (result.error || result.status !== 0) {

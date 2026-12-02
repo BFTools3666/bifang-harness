@@ -266,7 +266,11 @@ test('release forms describe source publication and package forms expose adapter
   assert.deepEqual(harness('discover', '--pack', 'version', '--query', '版本管理').matches.map(item => item.id),
     ['version.project']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', 'Harness 升级', ...cache).matches.map(item => item.id),
+    ['workflow.self-update', 'workflow.workspace']);
+  assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', '下游升级', ...cache).matches.map(item => item.id),
     ['workflow.workspace']);
+  assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', '更新Harness', ...cache).matches.map(item => item.id),
+    ['workflow.self-update']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', '创建项目', ...cache).matches.map(item => item.id),
     ['workflow.workspace']);
   const args = ['--select', 'tauri.adapter'];

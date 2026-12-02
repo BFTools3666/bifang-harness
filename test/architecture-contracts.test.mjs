@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
-import { findPythonUsage } from '../scripts/script-policy.mjs';
+import { findCargoTargetOverrides, findPythonUsage } from '../scripts/script-policy.mjs';
 import { engineArgs, engineFile as engine, testCatalog } from './workspace.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
@@ -134,6 +134,46 @@ test('script policy catches executable dependencies in scripts, templates, workf
   fs.writeFileSync(path.join(dir, 'README.md'), 'Python 项目可按清单名称识别。\n');
   fs.writeFileSync(path.join(dir, 'scan.mjs'), "const marker = 'pyproject.toml';\n");
   assert.deepEqual([...findPythonUsage(dir)], []);
+});
+
+test('validate blocks unauthorized Rust build target directory overrides in helper scripts and configs', t => {
+  const dir = temporary(t);
+  const packRoot = path.join(dir, 'bifang-skills-for-alpha');
+  const skillDir = path.join(packRoot, '.agents/skills/alpha-entry');
+  fs.mkdirSync(skillDir, { recursive: true });
+  fs.writeFileSync(path.join(skillDir, 'SKILL.md'), '---\nname: alpha-entry\ndescription: Fixture alpha.\n---\n# alpha\n');
+  fs.writeFileSync(path.join(packRoot, 'pack.json'), JSON.stringify({
+    schemaVersion: 1, id: 'alpha', title: 'alpha',
+    capabilities: [{ id: 'alpha.entry', title: 'alpha', phase: 'implement', skill: '.agents/skills/alpha-entry/SKILL.md' }],
+  }));
+
+  const violations = [
+    ['scripts/build.mjs', "process.env.CARGO_TARGET_DIR = './target';\n"],
+    ['scripts/env-obj.mjs', "spawnSync('cargo', ['build'], { env: { ...process.env, CARGO_BUILD_TARGET_DIR: '/tmp/x' } });\n"],
+    ['scripts/flag.mjs', "spawnSync('cargo', ['build', '--target-dir', './out']);\n"],
+    ['scripts/cfg.sh', "#!/usr/bin/env sh\ncargo build --config build.target-dir=\"local\"\n"],
+    ['package.json', JSON.stringify({ scripts: { build: 'CARGO_TARGET_DIR=./target cargo build' } })],
+    ['.cargo/config.toml', '[build]\ntarget-dir = "local-target"\n'],
+    ['ci.yml', 'env:\n  CARGO_BUILD_BUILD_DIR: /tmp/build\n'],
+  ];
+  for (const [relative, content] of violations) {
+    const file = path.join(packRoot, relative);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+    assert.ok([...findCargoTargetOverrides(packRoot)].some(hit => hit.relative === relative), relative);
+    const failed = runRaw(['validate', '--packs-dir', dir]);
+    assert.equal(failed.status, 1, relative + ' must block validate');
+    assert.match(failed.stderr, /私自修改 Rust 构建目录/u);
+    fs.unlinkSync(file);
+  }
+
+  // 只读读取环境变量与注释不触发误报。
+  const safe = path.join(packRoot, 'scripts/check.mjs');
+  fs.mkdirSync(path.dirname(safe), { recursive: true });
+  fs.writeFileSync(safe, "if (!process.env.CARGO_TARGET_DIR) console.log('ok');\n");
+  assert.deepEqual([...findCargoTargetOverrides(packRoot)], []);
+  const clean = runRaw(['validate', '--packs-dir', dir]);
+  assert.equal(clean.status, 0, clean.stderr);
 });
 
 test('all five adapters expose hooks.detect and validateOptions catches invalid options at preview time', async t => {

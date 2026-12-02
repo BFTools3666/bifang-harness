@@ -130,9 +130,11 @@ function createFixture(t) {
 
 test('self-update replaces upstream Harness and remote cache Skills, then checks and updates existing Workspace', t => {
   const f = createFixture(t);
-  // 离线 discover 可直接检索「检查更新」命中 workflow.self-update。
-  const discovered = f.harness('discover', '--query', '检查更新', '--cache-dir', path.join(f.scratch, 'cold-cache'));
-  assert.deepEqual(discovered.matches.map(item => item.id), ['workflow.self-update']);
+  // 离线 discover 可直接检索「更新Harness」「更新 Harness」与「检查更新」命中 workflow.self-update。
+  for (const query of ['更新Harness', '更新 Harness', '检查更新']) {
+    const discovered = f.harness('discover', '--query', query, '--cache-dir', path.join(f.scratch, 'cold-cache'));
+    assert.deepEqual(discovered.matches.map(item => item.id), ['workflow.self-update'], query);
+  }
 
   // 初始同步并创建一个 Workspace 成员。
   const synced = f.harness('packs', 'sync', '--pack', 'go-server');
@@ -191,9 +193,13 @@ test('self-update replaces upstream Harness and remote cache Skills, then checks
   assert.equal(wrongApply.status, 1);
   assert.match(wrongApply.stderr, /预览摘要不匹配/u);
 
-  // 应用替换：Harness 快进替换 → 新进程同步 Skills → 自动升级并验证现有 Workspace 成员与运行脚本。
+  // 应用替换：Harness 快进替换 → 新进程同步 Skills → 自动升级并验证现有 Workspace 成员与运行脚本 → 新版 Skill 二次复检。
   const applied = f.harness('self-update', '--root', ws, '--apply', preview.sha256);
   assert.equal(applied.status, 'applied');
+  assert.equal(applied.upgradeComplete, true);
+  assert.equal(applied.compliancePassed, true);
+  assert.equal(applied.recheck.passed, true);
+  assert.equal(applied.recheck.skill.id, 'workflow.self-update');
   assert.equal(applied.harness.status, 'updated');
   assert.equal(applied.harness.before, f.harnessInitial);
   assert.equal(applied.harness.after, harnessV2);
@@ -358,7 +364,92 @@ test('self-update refreshes empty Workspace runtime files when Harness updates',
 
   const applied = f.harness('self-update', '--root', emptyWs, '--apply', preview.sha256);
   assert.equal(applied.status, 'applied');
+  assert.equal(applied.upgradeComplete, true);
+  assert.equal(applied.recheck.passed, true);
   assert.equal(applied.targets[0].status, 'updated');
   assert.ok(applied.targets[0].workspaceRuntimeUpdates.some(item => item.path === '.harness/run-workspace.mjs'));
   assert.match(fs.readFileSync(path.join(emptyWs, '.harness/run-workspace.mjs'), 'utf8'), /empty-ws-runner-v2/u);
+});
+
+test('self-update blocks upgradeComplete on non-compliant scripts, Rust target overrides, and broken refs until remediated and rechecked by new Skill', t => {
+  const f = createFixture(t);
+  const synced = f.harness('packs', 'sync', '--pack', 'go-server');
+  const ws = path.join(f.scratch, 'compliance-ws');
+  const request = path.join(f.scratch, 'request.json');
+  write(f.scratch, 'request.json', JSON.stringify({
+    projectId: 'audit',
+    nameZh: '合规复检',
+    nameEn: 'Compliance Recheck',
+    owner: 'Tester',
+    adapterPlatforms: { 'go-server': ['server'] },
+    ...createLogoFixture(f.scratch),
+  }));
+  f.harness('create', '--workspace-members', '--root', ws, '--request', request,
+    '--select', 'go-server.adapter', '--cache-dir', synced.cache, '--apply');
+
+  // 制造不合规脚本、私自修改 Rust 构建目录、失效引用，并推进上游 Harness（含新版 self-update Skill）。
+  const memberDir = path.join(ws, 'audit_server');
+  write(memberDir, 'scripts/legacy.py', 'print("legacy")\n');
+  write(memberDir, 'scripts/override-rust.mjs', "process.env.CARGO_TARGET_DIR = './target';\n");
+  write(ws, '.cargo/config.toml', '[build]\ntarget-dir = "local-target"\n');
+  write(memberDir, 'package.json', JSON.stringify({
+    name: 'audit_server',
+    scripts: { check: 'node scripts/missing-helper.mjs' },
+  }, null, 2) + '\n');
+
+  const skillRel = '.agents/skills/bifang-workflow-self-update/SKILL.md';
+  const updatedSkill = fs.readFileSync(path.join(f.harnessRemote, skillRel), 'utf8') + '\n<!-- recheck-skill-v2 -->\n';
+  write(f.harnessRemote, skillRel, updatedSkill);
+  const harnessV2 = f.commit(f.harnessRemote, 'Update self-update skill v2');
+  const goRemote = f.packRemotes.get('go-server');
+  f.goHook(goRemote, 'v2-compliance');
+  f.commit(goRemote, 'Update go-server v2');
+
+  // 从 Harness 外使用相对路径调用，验证切换子进程时相对 --root 和 --cache-dir 不丢失。
+  const relWs = path.relative(f.scratch, ws);
+  const relCache = path.relative(f.scratch, f.cache);
+  const previewRun = f.engineRun(['self-update', '--root', relWs, '--cache-dir', relCache], { cwd: f.scratch });
+  assert.equal(previewRun.status, 0, previewRun.stderr);
+  const preview = JSON.parse(previewRun.stdout);
+  assert.equal(preview.hasUpdates, true);
+  assert.equal(preview.compliancePassed, false);
+  assert.equal(preview.targets[0].compliance.passed, false);
+  assert.ok(preview.targets[0].compliance.nonCompliantScripts.some(item => item.relative.endsWith('legacy.py')));
+  assert.ok(preview.targets[0].compliance.cargoTargetOverrides.some(item => item.relative.endsWith('override-rust.mjs')));
+  assert.ok(preview.targets[0].compliance.cargoTargetOverrides.some(item => item.relative === '.cargo/config.toml'));
+  assert.ok(preview.targets[0].compliance.brokenReferences.some(item => item.reference === 'scripts/missing-helper.mjs'));
+
+  const applyRun = f.engineRun(['self-update', '--root', relWs, '--cache-dir', relCache, '--apply', preview.sha256], { cwd: f.scratch });
+  assert.equal(applyRun.status, 0, applyRun.stderr);
+  const applied = JSON.parse(applyRun.stdout);
+  assert.equal(applied.harness.after, harnessV2);
+  assert.equal(applied.upgradeComplete, false);
+  assert.equal(applied.compliancePassed, false);
+  assert.equal(applied.recheck.passed, false);
+  assert.match(fs.readFileSync(path.join(f.harnessLocal, skillRel), 'utf8'), /recheck-skill-v2/u);
+
+  // 未整改前直接执行 --recheck 返回非零退出码并列出所有未通过项。
+  const failedRecheck = f.engineRun(['self-update', '--recheck', '--root', ws, '--format', 'markdown']);
+  assert.equal(failedRecheck.status, 1);
+  assert.match(failedRecheck.stdout, /Harness 与 Skills 升级二次复检报告/u);
+  assert.match(failedRecheck.stdout, /升级完成状态：未完成/u);
+
+  // 清理/转换不合规脚本、移除私自修改 Rust 构建目录、重构文件与引用。
+  fs.unlinkSync(path.join(memberDir, 'scripts/legacy.py'));
+  fs.unlinkSync(path.join(memberDir, 'scripts/override-rust.mjs'));
+  fs.rmSync(path.join(ws, '.cargo'), { recursive: true, force: true });
+  write(memberDir, 'scripts/helper.mjs', "console.log('compliant');\n");
+  write(memberDir, 'package.json', JSON.stringify({
+    name: 'audit_server',
+    scripts: { check: 'node scripts/helper.mjs' },
+  }, null, 2) + '\n');
+
+  // 整改完成后，由新版升级 Skill 执行二次复检全部通过，方算升级完成。
+  const passedRecheck = f.harness('self-update', '--recheck', '--root', ws);
+  assert.equal(passedRecheck.status, 'recheck');
+  assert.equal(passedRecheck.passed, true);
+  assert.equal(passedRecheck.upgradeComplete, true);
+  assert.equal(passedRecheck.compliancePassed, true);
+  assert.deepEqual(passedRecheck.issues, []);
+  assert.equal(passedRecheck.skill.sha256, applied.recheck.skill.sha256);
 });

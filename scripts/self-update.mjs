@@ -6,7 +6,9 @@ import { readCatalog, readHarnessRepository, readPackRegistry, validateCatalog }
 import { digest, ordinaryPath, projectRoot, relativeInside, sha256 } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { currentSources, gitOptions, openPackCatalog, packCache, packStatus, remoteHead, syncPacks, syncScopedPacks } from './pack-sources.mjs';
+import { auditTargetCompliance } from './project-compliance.mjs';
 import { upgradeProject, verifyProject } from './project-lifecycle.mjs';
+import { findCargoTargetOverrides, officialCargoGatePaths } from './script-policy.mjs';
 import { orderCapabilities } from './selection.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt, workspaceFiles, workspaceLock, workspaceRuntimeFiles } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
@@ -460,12 +462,14 @@ async function buildPreview({ harnessRoot, values }) {
         ? 'pending-recheck'
       : members.length && members.every(member => member.status === 'unmanaged') ? 'unmanaged'
       : 'current';
+    const compliance = auditTargetCompliance(target, { harnessRoot });
     targetReports.push({
       kind: target.kind,
       root: target.root,
       status,
       ...(target.kind === 'workspace' ? { workspaceRuntimeUpdates: workspaceRuntimeFilesDiff } : {}),
       projects: members,
+      compliance,
     });
   }
 
@@ -481,6 +485,7 @@ async function buildPreview({ harnessRoot, values }) {
   const hasUpdates = harness.status === 'update-available' ||
     packInfo.packs.some(pack => ['update-available', 'missing'].includes(pack.status)) ||
     targetReports.some(target => target.status === 'update-available' || target.status === 'pending-recheck');
+  const compliancePassed = targetReports.every(target => target.compliance.passed);
 
   const core = {
     workflow: 'self-update',
@@ -502,6 +507,7 @@ async function buildPreview({ harnessRoot, values }) {
     workflow: 'self-update',
     sha256: digest(core),
     hasUpdates,
+    compliancePassed,
     blockers,
     harness,
     packs: packInfo,
@@ -534,6 +540,13 @@ async function applyPostHarness({ harnessRoot, values }) {
     catalog = readCatalog(resolvedDir);
     validateCatalog(catalog);
     orderCapabilities(catalog, catalog.capabilities.keys());
+    const sources = [...new Set([harnessRoot, ...catalog.packs.map(pack => pack.root)])];
+    const cargoOverrides = sources.flatMap(source =>
+      [...findCargoTargetOverrides(source, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
+    if (cargoOverrides.length) {
+      throw new Error('能力包或 Harness 辅助脚本存在私自修改 Rust 构建目录的违规项：' +
+        cargoOverrides.map(item => `${item.file}:${item.line}`).join('；'));
+    }
     packsResult = { mode: 'packs-dir', packsDir: resolvedDir, validated: true, packs: updated };
   } else {
     const fullCurrent = currentSources(cache);
@@ -615,6 +628,7 @@ async function applyPostHarness({ harnessRoot, values }) {
     const workspaceRuntimeUpdates = target.kind === 'workspace'
       ? applyWorkspaceRuntimeUpdates(target.root, target.manifest)
       : target.parent?.member ? applyWorkspaceRuntimeUpdates(target.parent.root, target.parent.manifest) : [];
+    const compliance = auditTargetCompliance(target, { harnessRoot });
     const status = projectResults.some(item => item.status === 'layer-modified') ? 'partial'
       : projectResults.some(item => item.status === 'needs-review') ? 'needs-review'
       : projectResults.some(item => item.status === 'updated') || workspaceRuntimeUpdates.length ? 'updated'
@@ -626,25 +640,153 @@ async function applyPostHarness({ harnessRoot, values }) {
       status,
       ...(target.kind === 'workspace' || workspaceRuntimeUpdates.length ? { workspaceRuntimeUpdates } : {}),
       projects: projectResults,
+      compliance,
     });
   }
 
-  return { packs: packsResult, targets: targetResults };
+  return {
+    packs: packsResult,
+    targets: targetResults,
+    compliancePassed: targetResults.every(target => target.compliance.passed),
+  };
 }
 
-function handoffArgs(values) {
-  const args = ['self-update', '--continue', '--format', 'json'];
-  if (values['packs-dir'] !== undefined) args.push('--packs-dir', values['packs-dir']);
-  if (values['cache-dir'] !== undefined) args.push('--cache-dir', values['cache-dir']);
-  for (const root of values.root ?? []) args.push('--root', root);
+function handoffArgs(values, mode = '--continue') {
+  const args = ['self-update', mode, '--format', 'json'];
+  if (values['packs-dir'] !== undefined) args.push('--packs-dir', path.resolve(values['packs-dir']));
+  if (values['cache-dir'] !== undefined) args.push('--cache-dir', path.resolve(values['cache-dir']));
+  for (const root of values.root ?? []) args.push('--root', path.resolve(root));
   for (const project of values.project ?? []) args.push('--project', project);
   return args;
 }
 
+function readSelfUpdateSkillMeta(harnessRoot) {
+  const relative = '.agents/skills/bifang-workflow-self-update/SKILL.md';
+  const file = path.join(harnessRoot, relative);
+  const bytes = fs.readFileSync(file);
+  return { id: 'workflow.self-update', path: relative, sha256: sha256(bytes) };
+}
+
+async function runRecheck({ harnessRoot, values }) {
+  const skill = readSelfUpdateSkillMeta(harnessRoot);
+  const preview = await buildPreview({ harnessRoot, values });
+  const registry = readPackRegistry();
+  const previewCatalog = preview.harness.status === 'update-available'
+    ? null : tryOpenPreviewCatalog(preview.packs, registry);
+  const issues = [];
+
+  for (const blocker of preview.blockers) {
+    issues.push(`阻塞项(${blocker.id ?? blocker.scope}): ${blocker.error ?? blocker.status}`);
+  }
+  if (!['current', 'ahead'].includes(preview.harness.status)) {
+    issues.push(`Harness 尚未与上游一致：${preview.harness.status}`);
+  }
+  for (const pack of preview.packs.packs ?? []) {
+    if (!['current', 'ahead'].includes(pack.status)) {
+      issues.push(`能力包 ${pack.id} 尚未与上游一致：${pack.status}`);
+    }
+  }
+
+  const sourceDirs = [harnessRoot];
+  if (preview.packs.mode === 'packs-dir') {
+    for (const pack of preview.packs.packs ?? []) {
+      if (pack.directory && fs.lstatSync(pack.directory, { throwIfNoEntry: false })?.isDirectory()) {
+        sourceDirs.push(pack.directory);
+      }
+    }
+  }
+  const harnessCargoOverrides = [...new Set(sourceDirs)].flatMap(dir =>
+    [...findCargoTargetOverrides(dir, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
+  for (const hit of harnessCargoOverrides) {
+    issues.push(`辅助脚本禁止私自修改 Rust 构建目录：${hit.file}:${hit.line} (${hit.reason})`);
+  }
+
+  process.env.RUSTUP_AUTO_INSTALL = '0';
+  const verifiedTargets = [];
+  for (const target of preview.targets) {
+    if (target.workspaceRuntimeUpdates?.length) {
+      issues.push(`${target.root} Workspace 运行脚本尚未同步：${target.workspaceRuntimeUpdates.map(item => item.path).join('、')}`);
+    }
+    const projects = [];
+    for (const project of target.projects) {
+      let verification = null;
+      let verifyError = null;
+      if (project.status !== 'current') {
+        issues.push(`${target.root} 成员 ${project.id} 状态未就绪：${project.status}`);
+      } else if (previewCatalog) {
+        try {
+          verification = await verifyProject({
+            catalog: previewCatalog,
+            values: { root: project.root },
+            installed: readLayer(project.root),
+          });
+        } catch (error) {
+          verifyError = error.message;
+          issues.push(`${target.root} 成员 ${project.id} verify 校验失败：${error.message}`);
+        }
+      }
+      projects.push({ ...project, ...(verification ? { verification } : {}), ...(verifyError ? { verifyError } : {}) });
+    }
+    if (!target.compliance.passed) {
+      const c = target.compliance;
+      const parts = [];
+      if (c.structureIssues.length) parts.push(`结构问题 ${c.structureIssues.length} 项`);
+      if (c.nonCompliantScripts.length) parts.push(`不合规脚本 ${c.nonCompliantScripts.length} 项`);
+      if (c.cargoTargetOverrides.length) parts.push(`私自修改 Rust 构建目录 ${c.cargoTargetOverrides.length} 项`);
+      if (c.brokenReferences.length) parts.push(`失效引用 ${c.brokenReferences.length} 项`);
+      issues.push(`${target.root} 合规检查未通过：${parts.join('，')}`);
+    }
+    verifiedTargets.push({ ...target, projects });
+  }
+
+  const passed = issues.length === 0;
+  if (!passed) process.exitCode = 1;
+  return {
+    status: 'recheck',
+    workflow: 'self-update',
+    passed,
+    upgradeComplete: passed,
+    compliancePassed: preview.compliancePassed && harnessCargoOverrides.length === 0,
+    skill,
+    harness: preview.harness,
+    packs: preview.packs,
+    targets: verifiedTargets,
+    ...(harnessCargoOverrides.length ? { harnessCargoOverrides } : {}),
+    blockers: preview.blockers,
+    issues,
+  };
+}
+
+function invokeFreshRecheck(harnessRoot, values) {
+  const engine = path.join(harnessRoot, 'scripts', 'harness.mjs');
+  const child = spawnSync(process.execPath, [engine, ...handoffArgs(values, '--recheck')], {
+    cwd: harnessRoot,
+    env: process.env,
+    encoding: 'utf8',
+    maxBuffer: 16 * 1024 * 1024,
+  });
+  if (child.error) {
+    throw new Error('新版升级 Skill 二次复检子进程启动失败：' + child.error.message);
+  }
+  const output = child.stdout?.trim();
+  if (!output) {
+    throw new Error('新版升级 Skill 二次复检未返回有效报告：' + (child.stderr?.trim() || '未知错误'));
+  }
+  try {
+    return JSON.parse(output);
+  } catch (error) {
+    throw new Error('新版升级 Skill 二次复检输出解析失败：' + error.message);
+  }
+}
+
 export async function runSelfUpdate({ harnessRoot, values }) {
   if (values.continue) {
-    if (values.apply !== undefined) throw new Error('--continue 不能与 --apply 同时使用');
+    if (values.apply !== undefined || values.recheck) throw new Error('--continue 不能与 --apply 或 --recheck 同时使用');
     return { status: 'continued', workflow: 'self-update', ...await applyPostHarness({ harnessRoot, values }) };
+  }
+  if (values.recheck) {
+    if (values.apply !== undefined) throw new Error('--recheck 不能与 --apply 同时使用');
+    return runRecheck({ harnessRoot, values });
   }
   const preview = await buildPreview({ harnessRoot, values });
   if (values.apply === undefined) {
@@ -667,7 +809,7 @@ export async function runSelfUpdate({ harnessRoot, values }) {
   if (harnessResult.status === 'updated') {
     // Harness 源码已替换，使用全新子进程加载更新后的脚本与 catalog.json。
     const engine = path.join(harnessRoot, 'scripts', 'harness.mjs');
-    const child = spawnSync(process.execPath, [engine, ...handoffArgs(values)], {
+    const child = spawnSync(process.execPath, [engine, ...handoffArgs(values, '--continue')], {
       cwd: harnessRoot,
       env: process.env,
       encoding: 'utf8',
@@ -682,13 +824,19 @@ export async function runSelfUpdate({ harnessRoot, values }) {
     continuation = await applyPostHarness({ harnessRoot, values });
   }
 
+  // 由全新子进程加载升级后的新版 Harness 与新版升级 Skill 执行二次复检。
+  const recheck = invokeFreshRecheck(harnessRoot, values);
+
   return {
     status: 'applied',
     workflow: 'self-update',
     sha256: preview.sha256,
+    upgradeComplete: Boolean(recheck.passed),
+    compliancePassed: Boolean(recheck.compliancePassed),
     harness: harnessResult,
     packs: continuation.packs,
     targets: continuation.targets,
+    recheck,
   };
 }
 
@@ -696,8 +844,12 @@ const shortSha = value => typeof value === 'string' && value.length >= 12 ? valu
 
 export function renderSelfUpdateReport(report) {
   const applied = report.status === 'applied';
+  const recheck = report.status === 'recheck';
+  const title = recheck ? 'Harness 与 Skills 升级二次复检报告'
+    : applied ? 'Harness 与 Skills 自检更新结果'
+    : 'Harness 与 Skills 自检更新预览';
   const lines = [
-    '# ' + (applied ? 'Harness 与 Skills 自检更新结果' : 'Harness 与 Skills 自检更新预览'),
+    '# ' + title,
     '',
     '## 上游 Harness',
     '',
@@ -733,7 +885,7 @@ export function renderSelfUpdateReport(report) {
   }
 
   if (report.targets?.length) {
-    lines.push('', '## 现有项目检查与更新', '');
+    lines.push('', '## 现有项目检查与合规审计', '');
     for (const target of report.targets) {
       lines.push('### ' + target.root + ' (' + target.kind + ' · ' + target.status + ')', '');
       if (target.workspaceRuntimeUpdates?.length) {
@@ -754,8 +906,17 @@ export function renderSelfUpdateReport(report) {
           lines.push('  - 受管文件：' + project.operations.map(item => item.action + ' ' + item.path).join('，'));
         }
         if (project.issues?.length) lines.push('  - 待确认：' + project.issues.join('；'));
+        if (project.verifyError) lines.push('  - verify 失败：' + project.verifyError);
         if (project.error) lines.push('  - 错误：' + project.error);
         if (project.message) lines.push('  - 说明：' + project.message);
+      }
+      if (target.compliance) {
+        const c = target.compliance;
+        lines.push('- 合规审计：' + (c.passed ? '通过（0 项问题）' : `未通过（共 ${c.totalIssues} 项需整改）`));
+        for (const item of [...c.structureIssues, ...c.nonCompliantScripts, ...c.cargoTargetOverrides, ...c.brokenReferences]) {
+          const location = item.line ? `${item.relative}:${item.line}` : item.relative;
+          lines.push(`  - [${item.category}] \`${location}\` · ${item.reason} · 建议：${item.recommendation}`);
+        }
       }
       lines.push('');
     }
@@ -765,6 +926,21 @@ export function renderSelfUpdateReport(report) {
     lines.push('## 阻塞项', '');
     for (const blocker of report.blockers) {
       lines.push('- ' + (blocker.id ?? blocker.scope) + ' · ' + blocker.status + ' · ' + blocker.error);
+    }
+    lines.push('');
+  }
+
+  const recheckInfo = recheck ? report : report.recheck;
+  if (recheckInfo) {
+    if (lines.at(-1) !== '') lines.push('');
+    lines.push('## 新版升级 Skill 二次复检', '');
+    if (recheckInfo.skill) {
+      lines.push('- 复检 Skill：`' + recheckInfo.skill.id + '` (`' + shortSha(recheckInfo.skill.sha256) + '`)');
+    }
+    lines.push('- 复检结论：' + (recheckInfo.passed ? '通过' : '未通过（请先完成整改后重新运行 `self-update --recheck`）'));
+    lines.push('- 升级完成状态：' + (recheckInfo.upgradeComplete ? '已完成' : '未完成'));
+    for (const issue of recheckInfo.issues ?? []) {
+      lines.push('- 未通过项：' + issue);
     }
     lines.push('');
   }
