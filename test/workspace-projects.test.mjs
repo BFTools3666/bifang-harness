@@ -282,6 +282,12 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   assert.ok(requestedCapability.options.some(option => option.value === 'go-server.adapter'));
   const review = harness('form', 'add', ...formArgs, '--phase', 'review', '--select', 'go-server.adapter');
   assert.equal(review.review.title, '创建项目');
+  const agents = path.join(root, 'AGENTS.md');
+  const variant = 'aGeNtS.md';
+  const rules = fs.readFileSync(agents, 'utf8') + '\nKeep the existing Workspace rule.\n';
+  fs.unlinkSync(agents);
+  fs.writeFileSync(path.join(root, variant), rules);
+  const rulesHash = createHash('sha256').update(rules).digest('hex');
   const bytes = fs.readFileSync(inventory);
   const workspaceFiles = fs.readdirSync(root).sort();
   const workspaceDirectory = path.join(root, 'framework');
@@ -290,6 +296,11 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   const project = JSON.parse(preview.stdout);
   assert.equal(project.title, '创建项目');
   assert.equal(project.projects[0].root, path.join(root, 'api_server'));
+  assert.deepEqual(project.workspaceFiles, [
+    { path: variant, action: 'remove', before: rulesHash, sha256: null },
+    { path: 'AGENTS.md', action: 'add', before: null, sha256: rulesHash },
+  ]);
+  assert.equal(fs.readFileSync(path.join(root, variant), 'utf8'), rules);
   assert.deepEqual(fs.readFileSync(inventory), bytes);
   assert.deepEqual(fs.readdirSync(root).sort(), workspaceFiles);
 
@@ -313,6 +324,9 @@ test('member creation extends an explicitly selected Workspace and excludes the 
   const added = JSON.parse(approved.stdout);
   assert.equal(added.title, '创建项目');
   assert.equal(added.projects[0].name, '业务接口');
+  assert.deepEqual(added.workspaceFiles, project.workspaceFiles);
+  assert.deepEqual(fs.readdirSync(root).filter(name => name.toLowerCase() === 'agents.md'), ['AGENTS.md']);
+  assert.equal(fs.readFileSync(agents, 'utf8'), rules);
   assert.deepEqual(manifest().projects.map(project => project.id), ['api_server']);
   assert.ok(fs.existsSync(path.join(root, 'api_server/.harness/creation.json')));
 });
@@ -363,12 +377,12 @@ test('Workspace member creation reviews and creates NSH, Go and React Web as sib
   assert.deepEqual(nsh.targetPlatforms, ['macos', 'ios', 'android']);
   assert.deepEqual(nsh.development.map(route => route.id), ['nsh-desktop', 'nsh-android', 'nsh-ios']);
   const nshRoot = path.join(root, nsh.directory);
-  const readAgents = directory => fs.readFileSync(path.join(directory, 'AGENTS.md'), 'utf8');
-  for (const directory of [root, nshRoot]) {
-    assert.match(readAgents(directory), /https:\/\/github\.com\/deterministic-machines\/deslop-please/u);
-  }
-  for (const directory of [path.join(root, server.directory), path.join(root, web.directory)]) {
-    assert.doesNotMatch(readAgents(directory), /deslop-please/u);
+  const instructions = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  assert.match(instructions, /https:\/\/github\.com\/deterministic-machines\/deslop-please/u);
+  for (const { directory } of [nsh, server, web]) {
+    const member = path.join(root, directory);
+    assert.ok(!fs.readdirSync(member).some(name => name.toLowerCase() === 'agents.md'));
+    assert.doesNotMatch(fs.readFileSync(path.join(member, 'docs/AGENT_POLICY.md'), 'utf8'), /deslop-please/u);
   }
   assert.ok(!fs.existsSync(path.join(nshRoot, 'member_suite_nsh/backend.ts')));
   const core = fs.readFileSync(path.join(root, 'framework/member_suite_domain/src/lib.rs'), 'utf8');
@@ -665,6 +679,10 @@ test('Workspace starts empty and accepts many separate projects of different and
   const agents = path.join(root, 'AGENTS.md');
   fs.appendFileSync(agents, '\nKeep the local Workspace rules.\n');
   const originalAgents = fs.readFileSync(agents, 'utf8');
+  const renamedAgents = path.join(root, 'Agents.md');
+  const temporaryAgents = path.join(root, 'agents-saved');
+  fs.renameSync(agents, temporaryAgents);
+  fs.renameSync(temporaryAgents, renamedAgents);
   const deslopUrl = /https:\/\/github\.com\/deterministic-machines\/deslop-please/gu;
   const packagePath = path.join(root, 'package.json');
   const packageBytes = fs.readFileSync(packagePath);
@@ -696,9 +714,11 @@ test('Workspace starts empty and accepts many separate projects of different and
     assert.deepEqual(fs.readFileSync(inventory), before);
     const added = harness('add', ...args, '--apply');
     assert.equal(added.status, 'added');
+    assert.deepEqual(fs.readdirSync(root).filter(name => name.toLowerCase() === 'agents.md'), ['AGENTS.md']);
     const [registered] = added.projects;
     const memberRoot = path.join(root, id);
     assert.equal(registered.directory, id);
+    assert.ok(!fs.readdirSync(memberRoot).some(name => name.toLowerCase() === 'agents.md'));
     assert.equal(registered.purpose, purpose);
     assert.ok(registered.technologies.includes(technology));
     const creation = JSON.parse(fs.readFileSync(path.join(memberRoot, '.harness/creation.json'), 'utf8'));

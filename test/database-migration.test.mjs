@@ -228,15 +228,17 @@ test('a created Workspace member and its loaded tester role reach the managed mi
   const requestLink = /\[检查请求格式\]\(([^)]+)\)/u.exec(workflow);
   assert.ok(requestLink);
   assert.match(fs.readFileSync(path.resolve(managed, requestLink[1]), 'utf8'), /migration check/u);
-  for (const file of ['AGENTS.md', 'docs/AGENT_POLICY.md']) {
-    const promptFile = path.join(member, file);
-    const prompt = fs.readFileSync(promptFile, 'utf8');
-    assert.match(prompt, /引用工程中适用的强制门禁/u, file);
-    assert.match(prompt, /可替换方案/u, file);
-    const link = /\[数据库迁移\]\(([^)#]+)#数据库迁移\)/u.exec(prompt);
-    assert.ok(link, file);
-    assert.equal(path.resolve(path.dirname(promptFile), link[1]), sop, file);
-  }
+  assert.ok(fs.existsSync(path.join(root, 'AGENTS.md')));
+  assert.ok(!fs.existsSync(path.join(member, 'AGENTS.md')));
+  assert.match(fs.readFileSync(path.join(member, 'README.md'), 'utf8'), /\[Workspace 入口\]\(\.\.\/AGENTS\.md\)/u);
+  const promptFile = path.join(member, 'docs/AGENT_POLICY.md');
+  const prompt = fs.readFileSync(promptFile, 'utf8');
+  assert.match(prompt, /\[Workspace 入口\]\(\.\.\/\.\.\/AGENTS\.md\)/u);
+  assert.match(prompt, /引用工程中适用的强制门禁/u);
+  assert.match(prompt, /可替换方案/u);
+  const promptLink = /\[数据库迁移\]\(([^)#]+)#数据库迁移\)/u.exec(prompt);
+  assert.ok(promptLink);
+  assert.equal(path.resolve(path.dirname(promptFile), promptLink[1]), sop);
   const loaded = harness('load', '--root', root, '--project', id, '--role', 'tester');
   assert.equal(loaded.role.id, 'tester');
   assert.match(loaded.role.content, /精确版本或地点要求须引用工程条款/u);

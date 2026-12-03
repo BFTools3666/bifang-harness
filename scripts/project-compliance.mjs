@@ -6,6 +6,8 @@ import { findCargoTargetOverrides, findPythonUsage } from './script-policy.mjs';
 import { stageRunnerName } from './stage-runner.mjs';
 import { validateWorkspaceCargo, workspaceCargoIgnore } from './workspace-cargo.mjs';
 import { checkProjectFramework } from './workspace-layout.mjs';
+import { agentsPath } from './rust-project-agents.mjs';
+import { isAgentRulePath, memberAgentRuleFiles } from './workspace-agent-rules.mjs';
 
 const requiredGitAttributes = [
   '/*/.harness/bifang/** -text',
@@ -191,6 +193,16 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
   const root = target.root;
   const structureIssues = [];
   const brokenReferences = [];
+  const agentWorkspace = target.kind === 'workspace' ? root : target.parent?.member ? target.parent.root : undefined;
+  if (agentWorkspace && target.members?.length) {
+    const rootRules = fs.readdirSync(agentWorkspace, { withFileTypes: true }).filter(entry => isAgentRulePath(entry.name));
+    if (rootRules.length !== 1 || rootRules[0].name !== agentsPath || !rootRules[0].isFile()) {
+      const file = path.join(agentWorkspace, agentsPath);
+      structureIssues.push({ file, relative: toPosix(path.relative(root, file)), category: 'structure',
+        reason: 'Workspace 根须有一份规范命名的 AGENTS.md',
+        recommendation: '运行对应成员的 upgrade，在预览中核对合并后的根规则与清理范围' });
+    }
+  }
   const managedPrefixes = managedPrefixesFor(target);
   const allowRelativePaths = target.kind === 'workspace' ? allowedRuntimeStageRunner(root, harnessRoot) : new Set();
 
@@ -302,6 +314,18 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
   }
 
   for (const member of target.members ?? []) {
+    if (agentWorkspace) {
+      try {
+        for (const rule of memberAgentRuleFiles(member.root)) {
+          structureIssues.push({ file: rule.file, relative: toPosix(path.relative(root, rule.file)), category: 'structure',
+            reason: '成员 Agent 规则尚未归入 Workspace 根 AGENTS.md',
+            recommendation: '运行该成员的 upgrade 预览并应用规则合并' });
+        }
+      } catch (error) {
+        structureIssues.push({ file: member.root, relative: toPosix(path.relative(root, member.root)) || '.',
+          category: 'structure', reason: error.message, recommendation: '检查成员规则文件后重新运行升级预览' });
+      }
+    }
     if (member.root !== root) {
       checkScriptReferencesInPackageJson(root, member.root, brokenReferences);
     }

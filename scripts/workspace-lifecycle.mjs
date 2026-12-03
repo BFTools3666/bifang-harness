@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
 import { initializeGitWorkspace, initializeGitWorkspaceFromCatalog } from './git-capability.mjs';
-import { jsonBytes, ordinaryPath, writeTree } from './lifecycle-io.mjs';
+import { jsonBytes, ordinaryPath, sha256, writeTree } from './lifecycle-io.mjs';
 import { layerSourceCache } from './managed-layer.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
 import { isBackendAdapter, workspaceBackendClients } from './shared-creation-fields.mjs';
@@ -14,7 +14,8 @@ import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspac
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { replaceWorkspaceFile } from './workspace-migration.mjs';
-import { planRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
+import { agentsPath, rustAgentInstructions } from './rust-project-agents.mjs';
+import { planWorkspaceAgentRules } from './workspace-agent-rules.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 import { cargoManifest, liftProjectWorkspace, validateWorkspaceCargo, workspaceCargoTemplate } from './workspace-cargo.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
@@ -178,8 +179,14 @@ export async function addWorkspaceProject(input) {
   const { entries, backend } = await prepareWorkspaceMembers(input, workspace, 'add');
   assertVacantEntries(entries, original.manifest);
   const result = workspaceCreationSummary(workspace, entries, backend);
+  const { edits } = planWorkspaceAgentRules(workspace, { initial: workspaceFiles(original.manifest).get(agentsPath).bytes,
+    memberFiles: [], moves: [], rustInstructions: workspaceRustInstructions(entries) });
+  if (edits.length) result.workspaceFiles = edits.map(({ relative, before, after }) => ({
+    path: relative, action: after === null ? 'remove' : before === null ? 'add' : 'update',
+    before: before === null ? null : sha256(before), sha256: after === null ? null : sha256(after),
+  }));
   if (!values.apply) return { status: 'preview', ...result };
-  const staged = await appendMembers(workspace, values, entries, harnessRoot, backend);
+  const staged = await appendMembers(workspace, values, entries, harnessRoot, backend, edits);
   return { status: 'added', ...result, projects: staged.map(({ member }) => member) };
 }
 
@@ -231,7 +238,7 @@ async function scaffoldMembers(entries, stage, harnessRoot, monorepo) {
   return staged;
 }
 
-async function appendMembers(workspace, values, entries, harnessRoot, backend) {
+async function appendMembers(workspace, values, entries, harnessRoot, backend, agentEdits) {
   const directory = ordinaryPath(workspace, '.harness');
   const lock = ordinaryPath(workspace, workspaceLock);
   try {
@@ -244,7 +251,6 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend) {
     const current = readWorkspace(workspace);
     assertVacantEntries(entries, current.manifest);
     const monorepo = current.manifest.repository === 'monorepo';
-    const agents = monorepo ? planRustAgentInstructions(workspace, workspaceRustInstructions(entries)) : null;
     const stage = fs.mkdtempSync(path.join(directory, '.bifang-project-'));
     let preserveStage = false;
     const rootCargo = ordinaryPath(workspace, cargoManifest);
@@ -284,7 +290,9 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend) {
         }
         if (installed.some(item => item.cargo)) validateWorkspaceCargo(workspace);
         if (!fs.readFileSync(current.file).equals(current.bytes)) throw new Error('Workspace 清单已改变，请重新核对');
-        if (agents) replaceWorkspaceFile(stage, 'next-workspace-agents', agents, workspaceUndo);
+        for (const [index, edit] of agentEdits.entries()) {
+          replaceWorkspaceFile(stage, 'next-workspace-agents-' + index, edit, workspaceUndo);
+        }
         fs.renameSync(stagedManifest, current.file);
       } catch (error) {
         // A published directory may have received user edits while its name was visible.

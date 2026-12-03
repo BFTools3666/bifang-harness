@@ -12,6 +12,8 @@
 
 Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使用 Node.js 标准库，严禁任何辅助脚本私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir` 或项目 `.cargo/config(.toml)` 中的 `target-dir`/`build-dir`）。发现 Python 脚本、依赖或调用时，`validate` 会给出非阻断警告和清理建议；发现私自修改 Rust 构建目录时，`validate` 直接阻断。维护源码时运行 `node scripts/harness.mjs validate --packs-dir .. --check-map`，并执行直接受影响的测试。
 
+编码和复查按 Ponytail 指引执行能完整满足当前需求的最小改动，核对实际调用路径及其验证证据。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md)
+
 ## 下游项目
 
 1. **定位范围**：处理下游 Monorepo 的已有成员时，从 `workspace.json` 找成员，用 `scope --root <Workspace> --project <ID>` 确认本轮一个或多个目标，再读取各成员入口、状态与权威配置；已有明确选择时直接复用。Workspace 构建从 `form package --root <Workspace>` 确认成员范围，沿用用户点名的成员或明确选择的「全部」。范围未定时，先无默认项地列出登记成员供一次多选，收到答复后才逐成员确认构建目标。发布所需的 E2E 和语义审查在同一问中确认，本次所选成员共用答案。
@@ -19,7 +21,10 @@ Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使
 3. **项目创建与追加**：用户说「创建项目」时从 `form create --workspace-members` 开始，向已有下游 Workspace 追加时用 `form add --workspace-members` 并复用已确认信息，仅在明确要求空 Workspace 时用 `form workspace`（跳过 Logo）。硬性约束：路径各级目录均不得含中文且新建须位于现有项目外；每轮只问一个尚未确认的适用字段；收齐基础信息后用 `--phase capabilities` 一次多选开发能力，同步并加载各端详情后经 `--phase logo`（`ui.identity`）同轮展示三张候选供选定，再经 `--phase review` 以「创建项目」汇总并等待用户确认后加 `--apply`。各端按声明的后缀作为平级成员登记，共享业务库放在根 `framework/`。详见 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) 与 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)。
 
    多个子项目共用的资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。
+   下游 `AGENTS.md` 统一放在 Workspace 根。所有成员遵循根文件的共用规则，成员或子目录的差异也在根文件中按适用路径维护。
 4. **既有项目接入与动态调整**：为既有项目接入（`upgrade --adopt`）或下游增删能力（`upgrade --select` / `upgrade --deselect`）时，先提交 Markdown/JSON Plan 供用户确认，再凭摘要应用，由 Harness 写入所选成员状态目录中的 `bifang/` 受管文件。详见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级) 与 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)。
+
+   接入、升级和自更新时，把所选成员源码内的原有 `AGENTS.md`（含大小写变体）纳入预览。保存并核对根文件中的规则及适用范围后，清理已迁移的原文件。应用失败时随升级回退。
 5. **治理与验证**。Harness 维护角色协作、Logo、表单与工程记录（`record plan|adr|changelog`）。共用 Git（`bifang-skills-for-git`）、版本（`bifang-skills-for-version`）和发布（`bifang-skills-for-release`）均为内置能力，初始化时自动纳入。新任务用 `branch start` 从远端主分支创建需求（`feature`）、修复（`fixed`）或重构（`reconstructor`）分支。每轮改动源码前，在当前工作分支执行 `branch sync --root <Workspace 或项目根>` 同步最新远端主线，继续已有工作和发布修复也须执行。用户说「提交」时，先提交本轮变更，再直接用 `push` 校验、推送工作分支并创建或更新 PR。下游非空远端的 `main` 和 `master` 通过 PR 合入变更。用户提出「清理分支」时用 `branch clean` 核对并清理已合入且无后续变更的分支。
 
    **源码发布**。从所选远端最新的 `main` 或 `master` 拉取源码，检查通过后将同一提交打标签，发布到用户指定的 `test`、`beta` 或 `release`，复核本地与远端渠道分支和标签的提交一致。检查发现需改源码时，从最新远端主分支创建 `fixed` 分支，修复、验证并提交，直接推送并向该主分支创建 PR。提供 PR 链接后结束本次发布。用户合并后重新运行发布流程。源码发布完成后直接交付结果，仅在用户明确要求打包时进入打包流程。各阶段的检查及证据要求见 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)。

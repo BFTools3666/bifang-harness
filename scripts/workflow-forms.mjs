@@ -192,6 +192,7 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
     header.interaction.instructions += ' 保存位置由用户提供。若路径的任一级目录含中文，请用户提供其他位置。' +
       (stage === 'add' ? '' : '用户只提供上级目录时，将建议的英文目录名接在该目录下，用 --root 传完整的最终路径。') +
       ` 收齐表单后，以「${header.title}」为标题展示完整汇总和实际保存目录。` +
+      (stage === 'add' ? ' 预览有 workspaceFiles 时，同轮展示 Workspace 根规则文件的新增、更新或清理项。' : '') +
       ` 用户确认后将命令校验返回的绝对路径 ${previewField} 作为 --root，沿用其余参数并加 --apply。`;
   } else if (stage === 'package') {
     header.interaction.instructions += ' 收集完成后提交汇总和相应预览供用户确认。';

@@ -4,7 +4,8 @@ import { digest, fileRecords, jsonBytes, ordinaryPath, sha256, writeTree } from 
 import { ensureFramework, workspaceFiles, workspaceLock, workspaceMemberId, workspaceRuntimeFiles, withFramework } from './workspace-layout.mjs';
 import { frameworkDirectory } from './workspace-framework.mjs';
 import { readWorkspace } from './workspace-runner.mjs';
-import { planRustAgentInstructions } from './rust-project-agents.mjs';
+import { agentsPath } from './rust-project-agents.mjs';
+import { planWorkspaceAgentRules, verifyMemberAgentRules } from './workspace-agent-rules.mjs';
 
 function developmentEntries(scan, verified) {
   const routes = [];
@@ -35,7 +36,8 @@ function developmentEntries(scan, verified) {
 }
 
 /** repositoryIdentity 由 Git 能力包提供，用于在预览与应用之间复核仓库状态。 */
-export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified = [], rustInstructions) {
+export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified = [],
+  { rustInstructions, memberFiles = [], moves = [] } = {}) {
   if (parent?.manifest.repository === 'monorepo' && fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) {
     throw new Error('Monorepo 成员中存在单独的 Git 仓库，须先明确其历史的迁移方式：' + root);
   }
@@ -54,6 +56,9 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
   const manifest = withFramework({ schemaVersion: 1, name: directory, ...parent?.manifest,
     projects: parent?.member ? projects : [...projects, member] });
   const files = workspaceFiles(manifest);
+  const agents = planWorkspaceAgentRules(workspace, { initial: files.get(agentsPath).bytes,
+    moving, directory: member.directory, memberFiles, moves, rustInstructions });
+  if (moving) files.set(agentsPath, { bytes: agents.after });
   const entry = moving ? undefined : fs.lstatSync(ordinaryPath(workspace, frameworkDirectory), { throwIfNoEntry: false });
   if (entry && !entry.isDirectory()) throw new Error('framework 必须为 Workspace 下的普通目录');
   const nextManifest = jsonBytes(manifest);
@@ -69,10 +74,7 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
       const after = files.get(relative).bytes;
       if (!before?.equals(after)) workspaceEdits.push({ file, relative, before, after, mode: previous?.mode });
     }
-    if (manifest.repository === 'monorepo') {
-      const agents = planRustAgentInstructions(workspace, rustInstructions);
-      if (agents) workspaceEdits.push(agents);
-    }
+    workspaceEdits.push(...agents.edits);
   }
   const beforeGit = repositoryIdentity(root, moving);
   const projectRoot = path.join(workspace, member.directory);
@@ -82,11 +84,12 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
     framework: frameworkDirectory, createFramework: !entry,
     ...(moving ? { workspaceFiles: fileRecords(files) } : { updateWorkspaceManifest: manifestChanged,
       workspaceFiles: workspaceEdits.map(({ relative, before, after }) => ({
-        path: relative, before: before ? sha256(before) : null, sha256: sha256(after),
+        path: relative, before: before ? sha256(before) : null, sha256: after ? sha256(after) : null,
       })) }),
+    agentRules: { path: agentsPath, sha256: sha256(agents.after), sources: memberFiles.map(rule => rule.relative) },
     workspaceSha256: digest(manifest), git: beforeGit,
   };
-  return { summary, parent, source, beforeGit, repositoryIdentity, files, nextManifest, manifestChanged, workspaceEdits };
+  return { summary, parent, source, beforeGit, repositoryIdentity, files, nextManifest, manifestChanged, workspaceEdits, memberFiles };
 }
 
 function sameEntry(left, right) {
@@ -127,6 +130,15 @@ export function replaceWorkspaceFile(lock, token, edit, undo) {
     throw new Error('Workspace 文件在预览后发生变化：' + (edit.relative ?? file));
   }
   const next = path.join(lock, token);
+  if (after === null) {
+    fs.renameSync(file, next);
+    undo.push(() => {
+      if (fs.lstatSync(file, { throwIfNoEntry: false })) throw new Error('回退时发现 Workspace 文件有其他改动：' + file);
+      fs.linkSync(next, file);
+    });
+    if (!fs.readFileSync(next).equals(before)) throw new Error('Workspace 文件在应用时发生变化：' + file);
+    return;
+  }
   fs.writeFileSync(next, after, { flag: 'wx', mode: mode ? mode & 0o777 : 0o644 });
   const installed = fs.lstatSync(next);
   if (entry) fs.renameSync(next, file);
@@ -165,6 +177,7 @@ export async function applyWorkspaceMigration(migration, framework, validate, ap
     if (parent && !readWorkspace(workspaceRoot).bytes.equals(parent.bytes)) {
       throw new Error('Workspace 清单在预览后发生变化，请重新预览');
     }
+    verifyMemberAgentRules(sourceRoot, migration.memberFiles);
     validate();
     fs.writeFileSync(path.join(lock, 'recovery.json'), jsonBytes({ ...summary, frameworkPlan: framework }), { flag: 'wx' });
     if (moving) {
@@ -204,6 +217,11 @@ export async function applyWorkspaceMigration(migration, framework, validate, ap
       if (!fs.lstatSync(ordinaryPath(projectRoot, cwd), { throwIfNoEntry: false })?.isDirectory()) {
         throw new Error('开发目录未通过核对：' + cwd);
       }
+    }
+    const ruleFile = ordinaryPath(workspaceRoot, summary.agentRules.path);
+    if (!fs.lstatSync(ruleFile, { throwIfNoEntry: false })?.isFile() ||
+        sha256(fs.readFileSync(ruleFile)) !== summary.agentRules.sha256) {
+      throw new Error('Workspace AGENTS.md 已变化，请重新预览');
     }
     const result = await apply(projectRoot, workspaceRoot, lock, undo);
     completed = true;

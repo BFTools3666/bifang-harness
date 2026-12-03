@@ -128,7 +128,7 @@ function createFixture(t, { realRustPack = false } = {}) {
   };
 }
 
-test('self-update backfills missing Rust project guidance with current Harness and Skills', t => {
+test('self-update centralizes legacy Rust project guidance with current Harness and Skills', t => {
   const f = createFixture(t, { realRustPack: true });
   const { cache } = f.harness('packs', 'sync', '--pack', 'rust', '--pack', 'git');
   const root = path.join(f.scratch, 'cargo_project');
@@ -137,8 +137,12 @@ test('self-update backfills missing Rust project guidance with current Harness a
   const adoption = ['upgrade', '--root', root, '--adopt', '--cache-dir', cache];
   const planned = f.harness(...adoption);
   const { root: member } = f.harness(...adoption, '--apply', planned.sha256);
+  const agents = path.join(root, 'AGENTS.md');
+  fs.appendFileSync(agents, '\nKeep this Workspace guidance as written.\n');
+  const originalWorkspaceRules = fs.readFileSync(agents, 'utf8');
   const local = '# Local Rust review rules\n';
-  write(member, 'AGENTS.md', local);
+  const relative = 'src/Agents.md';
+  write(member, relative, local);
 
   const update = ['self-update', '--root', member];
   const preview = f.harness(...update);
@@ -148,14 +152,21 @@ test('self-update backfills missing Rust project guidance with current Harness a
   assert.equal(project.status, 'update-available');
   assert.equal(project.before, project.after);
   assert.deepEqual(project.operations, []);
-  assert.deepEqual(project.projectFiles.map(item => item.path), ['AGENTS.md']);
-  assert.equal(fs.readFileSync(path.join(member, 'AGENTS.md'), 'utf8'), local);
+  assert.equal(project.projectFiles.find(item => item.path === relative)?.after, null);
+  assert.ok(project.workspaceFiles.some(item => item.path === 'AGENTS.md'));
+  assert.ok(preview.targets[0].compliance.structureIssues.some(issue => issue.relative === relative));
+  assert.equal(fs.readFileSync(path.join(member, relative), 'utf8'), local);
+  assert.equal(fs.readFileSync(agents, 'utf8'), originalWorkspaceRules);
 
   const applied = f.harness(...update, '--apply', preview.sha256);
   assert.equal(applied.upgradeComplete, true);
   assert.equal(applied.targets[0].projects[0].status, 'updated');
-  const contents = fs.readFileSync(path.join(member, 'AGENTS.md'), 'utf8');
-  assert.ok(contents.startsWith(local));
+  assert.ok(!applied.targets[0].compliance.structureIssues.some(issue => issue.relative === relative));
+  assert.equal(fs.existsSync(path.join(member, relative)), false);
+  const contents = fs.readFileSync(agents, 'utf8');
+  assert.ok(contents.startsWith(originalWorkspaceRules));
+  assert.ok(contents.includes(path.basename(member) + '/' + relative));
+  assert.ok(contents.includes(local));
   assert.match(contents, /https:\/\/github\.com\/deterministic-machines\/deslop-please/u);
   assert.equal(f.harness(...update).hasUpdates, false);
 });

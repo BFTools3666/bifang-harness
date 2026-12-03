@@ -231,6 +231,7 @@ node scripts/harness.mjs create --workspace-members --root /path/to/bifang-demo 
 
 ```text
 bifang-demo/
+├── AGENTS.md
 ├── bifang_demo_nsh/
 ├── bifang_demo_server/
 ├── bifang_demo_web/
@@ -254,6 +255,12 @@ Workspace 初始化时在根目录生成唯一的 `Cargo.toml` 工作区，根 `
 ### 共享资源与 key
 
 多个子项目共用的图片、字体等资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。
+
+### Workspace Agent 规则
+
+Workspace 根只生成一份 `AGENTS.md`。所有成员从这里读取共用规则，再按需要加载自身能力 Skill。成员或源码目录独有的规则写在同一文件内，并标明适用路径。Rust 的 deslop-please 安装、执行与诊断处理规则也写在根文件中。使用兼容的独立项目创建入口时，从项目 README 进入 `docs/AGENT_POLICY.md`。
+
+开发人员角色默认随下游受管层分发 Ponytail 指引。可用 `load --role developer` 读取实现与变更复查规则，明确需要代码库审计时按确认范围使用 Audit。所有验证沿用项目既有门禁。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md) · [ponytail-audit](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-audit/SKILL.md)
 
 ### 选择本轮项目
 
@@ -350,9 +357,9 @@ Rust 库移到根 `framework/` 后仍可属于原产品的 Cargo workspace。例
 
 ### 按需安装与升级
 
-对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Tauri、NSH，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原文件、Git 和本地改动整体进入同名子目录。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)，Harness 源码维护走本仓 [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)。
+对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Tauri、NSH，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原 Git 仓库、项目源码和本地改动移入同名子目录，Agent 规则迁入 Workspace 根文件。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)，Harness 源码维护走本仓 [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)。
 
-Rust 项目在创建时写入 `AGENTS.md` 的结构检查规则，包含 deslop-please 的安装、运行和诊断处理。接入、升级和自更新会检查项目原有的规则，并在应用 Plan 时补齐缺失内容。Monorepo 同时检查仓库根的 `AGENTS.md`，以覆盖共享 Rust 库。
+接入、升级和自更新会检查所选成员源码目录中的 `AGENTS.md` 及大小写变体，并把变更列入 Plan。应用时保留现有 Workspace 规则，将相同的成员规则合写一份并记录全部适用路径，将不同的规则按来源保留。按原文件所在目录理解规则内的相对路径，随库迁移的文件按 Plan 中的实际新位置读取。根文件保存并核对后才移除原文件，应用失败会回退本轮规则变更。扫描范围避开依赖、构建产物、缓存和嵌套独立 Git 仓库。独立项目接入或升级成为成员时，原规则也按此方式归入新 Workspace。
 
 ```sh
 node scripts/harness.mjs upgrade --root /path/to/existing_project --adopt --format markdown

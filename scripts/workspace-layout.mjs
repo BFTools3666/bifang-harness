@@ -90,7 +90,9 @@ export function workspaceFiles(manifest, rustInstructions) {
     },
   };
   const monorepo = manifest.repository === 'monorepo';
-  const agents = '# Workspace\n\n从 [项目目录清单](workspace.json) 找到子项目、用途和技术栈，再进入其目录读取项目入口。\n\n' +
+  const agents = '# Workspace\n\n从 [项目目录清单](workspace.json) 找到子项目、用途和技术栈。' +
+    '各成员共用本文件的通用规则，并按路径读取适用于当前任务的项目专属规则。进入成员后按需查阅其受管 Skill 和项目策略。\n\n' +
+    '编码和复查使用开发人员角色随受管层分发的 Ponytail 指引，按当前任务范围完成改动并记录项目要求的验证。\n\n' +
     '用 Harness 的 `scope --root <Workspace> --project <ID>` 确认本轮成员，可重复 `--project`。' +
     '用 `load --role <角色> --root <Workspace> --project <ID>` 加载所选成员的能力。' +
     '集中存放成员状态时，从 `.harness/projects/<ID>/bifang/SKILLS.md` 读取能力，阶段配置在同一成员状态目录。\n\n' +

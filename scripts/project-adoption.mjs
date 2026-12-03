@@ -138,11 +138,15 @@ export function renderUpgradePlan(plan) {
   for (const warning of plan.scan.warnings) lines.push('- ' + warning);
   for (const member of plan.scan.nestedRepositories) lines.push('- 独立仓库 ' + member);
   if (plan.migration) {
-    const { action, sourceRoot, workspaceRoot, projectRoot, member, workspaceFiles, git } = plan.migration;
+    const { action, sourceRoot, workspaceRoot, projectRoot, member, workspaceFiles, agentRules, git } = plan.migration;
     lines.push('', '## Workspace', '', '入口 ' + workspaceRoot, '成员 ' + member.id + ' · ' + projectRoot);
     if (action === 'wrap') lines.push('- 整体下移 ' + sourceRoot + ' → ' + projectRoot);
     if (git) lines.push('- 项目 Git ' + (git.branch ?? '分离 HEAD') + ' · ' + (git.head ?? '尚无提交'));
-    for (const file of workspaceFiles ?? []) lines.push('- ' + (file.before ? '更新 ' : '生成 ') + file.path);
+    for (const file of workspaceFiles ?? []) lines.push('- ' + (file.sha256 === null ? '清理 ' : file.before ? '更新 ' : '生成 ') + file.path);
+    if (agentRules?.sources.length) {
+      lines.push('- 合并 Agent 规则到 Workspace 根 ' + agentRules.path + '，核对后清理成员原文件。');
+      for (const file of agentRules.sources) lines.push('  - ' + file);
+    }
     if (plan.migration.updateWorkspaceManifest) lines.push('- 更新 workspace.json');
     if (plan.migration.createFramework) lines.push('- 创建 framework/');
   }

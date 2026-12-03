@@ -7,6 +7,8 @@ description: 为毕方 Harness 源码或下游项目选择 dev、test、beta、r
 
 先确认目标是 Harness 源码还是 Workspace 中的实际子项目。修改 Harness 源码时运行能力地图校验和影响范围内的自动化测试。实际子项目使用成员状态目录下的 `stages.json`。集中布局的位置为 Workspace 根的 `.harness/projects/<ID>/stages.json`，旧布局和独立项目在项目内的 `.harness/stages.json` 读取。
 
+编码与本轮变更复查使用随开发人员角色分发的 Ponytail 指引，按项目适用的测试和发布门禁记录实际证据。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md)
+
 1. 在 `dev` 阶段启动、调试、验证接线和建立本地 Git 基线。用户已提供的测试或运行证据可以附上。需要延后验证时记录待完成项。
 2. 在 `test` 阶段通过项目单元测试。用 `harness.mjs test --root <项目根>` 或新 Workspace 的 `pnpm run test <项目 ID>` 运行。用户说「提交」时，开发人员完成本轮本地提交或复用已有提交，再直接使用 `harness.mjs push` 运行单元测试。通过后推送工作分支并创建或更新 PR。明确要求「仅本地提交」时，完成本地提交后结束。下游非空远端的 `main` 与 `master` 通过 PR 合入代码。
 3. 发布到 `test`、`beta` 或 `release` 时读取当次发布表单，用一个问题收齐 E2E 与语义审查的选择，复用本次已有答案。每个所选成员的发布请求都使用这组启用值。启用 E2E 时逐成员核对对应阶段的命令和目标，启用语义审查时逐成员核对证据摘要和发布源码提交。记录用户给出的跳过原因与风险。

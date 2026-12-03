@@ -67,7 +67,18 @@ test('a mixed project is scanned before approval and evidence changes invalidate
     'require("node:fs").writeFileSync(' + JSON.stringify(sentinel) + ', "")') } });
   write(root, backend + '/go.mod', 'module example.invalid/service\n\nrequire github.com/gin-gonic/gin v1.12.0\n');
   for (const file of ['cmd/server/main.go', 'configs/config.yaml', 'internal/api/router.go']) write(root, backend + '/' + file);
-  write(root, 'AGENTS.md', '# Existing project rules\n');
+  const projectRules = '# Existing project rules\n';
+  const nestedRule = frontend + '/src/build/aGeNtS.md';
+  const duplicateRule = backend + '/internal/AGENTS.md';
+  const nestedRules = '# Existing frontend rules\n\nKeep the frontend route documentation current.\n';
+  write(root, 'AGENTS.md', projectRules);
+  write(root, nestedRule, nestedRules);
+  write(root, duplicateRule, nestedRules);
+  const dependencyRule = 'node_modules/external/AGENTS.md';
+  write(root, dependencyRule, 'Dependency rules stay inside their package.\n');
+  const outputRule = frontend + '/dist/AGENTS.md';
+  const outputRules = 'Generated distribution rules stay in the output.\n';
+  write(root, outputRule, outputRules);
   const initial = run('upgrade', root, '--adopt');
   assert.equal(initial.status, 'preview');
   assert.equal(initial.mode, 'adapter');
@@ -75,6 +86,10 @@ test('a mixed project is scanned before approval and evidence changes invalidate
   assert.ok(initial.scan.projects.find(item => item.directory === frontend).technologies.includes('React'));
   assert.ok(initial.packSources?.some(item => item.id === 'react-web') || process.env.BIFANG_TEST_PACKS_DIR);
   assert.ok(initial.operations.some(item => item.path === 'inventory.json' && item.action === 'add'));
+  for (const expectedPath of ['AGENTS.md', nestedRule, duplicateRule]) {
+    assert.equal(initial.framework.files.find(item => item.path === expectedPath)?.after, null);
+  }
+  assert.ok(!initial.framework.files.some(item => item.path === outputRule));
   assert.deepEqual(initial.decisions.map(item => [item.capability, item.status]), [
     ['go-server.adapter', 'selected'], ['react-web.adapter', 'selected'],
   ]);
@@ -97,12 +112,24 @@ test('a mixed project is scanned before approval and evidence changes invalidate
   assert.equal(applied.migration.action, 'wrap');
   assert.equal(applied.verification.inventorySha256, approved.after);
   assert.equal(applied.verification.adapters.length, 2);
-  assert.equal(fs.readFileSync(path.join(member, 'AGENTS.md'), 'utf8'), '# Existing project rules\n');
+  assert.equal(fs.existsSync(path.join(member, 'AGENTS.md')), false);
+  assert.equal(fs.existsSync(path.join(member, nestedRule)), false);
+  assert.equal(fs.existsSync(path.join(member, duplicateRule)), false);
+  assert.ok(fs.existsSync(path.join(member, dependencyRule)));
+  assert.equal(fs.readFileSync(path.join(member, outputRule), 'utf8'), outputRules);
+  const centralized = fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8');
+  assert.ok(centralized.includes(projectRules));
+  assert.ok(centralized.includes('existing_product/' + nestedRule));
+  assert.ok(centralized.includes('existing_product/' + duplicateRule));
+  assert.equal(centralized.split(nestedRules).length, 2);
+  assert.doesNotMatch(centralized, /Dependency rules stay inside their package/u);
+  assert.ok(!centralized.includes(outputRules));
   assert.equal(fs.existsSync(sentinel), false);
   assert.ok(fs.existsSync(path.join(member, layer, 'SKILLS.md')));
   const upgrade = run('upgrade', member);
   assert.equal(upgrade.action, 'upgrade');
   assert.deepEqual(upgrade.operations, []);
+  assert.ok(!upgrade.migration.workspaceFiles.some(item => item.path === 'AGENTS.md'));
   assert.deepEqual(upgrade.selection, applied.selection);
   assert.ok(upgrade.scan.evidence.find(file => file.path === frontend + '/pnpm-lock.yaml').sha256);
   assert.match(output('upgrade', member, '--format', 'markdown'), /^# 下游项目升级 Plan/u);
@@ -157,13 +184,13 @@ test('a standalone Cargo project gets structure review guidance during automatic
   const preview = run('upgrade', root, '--adopt');
   assert.equal(preview.mode, 'workflow');
   assert.ok(preview.selection.includes('rust.best-practices'));
-  assert.ok(preview.framework.files.some(item => item.path === 'AGENTS.md'));
+  assert.ok(preview.framework.files.some(item => item.path === 'AGENTS.md' && item.after === null));
   const adopted = run('upgrade', root, '--adopt', '--apply', preview.sha256);
-  const agents = path.join(adopted.root, 'AGENTS.md');
+  const agents = path.join(root, 'AGENTS.md');
   const instructions = fs.readFileSync(agents, 'utf8');
-  assert.ok(instructions.startsWith(listing));
+  assert.ok(instructions.includes(listing));
   assert.match(instructions, /`deslop-please --lang rust`/u);
-  assert.doesNotMatch(fs.readFileSync(path.join(root, 'AGENTS.md'), 'utf8'), /deslop-please/u);
+  assert.equal(fs.existsSync(path.join(adopted.root, 'AGENTS.md')), false);
 
   const manual = '# Existing Rust rules\n\nUse [deslop-please](' + url + ') to review module structure.\n' +
     'Check layers for module-cycle and tangle. Encapsulate field-leak and shallow-module together.\n' +
@@ -285,12 +312,17 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', as
 test('an unverified installation is rolled back without changing the existing project', t => {
   const root = fixture(t, 'broken_wiring');
   web(root, '.', { scripts: { support: 'node .harness/bifang/missing.mjs' } });
+  const agents = write(root, 'aGenTs.md', '# Original project rule\r\n');
+  const nested = write(root, 'src/AGENTS.md', '# Original source rule\n');
+  const rules = [agents, nested].map(file => fs.readFileSync(file));
   const manifest = fs.readFileSync(path.join(root, 'package.json'));
   const preview = run('upgrade', root, '--adopt');
   fails('upgrade', root, /已撤回此次安装[\s\S]+缺失的受管脚本/u, '--adopt', '--apply', preview.sha256);
   assert.equal(fs.existsSync(path.join(root, '.harness')), false);
   assert.equal(fs.existsSync(path.join(root, 'workspace.json')), false);
   assert.deepEqual(fs.readFileSync(path.join(root, 'package.json')), manifest);
+  assert.ok(fs.readdirSync(root).includes('aGenTs.md'));
+  assert.deepEqual([agents, nested].map(file => fs.readFileSync(file)), rules);
 });
 
 test('adoption requires a concrete existing downstream project', t => {

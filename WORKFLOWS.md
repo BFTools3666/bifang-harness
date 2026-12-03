@@ -37,9 +37,13 @@ Workspace 构建先用 `form package` 确定范围，用户已指定本地提交
 4. 项目经理通过 `--phase review` 生成创建请求，运行 `create --workspace-members` 或 `add --workspace-members` 预览校验（全量适配器在预览期校验选项、URL 与平台），以「创建项目」向用户展示完整汇总、Workspace 路径与各成员实际路径；获用户明确确认后，将返回的绝对路径作为 `--root` 加 `--apply` 执行创建，并核对根层成员目录、入口、Logo 摘要与 `workspace.json` 登记。
 5. 开发人员接手已创建的成员（业务核心与业务测试放在根 `framework/`），在 `dev` 阶段用 `verify` 校验接线，再通过 `finalize --root <Workspace> --project <ID>` 提交初始化基线；已有测试或宿主证据可通过 `verify --snapshot` 绑定源码后附上，`dev` 阶段允许延后单测与宿主验收。
 
+下游 `AGENTS.md` 只在 Workspace 根生成。各成员遵循根文件的共用规则，从其受管层加载适用的能力 Skill。项目特有的规则在根文件中按适用路径维护。
+
 ## 按需安装与工程层升级
 
 下游升级用 `upgrade`，首次接入既有项目用 `upgrade --adopt`。追加可选能力用 `--select` 或 `--selection`，移除不再需要的可选能力用 `--deselect`（核心适配器及仍被依赖的能力不可移除），业务库迁移用 `--framework-plan`。独立项目整体下移成为 Workspace 成员，原路径作为 Workspace 入口；已有成员按原目录升级。
+
+接入、升级和自更新时，Plan 一并列出所选成员的 Agent 规则迁移。保留根文件已有内容，按适用路径合入成员规则。相同内容合写并保留全部适用路径，规则内的相对路径仍按原目录理解。根规则写入并核对后，清理成员中已迁移的文件及其大小写变体。失败时随升级回退。
 
 当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update`（[更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)）检查上游 Harness 工程版本与各 Skills 能力包；存在安全可更新项时凭预览摘要加 `--apply <sha256>` 完成快进替换、将全部 Skills 同步至与上游一致并更新指定现有项目的受管层和 Workspace 运行脚本。随后依据更新后的 Skills 与门禁检查项目结构、各类脚本合规性（清理/转换不合规脚本、消除私自修改 Rust 构建目录的脚本或配置）以及文件位置与引用关系；全部整改并通过校验后，由新版升级 Skill 运行 `self-update --recheck` 完成二次复检，方算升级完成。
 

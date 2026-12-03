@@ -20,7 +20,8 @@ import { applyWorkspaceMigration, planWorkspaceMigration } from './workspace-mig
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
 import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
-import { agentsPath, appendRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
+import { appendRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
+import { legacyAgentReadmeEdit, memberAgentRuleFiles, verifyMemberAgentRules } from './workspace-agent-rules.mjs';
 
 const creationPath = '.harness/creation.json';
 
@@ -87,28 +88,30 @@ async function verifyInstallation(root, layer, plan, roles, allowWorkflow = fals
   return { inventorySha256: layer.sha256, skills, adapters, managedScripts };
 }
 
-function scaffoldFiles(identity, record, workspace, creationCommand = workspace ? 'add' : 'create') {
+const workspaceAgentEntry = '[Workspace 入口](../AGENTS.md)';
+
+function scaffoldFiles(identity, record, workspace, { creationCommand = workspace ? 'add' : 'create', rustInstructions }) {
   const files = new Map();
   const put = (file, content) => files.set(file, { bytes: Buffer.from(content) });
   const migrationInstructions = '逐项引用工程中适用的强制门禁。优先检查已有授权资源，自选验证方式标为可替换方案，' +
     '分别记录备份和演练状态，并核对生产执行授权。可用 `load --root <项目根> --role tester` 定位受管流程。\n';
   put('README.md', '# ' + identity.nameZh + '\n\n' + identity.nameEn + '\n\n' +
     (record.purpose ? record.purpose + '\n\n' : '') +
-    '项目负责人 ' + identity.owner + '\n\n开发入口见 [AGENTS.md](AGENTS.md)。\n');
-  put('AGENTS.md', '# 项目入口\n\n先读项目事实和 [角色与工作流程](.harness/bifang/WORKFLOWS.md)，从当前阶段继续。\n' +
-    '按 [能力地图](.harness/bifang/SKILLS.md) 读取角色和适用能力的 Skill。' +
-    '项目的四阶段入口见 [阶段配置](.harness/stages.json)，流程见 [阶段 Skill](.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n' +
-    '\n执行 [数据库迁移](.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' + migrationInstructions +
-    '\n每轮改动源码前，用 Harness `branch sync --root <项目根>` 获取远端最新主线并合入当前分支。接续已有分支时也须执行。\n' +
-    (workspace ? '\n先从 [Workspace 入口](../AGENTS.md) 确定本轮成员范围。业务规则和业务测试放在 ' +
-      '[framework/](../framework/)，通过依赖清单中的相对路径接入。\n' : ''));
-  put('docs/AGENT_POLICY.md', '---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
+    '项目负责人 ' + identity.owner + '\n\n开发入口见 ' +
+    (workspace ? workspaceAgentEntry : '[Agent 运行策略](docs/AGENT_POLICY.md)') + '。\n');
+  put('docs/AGENT_POLICY.md', appendRustAgentInstructions('---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
     'confirmed_by: "bifang-harness ' + creationCommand + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
     'user_owned_tasks: disabled\nstage_config: .harness/stages.json\n---\n\n' +
-    '# Agent 运行策略\n\n项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
+    '# Agent 运行策略\n\n' +
+    (workspace ? '先从 [Workspace 入口](../../AGENTS.md) 确定本轮成员范围。\n\n' :
+      '每轮改动源码前，用 Harness `branch sync --root <项目根>` 获取远端最新主线并合入当前分支。接续已有分支时也须执行。\n\n') +
+    '先读项目事实和 [角色与工作流程](../.harness/bifang/WORKFLOWS.md)，从当前阶段继续。' +
+    '按 [能力地图](../.harness/bifang/SKILLS.md) 读取角色和适用能力。' +
+    '项目的四阶段入口见 [阶段配置](../.harness/stages.json)，流程见 [阶段 Skill](../.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n\n' +
+    '项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
     '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再运行 `push` 检查、推送工作分支并创建或更新 PR。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。\n\n' +
-    '执行 [数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' + migrationInstructions);
+    '执行 [数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' + migrationInstructions, rustInstructions));
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
   return files;
@@ -266,13 +269,16 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     ...(purpose ? { purpose } : {}), ...(requirements === undefined ? {} : { requirements }),
     identityResources: resources.receipt,
     initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
-  const files = scaffoldFiles(identity, record, workspace, adapterLayout?.command);
-  const rustInstructions = rustAgentInstructions(bundle);
-  if (rustInstructions) {
-    const entry = files.get(agentsPath);
-    entry.bytes = Buffer.from(appendRustAgentInstructions(entry.bytes.toString('utf8'), rustInstructions));
-  }
-  if (adapterLayout?.flatAdapter && fs.lstatSync(path.join(directory, 'README.md'), { throwIfNoEntry: false })?.isFile()) {
+  const files = scaffoldFiles(identity, record, workspace, { creationCommand: adapterLayout?.command,
+    rustInstructions: workspace ? undefined : rustAgentInstructions(bundle) });
+  const readme = path.join(directory, 'README.md');
+  if (adapterLayout?.flatAdapter && fs.lstatSync(readme, { throwIfNoEntry: false })?.isFile()) {
+    const text = fs.readFileSync(readme, 'utf8');
+    if (!text.includes('](../AGENTS.md)')) {
+      const newline = text.match(/\r?\n/u)?.[0] ?? '\n';
+      fs.appendFileSync(readme, (text.endsWith(newline) ? newline : newline.repeat(2)) +
+        '开发入口见 ' + workspaceAgentEntry + '。' + newline);
+    }
     files.delete('README.md');
   }
   files.set(resources.receipt.logo.master, { bytes: resources.icons.get('logo-master.png') });
@@ -419,8 +425,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     'scripts/repository.mjs', '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
   const bundle = buildLayer(plan, catalog, harnessRoot);
   const rustInstructions = rustAgentInstructions(bundle);
-  const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified, rustInstructions);
-  const migratedRoot = migration.summary.projectRoot;
+  const memberFiles = memberAgentRuleFiles(root);
   const created = projectStatePath(root, 'creation.json');
   const projectId = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile() ? readCreation(root).project?.projectId : undefined;
   const core = !values['framework-plan'] && typeof projectId === 'string' && /^[a-z][a-z0-9_]*$/u.test(projectId)
@@ -429,8 +434,12 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     throw new Error('framework 库目录已存在：' + core.to);
   }
   const changes = frameworkChanges(root, parent?.root, values['framework-plan'], {
-    edits: stageEdits(root, scan, verified, core), rustInstructions,
+    edits: [...stageEdits(root, scan, verified, core), ...legacyAgentReadmeEdit(root),
+      ...memberFiles.map(rule => ({ path: rule.relative, content: null }))],
   });
+  const moves = core ? [...changes.libraries, core] : changes.libraries;
+  const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified, { rustInstructions, memberFiles, moves });
+  const migratedRoot = migration.summary.projectRoot;
   const currentFramework = inspectFramework(root, parent?.root, { snapshot: true });
   const patchedPaths = new Map(changes.files.map(edit => [edit.path, edit.content]));
   const references = patchedPaths.size ? dependencyReferences(root, patchedPaths)
@@ -481,6 +490,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     const report = requireFrameworkPaths(inspectFramework(project, workspaceRoot, { snapshot: true }));
     const stagedScan = digest(scanAt(project));
     const recheck = () => {
+      verifyMemberAgentRules(project, []);
       if (digest(scanAt(project)) !== stagedScan ||
           digest(inspectFramework(project, workspaceRoot, { snapshot: true })) !== digest(report)) {
         throw new Error('项目或 framework 在应用时发生变化，请重新预览');

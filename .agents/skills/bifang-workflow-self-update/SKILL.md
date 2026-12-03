@@ -41,7 +41,7 @@ node scripts/harness.mjs self-update [--packs-dir .. | --cache-dir <缓存目录
    - Harness 内部按顺序执行：
      1. 若上游 Harness 有新版本，使用 `git fetch` + `git merge --ff-only` 安全快进替换本地 `bifang-harness`，并解析所有路径参数后自动拉起**新版本 Harness 子进程**加载更新后的脚本与 `catalog.json`。
      2. 将所有涉及的 Skills 能力包同步至与上游一致（远端缓存原子校验激活，或 `--packs-dir` 模式下快进更新/补齐全部同级 Skills 仓库并执行全量目录校验与 Rust 构建目录禁令扫描）。
-     3. 使用更新后的 Harness 与最新 Skills 逐个更新现有项目：对受管层、能力包版本或 Workspace 运行脚本有差异的成员执行原子 `upgrade`（失败自动回退）与 `verify`。
+     3. 使用更新后的 Harness 与最新 Skills 逐个更新现有项目。受管层、能力包版本、Workspace 运行脚本或 Agent 规则有差异时，执行可回退的 `upgrade` 与 `verify`。
      4. 对所有目标项目运行基于最新 Skills 与门禁的全量合规检查（`compliance`），并由新版 Harness 触发自动二次复检（`recheck`）。
      5. 对尚未接入受管层（`unmanaged`）、本地改动了受管层（`layer-modified`）或需人工评审（`needs-review`）的成员保留原状并如实报告，不覆盖用户修改。
 
@@ -53,6 +53,7 @@ node scripts/harness.mjs self-update [--packs-dir .. | --cache-dir <缓存目录
 
 1. **项目结构合规性**：
    - 核对 Workspace 根 `workspace.json`、成员目录、集中状态目录（`.harness/projects/<ID>`）是否一致，清理迁入集中状态后残留的旧成员 `.harness/` 目录或重复配置。
+   - 核对所选成员的 Agent 规则已归入 Workspace 根 `AGENTS.md`。规则迁移保留现有根内容，并记录原文件位置与适用路径。应用时先保存并核对根文件，再清理已迁移的成员文件及其大小写变体。依赖、构建产物、缓存和嵌套独立 Git 仓库不在迁移范围内。
    - 核对根 `.gitattributes` 换行保护、根 `.gitignore`（`/target/`、`/Cargo.lock`）、统一根 `Cargo.toml` 工作区（如适用）以及 `framework/` 共享业务库相对路径约束。
 2. **各类脚本合规性**：
    - **清理/转换不合规脚本**：扫描出的闲置 Python 脚本、依赖清单（`requirements*.txt`、`pyproject.toml` 等）或调用应予清理；仍在使用的辅助脚本必须转换为 Node.js 标准库实现（`.mjs`），并同步更新调用入口与文档。

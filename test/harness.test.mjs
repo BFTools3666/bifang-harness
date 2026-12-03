@@ -20,6 +20,8 @@ const tauriProfile = resource('tauri.adapter', 'scripts/tauri_profile_from_plan.
 const roleIds = ['product-manager', 'designer', 'project-manager', 'developer', 'tester', 'operations'];
 const designerReference = 'references/frontend-design-direction';
 const designerReferenceFiles = ['SKILL.md', 'LICENSE', 'README.md', 'package.json', 'scripts/check-evidence.js'];
+const ponytailReference = 'references/ponytail';
+const ponytailSkills = ['ponytail', 'ponytail-review', 'ponytail-audit'];
 
 function temporary(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bifang-harness-test-'));
@@ -112,6 +114,62 @@ test('Rust writing is shared while reviews and migration load on demand', () => 
   assert.deepEqual(ids(port), ['rust.best-practices', 'rust.migration']);
   assert.match(port.steps.at(-1).content, /erkamyaman\/rust-anything\/blob\/main\/skills\/rust-anything\/SKILL\.md/u);
   assert.match(port.steps.at(-1).content, /共享 Cargo 目标目录/u);
+});
+
+test('developer and tester can load and discover the bundled Ponytail guides offline', t => {
+  const cache = path.join(temporary(t), 'empty-cache');
+  const cold = ['--cache-dir', cache];
+  const developer = harness('load', '--role', 'developer', ...cold);
+  const tester = harness('load', '--role', 'tester', ...cold);
+  const source = path.dirname(developer.role.skill);
+  for (const [plan, skills] of [[developer, ponytailSkills], [tester, ['ponytail-review']]]) {
+    assert.deepEqual(plan.selected, []);
+    assert.deepEqual(ids(plan), []);
+    for (const skill of skills) {
+      const relative = `${ponytailReference}/${skill}/SKILL.md`;
+      const url = new URL(relative, developer.role.source.url).href;
+      const file = path.join(source, relative);
+      assert.ok(plan.role.resources.some(resource => resource.url === url && resource.file === file), relative);
+      assert.ok(fs.readFileSync(file, 'utf8').split(/\r?\n/u).includes(`name: ${skill}`), relative);
+    }
+  }
+  for (const query of ponytailSkills) {
+    const { matches } = harness('discover', '--pack', 'workflow', '--query', query, ...cold);
+    assert.deepEqual(matches.map(item => item.id), ['workflow.stages'], query);
+  }
+  assert.ok(!fs.existsSync(cache));
+});
+
+test('a default Workspace member installs the Ponytail guides and resolves both role links', t => {
+  const scratch = fs.realpathSync(temporary(t));
+  const root = path.join(scratch, 'Ponytail Workspace');
+  const request = path.join(scratch, 'create.json');
+  fs.writeFileSync(request, JSON.stringify({ projectId: 'ponytail_fixture', nameZh: '开发验收', nameEn: 'Ponytail Fixture',
+    owner: 'Tester', adapterPlatforms: { 'go-server': ['server'] }, ...createLogoFixture(scratch) }));
+  const { status, projects: [{ directory }] } = JSON.parse(output(engine, ['create', '--root', root, '--workspace-members',
+    '--select', 'go-server.adapter', '--request', request, '--apply'], scratch));
+  assert.equal(status, 'created');
+  const managed = projectStatePath(path.join(root, directory), 'bifang');
+  const developer = 'skills/bifang-role-developer';
+  const tester = 'skills/bifang-role-tester';
+  const reference = path.join(managed, developer, ponytailReference);
+  const source = path.join(harnessRoot, '.agents', developer, ponytailReference);
+  const { active, files } = JSON.parse(fs.readFileSync(path.join(managed, 'inventory.json'), 'utf8'));
+  assert.ok(!active.some(id => id.includes('ponytail')));
+  for (const file of ['LICENSE', 'README.md', ...ponytailSkills.map(skill => `${skill}/SKILL.md`)]) {
+    const relative = `${developer}/${ponytailReference}/${file}`;
+    assert.ok(files.some(record => record.path === relative), relative);
+    if (file !== 'README.md') {
+      assert.deepEqual(fs.readFileSync(path.join(reference, file)), fs.readFileSync(path.join(source, file)), file);
+    }
+  }
+  assert.match(fs.readFileSync(path.join(reference, 'README.md'), 'utf8'),
+    /https:\/\/github\.com\/dietrichgebert\/ponytail\/(?:tree|blob)\/[a-f0-9]{40}/iu);
+  const review = `${ponytailReference}/ponytail-review/SKILL.md`;
+  const developerRole = fs.readFileSync(path.join(managed, developer, 'SKILL.md'), 'utf8');
+  for (const skill of ponytailSkills) assert.ok(developerRole.includes(`](./${ponytailReference}/${skill}/SKILL.md)`), skill);
+  const testerRole = fs.readFileSync(path.join(managed, tester, 'SKILL.md'), 'utf8');
+  assert.ok(testerRole.includes(`](../bifang-role-developer/${review})`));
 });
 
 test('designer can find ECC and Taste Skill offline and combine them with native platform guidance', t => {

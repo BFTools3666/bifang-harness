@@ -205,7 +205,7 @@
           "id": "workflow.stages",
           "title": "开发、测试与发布门禁",
           "phase": "prepare",
-          "keywords": ["dev test beta release", "BIFANG_STAGE", "E2E", "语义审查", "推送前单元测试"],
+          "keywords": ["dev test beta release", "BIFANG_STAGE", "E2E", "语义审查", "推送前单元测试", "ponytail", "ponytail-review", "ponytail-audit"],
           "skill": ".agents/skills/bifang-workflow-stages/SKILL.md"
         },
         {

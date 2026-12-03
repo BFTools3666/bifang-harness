@@ -26,6 +26,8 @@ description: 读取毕方 Harness 的创建、发布或打包表单，复用已�
 6. 收到用户的 Logo 选择后，沿用同一能力选择和缓存路径读取 `--phase review`，汇总双语名称、身份、框架、平台、能力、适配设置、Logo 及用户已主动提供的用途或需求。按 `request.fields` 在 Workspace 目标目录之外写入一份供 `--request` 使用的创建 JSON。`projectId` 填基础标识。所选适配器由 `--select` 决定，请求中不再重复填写；用 `adapterPlatforms` 以各所选适配器的包 ID 为键填写对应的平台数组。按包 ID 把适配参数写入 `adapterOptions`。能力选择通过 `--select` 或 `--selection` 传入。`purpose` 和 `requirements` 均可省略，省略用途时 Harness 以各端所选开发能力名称登记。用 `logoCandidates` 按 `candidate-1`、`candidate-2`、`candidate-3` 记录三张图片的路径，把选中的同一路径填入 `logoMaster`。Workspace 目录通过 `--root` 传入。
 7. 运行 `create --workspace-members` 或 `add --workspace-members` 核对请求，以「创建项目」为标题向用户展示完整汇总、Workspace 路径和各成员的实际路径。用户确认后，把命令返回的 Workspace 绝对路径用作 `--root`，沿用其余参数并加 `--apply`。执行后核对根层成员目录、各端实际入口及 `workspace.json` 的登记，并在 `dev` 阶段交由开发人员执行 `verify` 与 `finalize` 建立初始化基线。
 
+追加预览含 `workspaceFiles` 时，在创建确认汇总中展示 Workspace 根规则文件的新增、更新或清理项。
+
 ## 发布与打包表单
 
 - 从 `release.workflow` 读取发布专用流程。在 Workspace 根运行 `form release --root <Workspace>` 或 `form package --root <Workspace>`。构建已指定本地提交时，表单加 `--commit <完整 SHA> --stage release`。用户已指定成员时，每个成员传一个 `--project <ID>`。用户明确选择「全部」时采用全部登记成员。范围未定时，只展示 `projects` 成员多选题，保持无默认选择，收到答复后再读所选成员的表单。仅支持单选的界面在对话中接受一条包含多个编号、名称或 ID 的回复。
