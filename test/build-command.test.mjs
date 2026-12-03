@@ -7,11 +7,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile } from './workspace.mjs';
+import { projectStatePath } from '../scripts/lifecycle-io.mjs';
 
 const capability = 'go-server.local-build';
 const project = 'sample_server';
 
-function fixture(t, includeLocalBuild) {
+function fixture(t, includeLocalBuild, nativePackage = false) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-build-cli-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, 'workspace');
@@ -24,7 +25,10 @@ function fixture(t, includeLocalBuild) {
     assert.equal(result.status, 0, result.stderr || result.error?.message);
     return result.stdout.trim();
   }
-  const cli = (command, ...args) => run(process.execPath, [engineFile, ...engineArgs([command, '--root', root, ...args])], scratch);
+  const cli = (command, ...args) => {
+    const entry = command === 'form' ? [command, args.shift()] : [command];
+    return run(process.execPath, [engineFile, ...engineArgs([...entry, '--root', root, ...args])], scratch);
+  };
   const harness = (...args) => JSON.parse(output(cli(...args)));
   const git = (...args) => output(run('git', args, root));
   fs.writeFileSync(request, JSON.stringify({ projectId: 'sample', nameZh: '构建服务', nameEn: 'Build Service',
@@ -38,11 +42,13 @@ function fixture(t, includeLocalBuild) {
   git('config', '--local', 'tag.gpgsign', 'false');
   git('config', '--local', 'core.hooksPath', path.join(scratch, 'no-hooks'));
   // Use a version probe without third-party Go modules, and compile an actual host executable.
-  fs.writeFileSync(path.join(member, 'scripts/harness-release.mjs'),
-    'import assert from "node:assert/strict";\nassert.equal(process.argv[2], "--version");\nconsole.log("0.1.0");\n');
   const main = path.join(member, 'cmd/server/main.go');
   const source = message => 'package main\nimport "fmt"\nfunc main() { fmt.Println(' + JSON.stringify(message) + ') }\n';
-  fs.writeFileSync(main, source('baseline'));
+  if (!nativePackage) {
+    fs.writeFileSync(path.join(member, 'scripts/harness-release.mjs'),
+      'import assert from "node:assert/strict";\nassert.equal(process.argv[2], "--version");\nconsole.log("0.1.0");\n');
+    fs.writeFileSync(main, source('baseline'));
+  }
   git('add', '--all');
   git('commit', '-m', 'Create local build fixture');
   return { scratch, root, request, cli, harness, git, run, output, main, source };
@@ -91,6 +97,114 @@ test('build --local compiles the uncommitted Go member and collects a runnable d
   assert.equal(git('tag', '--list'), '');
 });
 
+test('packages a batch from one local commit with release configuration and archives fresh native products', t => {
+  const goos = process.platform === 'win32' ? 'windows' : process.platform;
+  const goarch = process.arch === 'x64' ? 'amd64' : process.arch;
+  if (!/^(darwin|linux|windows)\/(amd64|arm64)$/u.test(goos + '/' + goarch)) return t.skip('unsupported host');
+  const { scratch, root, request, cli, harness, git } = fixture(t, false, true);
+  const second = 'worker_server';
+  const target = goos + '/' + goarch;
+  fs.writeFileSync(request, JSON.stringify({ ...JSON.parse(fs.readFileSync(request)), projectId: 'worker', nameEn: 'Batch worker' }));
+  harness('add', '--workspace-members', '--request', request, '--select', 'go-server.adapter', '--apply');
+  const selected = [project, second];
+  for (const id of selected) {
+    const member = path.join(root, id);
+    const stagesFile = projectStatePath(member, 'stages.json');
+    const stages = JSON.parse(fs.readFileSync(stagesFile));
+    stages.release.e2e = [{ cwd: '.', command: 'node', args: ['verify-build.mjs'] }];
+    fs.writeFileSync(stagesFile, JSON.stringify(stages));
+    fs.writeFileSync(path.join(member, 'verify-build.mjs'), `import fs from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.env.BIFANG_STAGE, 'release');
+const [zip] = JSON.parse(process.env.BIFANG_ARTIFACTS);
+assert.equal(fs.readFileSync(zip).readUInt32LE(0), 0x04034b50);
+`);
+  }
+  git('add', '--all');
+  git('commit', '-m', 'Register checks for the formal local build');
+  const head = git('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(root, 'workspace.json'), 'dirty and invalid workspace manifest');
+  const stale = path.join(root, project, 'dist', `server-${goos}-${goarch}.zip`);
+  fs.mkdirSync(path.dirname(stale), { recursive: true });
+  fs.writeFileSync(stale, 'stale ZIP from another build');
+
+  const flags = ['--commit', head, '--stage', 'release'];
+  const unscoped = harness('form', 'package', ...flags);
+  assert.equal(unscoped.buildSource.sourceHead, head);
+  assert.deepEqual(unscoped.fields.map(field => field.id), ['projects']);
+  assert.deepEqual(unscoped.fields[0].options.map(option => option.value), selected);
+  assert.equal(unscoped.fields[0].multiple, true);
+  assert.ok(!Object.hasOwn(unscoped.fields[0], 'default'));
+  assert.match(unscoped.interaction.instructions, /先等用户选定项目/u);
+  const form = harness('form', 'package', ...flags, '--project', project, '--project', second);
+  assert.equal(form.buildSource.sourceHead, head);
+  assert.equal(form.buildSource.stage, 'release');
+  assert.deepEqual(form.fields, []);
+  assert.deepEqual(form.projects.map(member => member.id), selected);
+  assert.match(form.interaction.instructions, /每轮只展示当前项目/u);
+  for (const { id, result } of form.projects) {
+    const single = harness('form', 'package', ...flags, '--project', id);
+    assert.deepEqual(result.fields, single.fields);
+    assert.deepEqual(result.fields.map(field => field.id), ['targets']);
+    const [targets] = result.fields;
+    assert.equal(targets.multiple, true);
+    assert.equal(targets.minItems, 1);
+    assert.ok(!Object.hasOwn(targets, 'default'));
+    assert.ok(targets.options.some(option => option.capability === 'go-server.package' && option.target === target));
+  }
+  const batch = path.join(scratch, 'build.json');
+  const targets = selected.map(project => ({ project, capability: 'go-server.package', target }));
+  const requestFor = projects => fs.writeFileSync(batch, JSON.stringify({ schemaVersion: 1, projects }));
+  const args = ['build', ...flags, '--request', batch, '--e2e'];
+
+  const alternate = form.projects[0].result.fields[0].options
+    .find(option => option.target.startsWith(goos + '/') && option.target !== target);
+  assert.ok(alternate);
+  const repeatedProject = [...targets, { ...targets[0], target: alternate.target }];
+  requestFor(repeatedProject);
+  const targetPreview = harness(...args);
+  assert.deepEqual(targetPreview.projects.map(({ project, route }) => ({ project, capability: route.capability, target: route.target })),
+    repeatedProject);
+  assert.equal(new Set(targetPreview.projects.map(row => row.route.collectionDirectory)).size, repeatedProject.length);
+  assert.ok(!fs.existsSync(path.join(root, 'release/artifacts')));
+  requestFor([...targets, targets[0]]);
+  rejected(cli(...args), /重复/u);
+
+  requestFor(targets);
+  const preview = harness(...args);
+  assert.equal(preview.stage, 'release');
+  assert.equal(preview.source, 'commit');
+  assert.equal(preview.sourceHead, head);
+  assert.deepEqual(preview.projects.map(member => member.project), selected);
+  assert.ok(preview.projects.every(member => member.route.target === target && /<源码快照>/u.test(member.route.cwd)));
+  assert.ok(preview.projects.every(member => member.route.collectionDirectory.includes(path.join('release', head))));
+  assert.equal(harness(...args).sha256, preview.sha256);
+  const single = ['build', ...flags, '--project', project, '--local', 'go-server.package', '--target', target];
+  assert.equal(harness(...single).projects[0].project, project);
+  rejected(cli(...single, '--apply', preview.sha256), /摘要/u);
+  requestFor(targets.slice().reverse());
+  rejected(cli(...args, '--apply', preview.sha256), /摘要/u);
+  requestFor(targets);
+
+  const built = harness(...args, '--apply', preview.sha256);
+  assert.equal(built.status, 'build-completed');
+  assert.equal(built.artifacts.length, 2);
+  for (const [index, { manifest: file }] of built.projects.entries()) {
+    const manifest = JSON.parse(fs.readFileSync(file));
+    assert.equal(manifest.project, selected[index]);
+    assert.equal(manifest.stage, 'release');
+    assert.equal(manifest.sourceHead, head);
+    assert.equal(manifest.target, target);
+    assert.equal(manifest.verification.e2e.status, 'passed');
+    assert.equal(manifest.verification.artifacts.archive.stageConfig, 'matched');
+    assert.equal(manifest.artifacts[0].sha256, createHash('sha256').update(fs.readFileSync(built.artifacts[index])).digest('hex'));
+  }
+  assert.equal(git('rev-parse', 'HEAD'), head);
+  assert.equal(git('tag', '--list'), '');
+  assert.equal(fs.readFileSync(stale, 'utf8'), 'stale ZIP from another build');
+  assert.equal(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'), 'dirty and invalid workspace manifest');
+});
+
 test('build keeps legacy source delivery and explicit package selection separate', t => {
   const { scratch, request, cli, harness, git } = fixture(t, false);
   const scope = ['--project', project];
@@ -132,4 +246,11 @@ test('build keeps legacy source delivery and explicit package selection separate
   assert.equal(delivered.status, 'refs-verified');
   assert.equal(git('--git-dir', remote, 'for-each-ref', '--format=%(refname)'), 'refs/heads/release\nrefs/tags/' + tag);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'release'), git('rev-parse', tag + '^{commit}'));
+
+  const contextFile = path.join(state, 'release-context.json');
+  const context = JSON.parse(fs.readFileSync(contextFile));
+  fs.writeFileSync(contextFile, JSON.stringify({ ...context,
+    after: { action: 'package', capability: 'go-server.package', target: 'linux/amd64' } }));
+  rejected(cli('build', ...scope), /form package/u);
+  rejected(cli('build', ...scope, '--apply', ship.sha256), /form package/u);
 });

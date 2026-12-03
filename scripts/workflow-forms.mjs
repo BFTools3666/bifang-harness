@@ -124,13 +124,17 @@ const interaction = {
 };
 const gateHelp = '在同一个多选问题中列出门禁，请用户一次回答本次启用哪些，也可明确回答「都不启用」。' +
   '已确认的开关直接沿用，只补问尚未确认的选择。把各项的 enabled 分别写入请求，语义审查启用时提供该成员本次源码提交的 evidence，关闭时省略 evidence。';
+const packageTargetInstructions = '按已确认的项目顺序逐个核对构建目标，每轮只展示当前项目的 targets 选项。' +
+  '有多个目标时，让用户多选并等到答复后再处理下一个项目。仅有一个目标时沿用该目标。' +
+  '复用明确对应到该项目的目标选择。选择全部项目时仍逐项目确认多端目标。';
 
 export function describeProjectSelection(stage, workspace, projects) {
   if (!projects.length) throw new Error('Workspace 尚未登记子项目，请用 form add --workspace-members 添加项目');
   return {
     schemaVersion: 1, stage, workspace,
     interaction: { ...interaction, instructions: '用户已点名成员或明确要求全部时，将对应 ID 分别传给 --project。' +
-      '范围未定时将下列所有项目作为同一个多选问题展示；工具只支持单选时允许在对话中回复多个编号或 ID。取得选择后用相同表单继续。' },
+      '范围未定时将下列所有项目作为同一个多选问题展示，工具只支持单选时允许在对话中回复多个编号或 ID。取得选择后用相同表单继续。' +
+      (stage === 'package' ? '先等用户选定项目，再读取所选项目的打包目标。' : '') },
     fields: [{ id: 'projects', label: stage === 'release' ? '本次要发布哪些项目？' : '本次要构建哪些项目？',
       type: 'list', required: true, multiple: true, minItems: 1, cliOption: '--project',
       options: projects.map(({ id, name, purpose, directory }) => ({ value: id, label: name, description: purpose, directory })) }],
@@ -138,6 +142,11 @@ export function describeProjectSelection(stage, workspace, projects) {
 }
 
 export function describeBatchForm(stage, workspace, projects) {
+  if (stage === 'package') {
+    return { schemaVersion: 1, stage, workspace, fields: [], projects,
+      interaction: { ...interaction, instructions: interaction.instructions + ' ' + packageTargetInstructions +
+        '从 projects 各成员的 result.fields 读取目标问题。沿用已确认的共用来源、阶段和制品 E2E。' } };
+  }
   const options = new Map();
   const members = projects.map(project => {
     const { result } = project;
@@ -151,15 +160,25 @@ export function describeBatchForm(stage, workspace, projects) {
     schemaVersion: 1, stage, workspace,
     interaction: { ...interaction, instructions: interaction.instructions + ' 本次范围为 projects 所列成员。' +
       '本批通用选择只回答一次，沿用已确认的阶段和门禁。' +
-      (stage === 'release' ? '逐成员核对发布提交、版本、标签和检查证据。将同一份门禁开关填入每个适用成员的 inheritedFields，对每个成员分别生成请求和预览。'
-        : '逐成员核对版本、打包目标、产物和证据。') },
+      '逐成员核对发布提交、版本、标签和检查证据。将同一份门禁开关填入每个适用成员的 inheritedFields，对每个成员分别生成请求和预览。' },
     fields: options.size ? [{ id: 'gates', label: '本次所选项目统一启用哪些发布门禁？', type: 'list',
       required: true, multiple: true, minItems: 0, options: [...options.values()], help: gateHelp }] : [],
     projects: members,
   };
 }
 
-export async function describeForm(stage, plan, { phase, root, workspaceRoot, members, catalog, catalogFor, backend } = {}) {
+function packageTargetFields(forms, member) {
+  const options = forms.flatMap(form => shipTargets(form).map(({ value: target, label, guidance }) => ({
+    value: form.capability + ':' + target, label, capability: form.capability, target, description: guidance,
+  })));
+  if (!options.length) return [];
+  const label = member ? member.name + '（' + member.id + '）' : '此项目';
+  return [{ id: 'targets', label: label + '本次要构建哪些端？', type: 'list', required: true, multiple: true,
+    minItems: 1, options, ...(options.length === 1 && { derived: true, default: [options[0].value] }),
+    help: '可多选，保留每个所选项的 capability 与 target。核对目标要求的宿主与架构。' }];
+}
+
+export async function describeForm(stage, plan, { phase, root, workspaceRoot, members, catalog, catalogFor, backend, buildSource } = {}) {
   const header = {
     schemaVersion: 1,
     stage,
@@ -191,20 +210,26 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
   if (workspaceBackend) {
     header.interaction.instructions += ' 同一 Workspace 同一阶段的服务地址直接沿用已提交的共用配置。' +
       (stage === 'release' ? '发布检查确认必须新增或更换地址时，使用 fixed 分支更新配置并提 PR，用户合并后重新发布。'
-        : '打包读取已发布标签中的配置。');
+        : buildSource ? '打包读取选定提交中的配置。' : '打包读取选定源码中的配置。');
   }
   if (stage === 'package') {
     const forms = (await Promise.all(plan.steps.filter(step => step.packageForm)
       .map(async step => ({ capability: step.id, ...await projectPackageForm(step, plan, root) }))))
       .filter(form => form.targets.length);
-    const localBuilds = plan.steps.filter(step => step.hooks.build)
+    const fields = packageTargetFields(forms, workspace?.member);
+    const localBuilds = plan.steps.filter(step => !buildSource && step.hooks.build)
       .map(({ id, title }) => ({ capability: id, title, stage: 'dev' }));
+    header.interaction.instructions += ' ' + packageTargetInstructions;
     if (localBuilds.length) header.interaction.instructions += ' 使用当前源码编译开发制品时，从 localBuilds 选择能力并运行 build --local <能力 ID>。';
-    header.interaction.instructions += ' 用户要求发布制品时，核对所选成员、标签、渠道和端侧目标。' +
-      '用 build --tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> 预览并按摘要执行构建，从 artifacts 和 manifest 取得最终制品与清单。' +
+    header.interaction.instructions += (buildSource
+      ? ' 本批共用已选提交和 release 阶段。用 build --commit <SHA> --stage release 配合 --local <能力 ID> --target <目标> 或批量 --request 预览。批量请求中每个确认的目标占一行。'
+      : ' 从已发布标签打包时，按已确认的项目和目标逐一用 build --tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> 预览。' +
+        '本地提交用 form package --commit <SHA> --stage release 读取该提交中的目标。') +
+      '按摘要执行构建，从 artifacts 和 manifest 取得最终制品与清单。' +
       '旧版能力的可构建目标仍标为 project 时，先预览 upgrade 并经确认后升级。仅供运行验证的目标按其指南验收。';
-    if (!forms.length) header.interaction.instructions += ' 此成员未登记可选打包目标，请报告受阻的成员和缺少的受管目标。';
-    return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), confirmations: packageConfirmations, forms,
+    if (!fields.length) header.interaction.instructions += ' 此成员没有可选打包目标，请报告受阻的成员和缺少的受管目标。';
+    return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), ...(buildSource ? { buildSource } : {}),
+      fields, confirmations: packageConfirmations, forms,
       ...(localBuilds.length ? { localBuilds } : {}) };
   }
   const { describeReleaseFields } = await loadReleaseComponent(catalog, 'scripts/release-forms.mjs');

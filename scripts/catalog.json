@@ -154,7 +154,7 @@
           "id": "ui.visual-design",
           "title": "跨平台视觉与交互设计",
           "phase": "prepare",
-          "keywords": ["Taste Skill", "taste-skill", "design-taste-frontend", "原生 GUI", "视觉设计", "交互原型"],
+          "keywords": ["Taste Skill", "taste-skill", "design-taste-frontend", "frontend-design-direction", "原生 GUI", "视觉设计", "交互原型"],
           "skill": ".agents/skills/bifang-ui-visual-design/SKILL.md",
           "requires": ["ui.foundation"]
         },

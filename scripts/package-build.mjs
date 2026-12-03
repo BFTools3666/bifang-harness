@@ -5,15 +5,36 @@ import { pathToFileURL } from 'node:url';
 import { artifactStamp, collectBuild, collectionDirectory } from './build-artifacts.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
 import { cargoBuildResource, spawnStage } from './stage-runner.mjs';
-import { ordinaryPath } from './lifecycle-io.mjs';
+import { ordinaryPath, relativeInside, sha256 } from './lifecycle-io.mjs';
 import { parentWorkspace } from './workspace-layout.mjs';
 
 export async function loadArtifactCollector(catalog, capability, action = 'ship') {
-  const { collectArtifacts } = await import(pathToFileURL(catalog.capabilities.get(capability).hooks[action]).href);
+  const { collectArtifacts } = await deliveryModule(catalog, capability, action);
   if (collectArtifacts !== undefined && typeof collectArtifacts !== 'function') {
     throw new Error(capability + ' 的 collectArtifacts 应为函数');
   }
   return collectArtifacts;
+}
+
+function deliveryModule(catalog, capability, action) {
+  return import(pathToFileURL(catalog.capabilities.get(capability).hooks[action]).href);
+}
+
+export function workspaceBuildInputs(root, route) {
+  if (route.workspaceInputs === undefined) return [];
+  const workspace = parentWorkspace(root);
+  const paths = route.workspaceInputs;
+  if (!workspace?.member || !Array.isArray(paths) || new Set(paths).size !== paths.length || paths.some(file =>
+    typeof file !== 'string' || file.split('/').some(part => !part || part === '.' || part === '..' || /[\\:\u0000-\u001f]/u.test(part)))) {
+    throw new Error('打包的 workspaceInputs 必须为已登记 Workspace 的根级相对文件路径');
+  }
+  return paths.map(relative => {
+    const file = ordinaryPath(workspace.root, relative);
+    if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`${workspace.member.id} / ${route.target} 的构建源码缺少 Workspace 输入：${relative}`);
+    }
+    return { path: relative, sha256: sha256(fs.readFileSync(file)) };
+  });
 }
 
 function sourcePaths(paths, route) {
@@ -23,18 +44,33 @@ function sourcePaths(paths, route) {
   return paths.map(file => path.resolve(route.cwd, file));
 }
 
-export async function buildPackage({ catalog, root, route, identity, action = 'ship', verify, cargoConfigFile }) {
+export async function buildPackage({ catalog, root, route, identity, action = 'ship', verify, cargoConfigFile,
+  destination, beforeBuild, snapshot }) {
   const { capability, target } = route;
   const { stage, version } = identity;
   const collect = await loadArtifactCollector(catalog, capability, action);
+  const { verifyArtifacts } = await deliveryModule(catalog, capability, action);
+  if (verifyArtifacts !== undefined && typeof verifyArtifacts !== 'function') {
+    throw new Error(capability + ' 的 verifyArtifacts 应为函数');
+  }
   const artifact = route.artifact ?? route.output;
   const declared = sourcePaths(route.artifacts ?? (artifact === undefined ? [] : [artifact]), route);
   const before = new Map(declared.map(file => [file, artifactStamp(file)]));
-  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'bifang-build-'));
+  if (snapshot && [...before.values()].some(stamp => stamp !== null)) {
+    throw new Error('选定提交包含固定路径的已有产物，请使用本次独立输出目录：' + capability);
+  }
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-build-'));
   let completed;
   let failure;
   try {
-    const env = {};
+    const inputs = workspaceBuildInputs(root, route);
+    if (identity.workspaceInputs && JSON.stringify(inputs) !== JSON.stringify(identity.workspaceInputs)) {
+      throw new Error('Workspace 构建输入与预览不一致：' + capability);
+    }
+    const env = {
+      ...(identity.sourceHead ? { BIFANG_SOURCE_HEAD: identity.sourceHead } : {}),
+      ...(inputs.length ? { BIFANG_WORKSPACE_INPUTS: JSON.stringify(inputs.map(input => input.path)) } : {}),
+    };
     if (route.notesInputs) {
       const { loadDocument, renderDocument } = await loadReleaseComponent(catalog, 'scripts/release-notes.mjs');
       const notes = loadDocument(ordinaryPath(root, 'release-notes.json'));
@@ -55,27 +91,48 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
     }
     const rust = catalog.capabilities.get('rust.core');
     const cargoConfigCandidate = rust && path.join(path.dirname(rust.skill), cargoBuildResource);
-    const result = spawnStage({ ...route, args }, route.cwd, stage, env, {
+    const options = {
       projectRoot: root, cargoConfigFile, cargoConfigCandidate,
       timeout: 30 * 60_000, maxBuffer: 24 * 1024 * 1024, encoding: 'utf8',
-    });
+    };
+    if (route.prepare) {
+      const result = spawnStage(route.prepare, route.prepare.cwd ?? route.cwd, stage, env, options);
+      if (result.error || result.status !== 0) {
+        throw new Error('准备打包依赖失败：' + (result.error?.message ?? (result.stderr || result.stdout || '').slice(-6000)));
+      }
+    }
+    await beforeBuild?.();
+    if (JSON.stringify(workspaceBuildInputs(root, route)) !== JSON.stringify(inputs)) {
+      throw new Error('准备打包时改变了 Workspace 构建输入：' + capability);
+    }
+    const result = spawnStage({ ...route, args }, route.cwd, stage, env, options);
     if (result.error || result.status !== 0) {
       throw new Error('能力包打包失败：' + (result.error?.message ?? (result.stderr || result.stdout || '').slice(-6000)));
     }
     const { stdout, stderr } = result;
     const sources = collect ? sourcePaths(await collect({ route, stdout, stderr, buildOutput }), route) : declared;
+    const buildRoots = [snapshot, scratch];
+    if (snapshot && collect && route.artifactRoot) buildRoots.push(fs.realpathSync(route.artifactRoot));
     for (const file of sources) {
+      const actual = fs.realpathSync(file);
+      if (snapshot && !buildRoots.some(directory => relativeInside(directory, actual))) {
+        throw new Error('本次制品位于构建源码和临时输出目录之外：' + file);
+      }
       if (before.has(file) && before.get(file) !== null && before.get(file) === artifactStamp(file)) {
         throw new Error('构建未更新已存在的制品：' + file);
       }
     }
-    const directory = collectionDirectory(root, capability, target, stage, version ?? 'working-tree');
+    const directory = collectionDirectory(root, capability, target, stage, identity.sourceHead ?? version ?? 'working-tree', destination);
     if (directory !== route.collectionDirectory) throw new Error('制品归档目录已改变，请重新预览');
     const { artifactPurpose, releaseCandidate, signingStatus } = route;
-    const delivery = await collectBuild({ directory, sources, verify, identity: {
-      project: parentWorkspace(root)?.member?.id ?? path.basename(root),
+    const delivery = await collectBuild({ directory, sources, async verify(artifacts) {
+      const verification = await verify(artifacts);
+      const evidence = verifyArtifacts && await verifyArtifacts({ root, route, identity, artifacts });
+      return { ...verification, ...(evidence ? { artifacts: evidence } : {}) };
+    }, identity: {
+      project: destination?.project ?? parentWorkspace(root)?.member?.id ?? path.basename(root),
       ...identity, capability, target, host: { platform: process.platform, arch: process.arch },
-      artifactPurpose, releaseCandidate, signingStatus,
+      artifactPurpose, releaseCandidate, signingStatus: identity.source === 'commit' ? 'unrecorded' : signingStatus,
     } });
     completed = { ...delivery, output: (stdout + stderr).trim().slice(-8000) };
   } catch (error) {

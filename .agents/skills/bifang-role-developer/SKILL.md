@@ -16,6 +16,7 @@ description: 以开发人员角色按已确认的 Plan、原型和接口合同�
 - **核心职责**：
   1. 从 Workspace 的 `workspace.json` 核对本轮成员范围；跨项目变更重复传入 `--project`，共享库 `framework/` 变更同时纳入受影响的消费方。
   2. 按需加载对应成员的 Skill 和前置标准（跨宿主 Rust 与 React 使用对应共用包，专项能力见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)）。
+     涉及数据库迁移时，先查工程门禁及其条款和已有的授权资源，向测试人员交接实际待执行的迁移与 SQL、目标方言和库版本。自行选定的本机或远程演练方案标为可替换。生产执行使用目标项目的入口，并核对适用门禁及覆盖本次目标实例和迁移的授权。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移)
   3. 根据用户意图确定分支类别，新需求用 `feature`、Bug 修复用 `fixed`、重构用 `reconstructor`。需要建分支时先运行 `branch start`，已有对应分支时直接复用。每轮首次修改源码前须在相应仓库通过 `branch sync`，接手或续做时也要重新同步。远端不可达、非空远端缺少主线或无法安全合并时，先处理同步问题，再继续编码。尚未配置远端或确认远端为空时，仅可继续首次初始化。新建或 `upgrade --adopt` 后核对 `verification`、运行 `verify` 并在 `dev` 阶段通过 `finalize` 建立初始化基线。
   4. 按 `workflow.stages` 在 `dev` 记录延后验证项。用户说「提交」时，在工作分支暂存并提交本轮变更，已有本轮提交时沿用。随后直接执行 `push`，通过检查后推送工作分支并创建或更新面向远端主分支的 PR。明确要求「仅本地提交」时，交付本地提交后结束。非空远端的 `main` 和 `master` 通过 PR 合入代码。根据与目标分支的完整差异填写 `--pr-title` 和 `--pr-body`。标题概括需求，正文写明行为变化、涉及范围和已执行的验证。交付已核对的提交 SHA 和 PR 链接。检查或推送受阻时，保留本地提交并说明实际进度。
   5. 沿用本次选择的成员和门禁答案，调用内置 `release.workflow`。以远端最新 `main` 或 `master` 的提交为准，检查通过后同步所选 `test`、`beta` 或 `release` 的本地及远端分支和标签。交付时报告各成员的提交、渠道、标签与检查结果。只有用户明确要求打包时才交接运维。

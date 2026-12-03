@@ -5,10 +5,10 @@ import { spawnSync } from 'node:child_process';
 import { digest, jsonBytes, ordinaryPath, relativeInside } from './lifecycle-io.mjs';
 import { parentWorkspace } from './workspace-layout.mjs';
 
-export function collectionDirectory(root, capability, target, stage, version) {
-  const workspace = parentWorkspace(root);
-  const project = workspace?.member?.id ?? path.basename(root);
-  const scope = workspace?.member ? workspace.root : root;
+export function collectionDirectory(root, capability, target, stage, version, destination) {
+  const workspace = destination ? null : parentWorkspace(root);
+  const project = destination?.project ?? workspace?.member?.id ?? path.basename(root);
+  const scope = destination?.root ?? (workspace?.member ? workspace.root : root);
   // Only target IDs can contain slashes (for example linux/arm64).
   const parts = [project, stage, version, capability, ...target.split('/')];
   if (parts.some(part => !part || part === '.' || part === '..' || /[/\\\0]/u.test(part))) {
@@ -120,8 +120,10 @@ export async function collectBuild({ directory, sources, identity, verify }) {
     }
     await checkCopies();
     const verification = await verify(copies);
-    if (verification.e2e?.status === 'passed') await checkCopies();
-    const manifest = { schemaVersion: 1, ...identity, artifacts: records, verification };
+    if (verification.artifacts || verification.e2e?.status === 'passed') await checkCopies();
+    const finalSigning = verification.artifacts?.signing?.status;
+    const manifest = { schemaVersion: 1, ...identity, ...(finalSigning ? { signingStatus: finalSigning } : {}),
+      artifacts: records, verification };
     fs.writeFileSync(path.join(pending, 'manifest.json'), jsonBytes(manifest), { flag: 'wx' });
     fs.renameSync(pending, final);
     return { artifacts: records.map(record => path.join(final, record.path)),

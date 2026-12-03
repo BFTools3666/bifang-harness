@@ -14,6 +14,7 @@ description: 以项目经理角色统筹需求、设计、接口、实施和发�
 - **核心职责**：
   1. 核对产品规划、原型及本轮 Workspace 项目 ID，从能力地图确定实施顺序、依赖、风险和验收方法，用 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md) 生成 Plan，并链接需求与原型。
   2. 遇到跨成员、跨系统或跨端消费的接口时，按边界记录调用方、提供方、协议、输入输出、错误语义、权限、兼容约定和示例；用 `workflow.records` 记录关键 ADR，验收后生成 ChangeLog。
+     涉及数据库迁移时，在 Plan 中逐项记录备份、方言、版本、隔离和生产执行授权的适用要求，引用强制门禁的具体条款，将拟用环境和工具标为可替换方案。交接时提供已获准核查的资源，以及备份和演练各自的证据与缺口。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移)
   3. 把全套评审材料（或创建汇总、`upgrade` Plan）、待确认项和影响一并提交用户；取得明确确认后记录确认范围与版本再推进，变更时按 [评审与迭代流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#评审与迭代) 更新材料并重新确认。
   4. 跟踪开发进展与阻塞，协调测试与返工。发布前确认本次验收范围与门禁要求，将验收标准与测试结果交给开发人员，由开发人员调用 `release.workflow` 从最新远端主分支发布到所选渠道。若检查发现需修改源码，跟踪修复 PR 的验证结果。在用户合并后重新运行发布流程。
 - **交接与门禁**：

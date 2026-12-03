@@ -167,9 +167,9 @@ test('executes a route with private output and rejects stale declared products f
     '  return [buildOutput + "/payload"]; };\n');
   const fixedHook = write('fixed.mjs', 'export {};');
   const catalog = { capabilities: new Map() };
-  const run = (hook, options) => {
+  const run = (hook, options, input = {}) => {
     catalog.capabilities.set(capability, { hooks: { ship: hook } });
-    return buildPackage({ catalog, root, identity, route: { ...route, ...options },
+    return buildPackage({ catalog, root, identity, ...input, route: { ...route, ...options },
       verify: ([copy]) => {
         assert.match(fs.readFileSync(copy, 'utf8'), /^built$/u);
         return passed;
@@ -182,6 +182,13 @@ test('executes a route with private output and rejects stale declared products f
   const generated = await run(dynamicHook, { args: [script, '{buildOutput}'], buildOutputEnv: 'BIFANG_BUILD_OUTPUT' });
   assert.equal(fs.readFileSync(generated.artifacts[0], 'utf8'), 'built');
   assert.ok(!fs.existsSync(path.dirname(manifest(generated).artifacts[0].source)));
+  const sourceHead = 'ab'.repeat(20);
+  const fromCommit = await run(dynamicHook, { args: [script, '{buildOutput}'], buildOutputEnv: 'BIFANG_BUILD_OUTPUT',
+    collectionDirectory: collectionDirectory(root, capability, 'web', 'release', sourceHead) }, {
+    snapshot: root, identity: { source: 'commit', sourceHead, stage: 'release', version: '1.0.0' },
+  });
+  assert.equal(manifest(fromCommit).sourceHead, sourceHead);
+  assert.equal(fs.readFileSync(fromCommit.artifacts[0], 'utf8'), 'built');
   write('stale.txt', 'old');
   await assert.rejects(run(fixedHook, { args: ['-e', ''], artifact: 'stale.txt' }), /未更新/u);
   assert.equal(fs.readdirSync(route.collectionDirectory).length, 1);

@@ -551,8 +551,8 @@ test('A legacy Workspace with Han in its path can still verify existing members'
 
 test('Workspace release and package forms select members and share one release gate answer', t => {
   const { scratch, root, manifest, harness, cli } = fixture(t);
-  const args = workspaceMemberInputs(scratch, ['macos', 'server', 'web'],
-    ['nsh.desktop', 'go-server.adapter', 'react-web.adapter'], { purpose: undefined });
+  const args = workspaceMemberInputs(scratch, ['macos', 'ios', 'android', 'server', 'web'],
+    ['nsh.desktop', 'nsh.mobile', 'nsh.tui', 'go-server.adapter', 'react-web.adapter'], { purpose: undefined });
   harness('create', '--root', root, ...args, '--apply');
   const members = manifest().projects;
   const ids = ['member_suite_web', 'member_suite_nsh'];
@@ -597,6 +597,8 @@ test('Workspace release and package forms select members and share one release g
       assert.deepEqual(gates.options.map(option => option.value), ['e2e', 'semanticReview']);
     } else {
       assert.deepEqual(group.fields, []);
+      assert.match(unscoped.interaction.instructions, /先等用户选定项目/u);
+      assert.match(group.interaction.instructions, /每轮只展示当前项目/u);
     }
     for (const { id, root: memberRoot, result } of group.projects) {
       assert.equal(memberRoot, path.join(root, id));
@@ -604,8 +606,26 @@ test('Workspace release and package forms select members and share one release g
       assert.ok(!Object.hasOwn(single, 'projects'));
       if (stage === 'package') {
         assert.deepEqual(result.forms, single.forms);
-        assert.deepEqual(result.forms.flatMap(form => form.targets.map(target => target.value)),
-          [id === 'member_suite_web' ? 'web' : 'macos']);
+        assert.deepEqual(result.fields, single.fields);
+        assert.deepEqual(result.fields.map(field => field.id), ['targets']);
+        const [targets] = result.fields;
+        const web = id === 'member_suite_web';
+        const capability = web ? 'react-web.build' : 'nsh.package';
+        const expected = web ? ['web'] : ['macos', 'android', 'ios-simulator', 'ios'];
+        assert.equal(targets.type, 'list');
+        assert.equal(targets.required, true);
+        assert.equal(targets.multiple, true);
+        assert.equal(targets.minItems, 1);
+        assert.deepEqual(targets.options.map(({ value, capability, target }) => ({ value, capability, target })),
+          expected.map(target => ({ value: capability + ':' + target, capability, target })));
+        assert.ok(targets.options.every(option => option.label));
+        if (web) {
+          assert.equal(targets.derived, true);
+          assert.deepEqual(targets.default, ['react-web.build:web']);
+        } else {
+          assert.ok(!targets.derived && !Object.hasOwn(targets, 'default'));
+          assert.ok(result.forms[0].targets.some(target => target.value === 'tui' && target.workflow === 'project'));
+        }
       } else {
         assert.deepEqual(result.fields, single.fields.filter(field => field.id !== 'gates'));
         assert.equal(result.packageTargets, undefined);

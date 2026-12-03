@@ -7,6 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/catalog.mjs';
+import { projectStatePath } from '../scripts/lifecycle-io.mjs';
 import { engineArgs, engineFile as engine, packRoot, resource, testCatalog } from './workspace.mjs';
 import { requireShipTarget } from '../scripts/workflow-forms.mjs';
 import { acceptsWorkspaceBackend, describeAdapterCreationForm } from '../scripts/shared-creation-fields.mjs';
@@ -17,6 +18,8 @@ const harnessRoot = path.dirname(path.dirname(engine));
 const workspace = fileURLToPath(new URL('../../', import.meta.url));
 const tauriProfile = resource('tauri.adapter', 'scripts/tauri_profile_from_plan.mjs');
 const roleIds = ['product-manager', 'designer', 'project-manager', 'developer', 'tester', 'operations'];
+const designerReference = 'references/frontend-design-direction';
+const designerReferenceFiles = ['SKILL.md', 'LICENSE', 'README.md', 'package.json', 'scripts/check-evidence.js'];
 
 function temporary(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bifang-harness-test-'));
@@ -111,18 +114,77 @@ test('Rust writing is shared while reviews and migration load on demand', () => 
   assert.match(port.steps.at(-1).content, /共享 Cargo 目标目录/u);
 });
 
-test('designer can find Taste Skill offline and combine it with native platform guidance', t => {
+test('designer can find ECC and Taste Skill offline and combine them with native platform guidance', t => {
   const cold = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
-  const search = harness('discover', '--pack', 'ui', '--query', 'taste-skill', ...cold);
-  assert.deepEqual(search.matches.map(item => item.id), ['ui.visual-design']);
+  for (const query of ['frontend-design-direction', 'taste-skill']) {
+    const search = harness('discover', '--pack', 'ui', '--query', query, ...cold);
+    assert.deepEqual(search.matches.map(item => item.id), ['ui.visual-design']);
+  }
+  const { role, steps } = harness('load', '--role', 'designer', ...cold);
+  assert.deepEqual(steps, []);
+  const reference = path.join(path.dirname(role.skill), designerReference);
+  for (const file of ['SKILL.md', 'scripts/check-evidence.js']) {
+    assert.ok(role.resources.some(item => item.file === path.join(reference, file)), file);
+  }
   const designer = harness('load', '--role', 'designer', '--select', 'ui.visual-design', ...cold);
   assert.deepEqual(ids(designer), ['ui.foundation', 'ui.visual-design']);
   assert.match(designer.role.content, /load --role designer --select ui\.visual-design/u);
+  assert.ok(designer.steps.at(-1).resources.some(item => item.file === path.join(reference, 'SKILL.md')));
   assert.match(designer.steps.at(-1).content, /Leonxlnx\/taste-skill\/blob\/main\/skills\/taste-skill\/SKILL\.md/u);
   const native = ids(harness('plan', '--role', 'designer', '--select', 'nsh.desktop', '--select', 'ui.visual-design'));
   assert.ok(native.includes('nsh.design') && native.includes('ui.visual-design'));
   assert.ok(!native.some(id => id.startsWith('react.')));
   assert.ok(!ids(harness('plan', '--role', 'designer', '--select', 'go-server.adapter')).includes('ui.visual-design'));
+});
+
+test('a created Web project can load its designer and run the installed ECC evidence check', t => {
+  const scratch = fs.realpathSync(temporary(t));
+  const root = path.join(scratch, 'Designer Workspace');
+  const request = path.join(scratch, 'create.json');
+  const logo = createLogoFixture(scratch);
+  fs.writeFileSync(request, JSON.stringify({ projectId: 'designer_fixture', nameZh: '设计验收', nameEn: 'Designer Fixture',
+    owner: 'Tester', adapterPlatforms: { 'react-web': ['web'] }, ...logo }));
+  const created = JSON.parse(output(engine, ['create', '--root', root, '--workspace-members',
+    '--select', 'react-web.adapter', '--request', request, '--apply'], scratch));
+  assert.equal(created.status, 'created');
+  const [{ id, directory }] = created.projects;
+  const member = path.join(root, directory);
+  const scoped = harness('load', '--root', root, '--project', id, '--role', 'designer');
+  assert.ok(ids(scoped).includes('react-web.adapter'));
+  assert.ok(scoped.role.resources.some(item => item.file.endsWith(path.join(designerReference, 'SKILL.md'))));
+
+  const managed = projectStatePath(member, 'bifang');
+  const designer = 'skills/bifang-role-designer';
+  const installed = path.join(managed, designer, designerReference);
+  const inventory = JSON.parse(fs.readFileSync(path.join(managed, 'inventory.json'), 'utf8'));
+  const installedRole = fs.readFileSync(path.join(managed, designer, 'SKILL.md'), 'utf8');
+  for (const file of designerReferenceFiles) {
+    const relative = designer + '/' + designerReference + '/' + file;
+    assert.ok(inventory.files.some(entry => entry.path === relative), relative);
+    assert.ok(fs.statSync(path.join(installed, file)).isFile(), relative);
+  }
+  assert.ok(installedRole.includes('](./' + designerReference + '/SKILL.md)'));
+  assert.ok(installedRole.includes('](./' + designerReference + '/scripts/check-evidence.js)'));
+  assert.match(fs.readFileSync(path.join(installed, 'README.md'), 'utf8'),
+    /https:\/\/github\.com\/affaan-m\/ECC\/tree\/[a-f0-9]{40}\/skills\/frontend-design-direction/u);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(member, 'package.json'), 'utf8')).type, 'module');
+
+  const reportFile = path.join(scratch, 'evidence.json');
+  const check = path.join(installed, 'scripts/check-evidence.js');
+  const observation = { status: 'pass', evidence: 'checked in the fixture' };
+  const report = {
+    contract: 'Primary action visible on desktop', targetViewports: ['1440x900'],
+    accessibility: observation, responsive: observation,
+    contentStates: Object.fromEntries(['loading', 'empty', 'error', 'partial', 'success', 'permission']
+      .map(state => [state, observation])),
+    renderedEvidence: [{ viewport: '1440x900', artifact: path.relative(scratch, logo.logoMaster), observation: 'sample artifact' }],
+  };
+  fs.writeFileSync(reportFile, JSON.stringify(report));
+  assert.match(output(check, [reportFile], member), /Evidence record complete/u);
+  fs.writeFileSync(reportFile, JSON.stringify({ ...report, targetViewports: ['1440x900', '390x844'] }));
+  const incomplete = invoke(check, [reportFile], member);
+  assert.equal(incomplete.status, 1);
+  assert.match(incomplete.stderr, /missing target viewport 390x844/u);
 });
 
 test('existing React Web selections and focus resolve to shared React capabilities', t => {

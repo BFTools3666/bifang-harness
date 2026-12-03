@@ -70,7 +70,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 ## 共用 UI
 - 共用 UI 包括主题与控件规范、数据网格，以及关于页与赞助页可复用的双语文案和本地品牌素材。适配器按需加载 `ui.foundation` 和 `ui.brand-support`。
-- 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。
+- 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。Web 设计可结合随角色分发的 ECC `frontend-design-direction` 制定设计方向并核对渲染证据。 [ECC Skill 与版本来源](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/references/frontend-design-direction/README.md)
 - Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 - Mantine 列表页模板、列表状态纯函数和契约测试统一由共用 React 包的 `react.list-page` 提供；React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 加载它，并补充各端的路由、数据接线与设计约束。交付时由 Harness 调用所选端的原生打包命令。
 - 独立 Rust CLI 和 stdio MCP 目前暂停加载，[deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) 保留其归档能力包（含清单、说明及已暂停的 Skill 源码），由 `scripts/catalog.json` 的 `disabledPacks` 排除在活动加载之外。
@@ -307,6 +307,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `record <plan\|adr\|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>]` | 按所选成员与事项预览独立的工程记录，加 `--apply` 创建 |
 | `form release --root <项目根或 Workspace> [--project <ID> ...]` | 选择发布成员，读取本轮共用门禁与源码发布字段 |
 | `form package --root <项目根或 Workspace> [--project <ID> ...]` | 选择构建成员，读取每个所选成员的打包目标和核对项 |
+| `form package --root <项目根或 Workspace> --commit <SHA> --stage release [--project <ID> ...]` | 从选定提交读取成员、打包目标和阶段配置 |
 | `version --root <项目根> [--stage test\|beta\|release] [--expect <x.y.z>]` | 读取所选成员在指定发布阶段的实际版本。加 `--next` 查看上一标签、合入的变更类别与建议版本 |
 | `create --workspace-members --root <外部 Workspace 目录> --request <项目.json> --selection <能力.json>` | 核对 Workspace 与各成员的路径和设置。确认后加 `--apply` 创建 Workspace 并登记成员 |
 | `create --empty-workspace --root <外部 Workspace 目录>` | 核对空 Workspace 的路径。确认后加 `--apply` 创建 |
@@ -323,6 +324,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `release --root <项目根> --request <发布.json>` | 读取并复核最新远端主分支以预览发布。应用时运行检查，同步目标渠道分支和标签至本地及远端 |
 | `build --root <项目根> --tag <标签> --stage <阶段> --capability <能力 ID> --target <目标 ID> [--e2e]` | 用户明确要求打包时，从已发布标签构建所选制品。加 `--e2e` 执行已配置的制品 E2E |
 | `build --root <项目根> --local <能力 ID>` | 按已选开发能力构建当前工作树的本机制品 |
+| `build --root <项目根或 Workspace> --commit <SHA> --stage release ...` | 在本机从提交快照打包，逐成员选择已登记的能力与目标 |
 | `ship --root <项目根>` | 按历史标签中记录的交付动作预览和执行 |
 
 `branch start`、`branch clean`、`upgrade`、`release`、`build` 和 `ship` 默认预览，应用时传入 `--apply <sha256>`。普通工作分支 `push` 默认执行。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致。向 Workspace 追加成员只用 `add --workspace-members`。
@@ -501,15 +503,23 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 Monorepo 发布使用 Workspace 根 Git 提交和所选成员的版本与门禁。同一提交包括该成员源码及其引用的共享库。换机器或在 CI 构建时，可直接检出发布标签。按提交 SHA 或发布渠道检出时，确保对应标签已取回且指向当前提交。存量独立仓库按原布局提供成员源码和共享库。
 
+### 数据库迁移证据检查
+
+涉及生产数据库迁移时，按项目规则和本次授权收集证据。用 `node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据JSON文件>` 核对规则出处、目标、备份、演练和执行授权。先查现有授权资源。精确版本或特定地点只有被工程条款明确要求时才作为对应限制。报告分别列出备份与演练状态和缺口，实际变更由项目的部署或迁移入口执行。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移) · [检查请求格式](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/references/database-migration-check.md)
+
 ### 打包指引表单
 
-仅在用户明确要求打包时读取 `form package --root <Workspace或项目根>`。项目选中适配器时自动带入该端打包 Skill 和表单数据。例如，用户指定 Web 和服务端时传入 `--project portal --project api`（使用实际成员 ID），读取各成员的目标和核对项。选择目标后复用已确认的阶段、版本和构建范围，再核对宿主、架构、输出位置和用途。各端提供格式、签名、阶段配置及制品验收要求。源能力地图和下游成员状态目录的 `bifang/SKILLS.md` 都可打开端侧表单数据文件。`load` 也会返回对应能力的 `packageForm`。
+Workspace 构建先用 `form package --root <Workspace>` 确认成员。已给定本地提交时，表单加 `--commit <完整 SHA> --stage release`，从该提交读取成员。用户已指定成员或明确选择「全部」时直接沿用。范围未定时，只展示无默认项的成员多选题，等答复后再读成员表单。独立项目直接用 `form package --root <项目根>`。
+
+按确认的顺序处理成员。例如，用户选择 Web 和服务端时，依次用实际成员 ID `--project portal`、`--project api` 读取表单。只复用用户明确关联到当前成员的目标。该成员有多个适用目标时，在一轮中只展示它的 `fields` 中 `id` 为 `targets` 的多选题，等答复再处理下一成员。唯一适用目标直接采用，缺少适用目标时报告对应成员及阻塞原因。选择全部成员时，仍按各自表单确定目标。表单按项目已启用的打包能力列出目标，按端指南核对所选目标的宿主和架构。交互验证专用目标按端指南验收。
+
+目标确认后，复用已确认的阶段和版本，再核对宿主、架构、输出位置和用途。各端提供格式、签名、阶段配置及制品验收要求。源能力地图和下游成员状态目录的 `bifang/SKILLS.md` 都可打开端侧表单数据文件。`load` 也会返回对应能力的 `packageForm`。
 
 ```sh
 node scripts/harness.mjs load --role operations --root /path/to/workspace --project portal --focus react-web.build
 ```
 
-从已发布标签检出源码，将表单中的打包能力和目标分别传给 `--capability` 和 `--target`。用同一成员的 `build` 预览标签、构建命令和归档位置，再凭摘要执行。用户选定制品 E2E 时加 `--e2e`。Harness 将制品副本的绝对路径数组通过 `BIFANG_ARTIFACTS` 传给 E2E。验收通过后，`build` 返回制品及清单的最终归档位置。
+从已发布标签检出源码，将表单中的打包能力和目标分别传给 `--capability` 和 `--target`。按每个所选成员和目标分别用 `build` 预览标签、构建命令和归档位置，再凭各自的摘要执行。用户选定制品 E2E 时加 `--e2e`。Harness 将制品副本的绝对路径数组通过 `BIFANG_ARTIFACTS` 传给 E2E。验收通过后，`build` 返回制品及清单的最终归档位置。
 
 ```sh
 node scripts/harness.mjs build --root /path/to/workspace --project portal \
@@ -533,9 +543,40 @@ NSH 的 `tui` 用于终端交互验证。若旧项目把上表的可构建目标
 
 历史标签的 Rust 能力尚未包含构建门禁时，Harness 从已同步的 Rust 能力包加载宿主门禁。需要同步时运行 `packs sync --pack rust`，再按原标签打包。
 
+### 从本地 Git 提交构建 Release 制品
+
+用 `form package --commit <完整 SHA> --stage release` 读取所选提交中的成员、阶段配置和目标。单次单目标将所选打包能力传给 `--local`，目标传给 `--target`。独立项目直接指定项目根，Monorepo 从 Workspace 根指定成员。构建进程收到 `BIFANG_STAGE=release` 和 `BIFANG_SOURCE_HEAD`。每个目标使用选定提交的独立源码快照，未提交文件和工作区中的旧产物不参与本轮构建。
+
+```sh
+source_sha=$(git -C /path/to/workspace rev-parse HEAD)
+node scripts/harness.mjs build --root /path/to/workspace --project portal \
+  --commit "$source_sha" --stage release --local react-web.build --target web
+```
+
+Workspace 有多项构建时，用 `--request /path/to/build.json` 批量提供成员、能力及目标。每个不同的 `(project, capability, target)` 组合填写一项，因此同一成员的不同目标可分别列入。所有目标沿用命令指定的同一提交、阶段和 `--e2e` 选择。此处示例使用本机 Apple Silicon 对应的 Go 目标，其他宿主按打包表单选择。
+
+```json
+{
+  "schemaVersion": 1,
+  "projects": [
+    { "project": "portal", "capability": "react-web.build", "target": "web" },
+    { "project": "api", "capability": "go-server.package", "target": "darwin/arm64" }
+  ]
+}
+```
+
+```sh
+node scripts/harness.mjs build --root /path/to/workspace \
+  --commit "$source_sha" --stage release --request /path/to/build.json
+```
+
+在相同命令加 `--apply <sha256>` 执行预览。依赖依据提交中的锁文件准备，单元测试通过后打包。选择 `--e2e` 时，在归档副本上执行成员登记的制品 E2E。用 `projects[].manifest` 读取每项构建的清单。已完成构建的制品会保留，后续目标失败时错误会列出已完成的清单。源码的发布渠道和标签由 `release` 管理。
+
+新版 React Web 能力核对归档站点实际使用的阶段 API 配置。新版 Go 能力校验归档中的目标平台二进制和生产 `config.yaml`，并在 `verification.artifacts.startup` 记录实际运行命令。新版 NSH 能力在编译前校验 `workspace.json` 等根级输入，自定义二次暂存入口应调用受管的复制和核对脚本。锁在旧能力包的成员可通过 `upgrade` 更新相关合同。
+
 ### 构建本机 Go 开发制品
 
-已启用可选能力 `go-server.local-build` 的 Go 成员还可从当前工作树构建本机可执行文件。使用 `--local` 时直接预览和构建当前源码，无需发布记录或产品版本。归档目录中阶段为 `dev`、版本位置为 `working-tree`，开发制品清单省略 `tag` 和 `releaseHead`。该命令跳过发布门禁。
+用户要求当前工作树的本机开发制品时，先确认成员，再从该成员表单的 `localBuilds` 读取已启用的 `go-server.local-build` 能力。用 `--local` 预览和构建当前源码，无需发布记录或产品版本。归档目录中阶段为 `dev`、版本位置为 `working-tree`，开发制品清单省略 `tag` 和 `releaseHead`。该命令跳过发布门禁。
 
 ```sh
 node scripts/harness.mjs build --local go-server.local-build --root /path/to/workspace --project api
@@ -550,6 +591,8 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 - `manifest.json` 记录发布身份、验证结果，以及每项制品的原始路径、归档相对路径、类型、字节数与 SHA-256。单文件采用文件摘要，目录采用包含文件内容和相对路径的树摘要。
 
 `build --apply` 在构建成功后收集制品。发布打包时，Harness 对副本执行已选制品 E2E。命令成功时返回 `artifacts`（最终制品的绝对路径数组）和 `manifest`（清单路径）。交付时使用这两个字段定位本轮结果。
+
+从提交构建时，制品归档到 `release/artifacts/<成员>/release/<完整 SHA>/<能力>/<目标>/`。清单同时记录 `source: "commit"`、`sourceHead`、产品版本、平台目标和实际验收状态。能力提供验签证据时，清单的签名状态来自归档副本。
 
 ## 登记能力包
 
@@ -581,6 +624,10 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 创建表单可用 `requirePlatformsFor` 登记必须各选一个适用平台的目标，Harness 在核对创建请求时校验。需要品牌资料的能力通过 `requires: ["ui.brand-support"]` 声明，省略 `brandSupportRoot` 时默认派发内置 `bifang` 预设，不单独询问。
 
 版本来源通过 `hooks.version` 提供。交付能力声明 `hooks.ship` 和相对 Skill 的 `packageForm`。版本与交付 Hook 的 `stage` 参数为当次发布阶段。在 `ship` 路由中声明 `cwd`、`command` 和 `args`。原生工具生成固定路径时，通过 `artifact`、`artifacts` 或既有的 `output` 声明。支持绝对路径或相对 `cwd` 的路径，Harness 会复核已有产物在本次构建中得到更新。需要从输出中识别制品时，可在同一模块导出 `collectArtifacts({ route, stdout, stderr, buildOutput })` 返回本轮实际路径数组。要使用临时输出目录，在路由的 `buildOutputEnv` 指定以 `BIFANG_` 开头的环境变量名，Harness 将本轮目录传给该变量和收集钩子的 `buildOutput`。此时 `args` 中的独立参数 `{buildOutput}` 也会展开为该目录。支持此约定的工具可直接写入每次独立的输出位置。Harness 负责执行命令、复制文件或目录、核对摘要和运行已选制品 E2E。
+
+提交打包时，`ship` 另收到 `source: "commit"` 与 `sourceHead`，并可返回 `prepare: { cwd, command, args }`，仅在应用预览时用于准备依赖。受管 Monorepo 的 `ship` 另收到 `workspaceRoot`。路由可声明 `workspaceInputs`，列出相对该根目录的必需文件。Harness 检查源码中的文件，在 `BIFANG_WORKSPACE_INPUTS` 中传递路径数组。实际创建二次暂存的适配器负责保留相对路径、核对文件字节，并在启动编译前报告缺失输入。
+
+同一 `ship` 模块可导出 `verifyArtifacts({ root, route, identity, artifacts })`。`artifacts` 是待归档副本的绝对路径数组。返回的证据写入 `verification.artifacts`，抛错会中止归档。返回 `signing.status` 时，该状态同步写入清单的 `signingStatus`。
 
 本机开发制品通过能力的 `hooks.build` 登记。模块导出 `build({ root, plan, stage })`，其中 `stage` 为 `dev`，返回含 `target`、`cwd`、`command` 和 `args` 的构建路由。它沿用上面的原生路径、临时输出和 `collectArtifacts` 契约。Harness 在 `build --local <能力 ID>` 预览及应用时读取成员已启用的能力。
 

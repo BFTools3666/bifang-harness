@@ -25,4 +25,6 @@ description: 引导创建项目、追加子项目或准备空 Workspace，确定
 
 把当前 Plan 提交给用户，收到明确确认后用同一组参数加 `--apply <摘要>`。扫描证据或变更清单变化时再提交新版。应用后从回执的 `root` 进入子项目，从 `verification` 核对 Skill、适配器和共享库。基础接入可用 `verify` 检查清单，通过 `upgrade --adopt` 首次接入的成员在核对完成后由 `finalize --root <Workspace> --project <ID>` 建立或纳入初始化基线；接线满足适配器条件后可用 `upgrade --select` 提交启用 Plan。
 
+用户明确指定从本地 Git 提交打包时，用 `form package --root <Workspace> --commit <完整 SHA> --stage release` 从该提交读取成员和目标。同批成员通过 `build --request` 共用选定提交和阶段，逐成员提供打包能力和目标。
+
 命令和请求示例见 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加) 和 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。

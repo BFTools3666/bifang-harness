@@ -7,7 +7,8 @@ import { findCargoTargetOverrides, findPythonUsage, officialCargoGatePaths } fro
 import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { canonicalCapabilityId, orderCapabilities, planSelection, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
-import { buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
+import { buildCommitProjects, buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
+import { commitBuildMembers, commitBuildSource, withCommitBuildSource } from './commit-build-source.mjs';
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
 import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
@@ -25,6 +26,7 @@ import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 import { writeWorkspaceRecord } from './workspace-records.mjs';
 import { inspectWorkspaceBackend, syncWorkspaceBackend } from './workspace-backend.mjs';
 import { renderSelfUpdateReport, runSelfUpdate } from './self-update.mjs';
+import { inspectDatabaseMigration } from './database-migration.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
@@ -45,13 +47,14 @@ const commands = {
   select: { select: multiple, out: string },
   plan: rolePlan,
   load: rolePlan,
-  form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string },
+  form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string, commit: string, stage: string },
   version: { ...workspaceScope, expect: string, stage: string, next: { type: 'boolean' } },
   branch: { ...branchSource, type: string, summary: string, date: string, apply: string },
   validate: { 'check-map': { type: 'boolean' } },
   create: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' }, 'empty-workspace': { type: 'boolean' } },
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
   verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
+  migration: { ...project, request: string },
   test: workspaceScope,
   push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string,
     preview: { type: 'boolean' }, apply: string },
@@ -59,7 +62,7 @@ const commands = {
   upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
   'self-update': { root: multiple, project: multiple, format: string, apply: string, continue: { type: 'boolean' }, recheck: { type: 'boolean' } },
   release: { ...workspaceScope, request: string, apply: string },
-  build: { ...workspaceScope, ...packageSource, local: string, apply: string },
+  build: { ...workspaceScope, ...packageSource, local: string, commit: string, request: string, apply: string },
   ship: { ...workspaceScope, ...packageSource, apply: string },
 };
 const help = `用法
@@ -79,6 +82,7 @@ const help = `用法
   node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
   node scripts/harness.mjs form create [--phase <base|capabilities|details|logo|review>] [--select <id> ...]  # 独立项目
   node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
+  node scripts/harness.mjs form package --root <Workspace或项目根> --commit <SHA> --stage release [--project <ID> ...]
   node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
   node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main|master>] [--apply <摘要>]
   node scripts/harness.mjs branch sync --root <项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main|master>]
@@ -88,6 +92,7 @@ const help = `用法
   node scripts/harness.mjs create --empty-workspace --root <Workspace> [--request <Workspace JSON>] [--apply]
   node scripts/harness.mjs create --root <独立项目根> --request <项目 JSON> --select <能力 ID> ... [--apply]
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
+  node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据 JSON 文件>
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
   node scripts/harness.mjs push --root <项目根> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview | --apply <摘要>]
@@ -95,6 +100,7 @@ const help = `用法
   node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
   node scripts/harness.mjs build --root <项目根或 Workspace> [--project <ID>] [--tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> [--e2e] | --local <能力 ID>] [--apply <摘要>]
+  node scripts/harness.mjs build --root <项目根或 Workspace> --commit <SHA> --stage release [--project <ID> --local <打包能力 ID> --target <目标> | --request <批量 JSON>] [--e2e] [--apply <摘要>]
   node scripts/harness.mjs ship --root <项目根> [--tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> [--e2e]] [--apply <摘要>]
 从 Workspace 根运行发布和打包表单时，省略 --project 可查看成员多选题；已确定范围时为每个成员传入 --project <ID>。
 plan、load、discover、test、verify、packs status/sync 和 Monorepo branch sync、finalize、push 可选择多个成员。
@@ -259,9 +265,10 @@ async function run([command, ...args]) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
-  const stage = ['form', 'record', 'branch'].includes(command) ? args.shift() : undefined;
+  const stage = ['form', 'record', 'branch', 'migration'].includes(command) ? args.shift() : undefined;
   if (command === 'branch' && !['start', 'sync', 'clean'].includes(stage)) throw new Error('branch 请选择 start、sync 或 clean');
   if (command === 'form' && !formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
+  if (command === 'migration' && stage !== 'check') throw new Error('migration 使用只读入口 migration check');
   const branchOptions = { sync: branchSource, clean: { ...workspaceScope, remote: string, apply: string } };
   const { values } = parseArgs({
     args,
@@ -269,6 +276,20 @@ async function run([command, ...args]) {
       'packs-dir': string, 'cache-dir': string },
     allowPositionals: false,
   });
+  if (values['packs-dir'] !== undefined && values['cache-dir'] !== undefined) {
+    throw new Error('--packs-dir 与 --cache-dir 请选择一种');
+  }
+  if (command === 'migration') return json(inspectDatabaseMigration(values.root, values.request));
+  if (command === 'form' && (values.commit !== undefined || values.stage !== undefined)) {
+    if (stage !== 'package' || values.commit === undefined || values.stage !== 'release' ||
+        values.phase || values.select || values.selection || values['workspace-members']) {
+      throw new Error('提交打包表单使用 form package --root <目录> --commit <SHA> --stage release [--project <ID> ...]');
+    }
+    return json(await commitPackageForm(values));
+  }
+  if (command === 'build' && values.commit !== undefined) {
+    return json(await buildCommitProjects({ values, catalogFor: memberCatalogFor(values), cargoConfigFile: currentCargoGate(values) }));
+  }
   if (command === 'create') {
     const hasSelection = values.select !== undefined || values.selection !== undefined;
     if (values['empty-workspace'] && hasSelection) throw new Error('--empty-workspace 不能与 --select 或 --selection 同时使用');
@@ -288,9 +309,6 @@ async function run([command, ...args]) {
   }
   if ((command === 'create' || command === 'add') && !values.root?.trim()) {
     throw new Error('需要 --root <用户提供的保存目录>');
-  }
-  if (values['packs-dir'] !== undefined && values['cache-dir'] !== undefined) {
-    throw new Error('--packs-dir 与 --cache-dir 请选择一种');
   }
   if (command === 'branch' && stage === 'sync') {
     const root = developmentGitRoot(values);
@@ -356,6 +374,30 @@ async function run([command, ...args]) {
 
 function isMonorepoOperation(command, values) {
   return command === 'finalize' || command === 'push' || command === 'verify' && values.snapshot;
+}
+
+async function commitPackageForm(values) {
+  const source = commitBuildSource(values.root, values.commit);
+  const buildSource = { source: 'commit', sourceHead: source.sourceHead, stage: values.stage };
+  const catalogFor = memberCatalogFor(values);
+  return withCommitBuildSource(source, async ({ scope }) => {
+    const workspace = workspaceAt(scope);
+    if (workspace && !values.project) {
+      const selection = describeProjectSelection('package', source.live, workspace.manifest.projects);
+      return { ...selection, buildSource };
+    }
+    const projects = [];
+    for (const member of commitBuildMembers(scope, values.project)) {
+      const installed = readLayer(member.root);
+      if (!installed) throw new Error('该项目缺少受管选择');
+      const catalog = catalogFor(member.root, installed);
+      const plan = planSelection(catalog, installed.selection.selected);
+      const result = await describeForm('package', plan, { root: member.root, catalogFor, buildSource });
+      projects.push({ id: member.id, root: member.directory ? path.join(source.live, member.directory) : source.live, result });
+    }
+    if (projects.length === 1) return { ...projects[0].result, project: projects[0].id };
+    return { ...describeBatchForm('package', source.live, projects), buildSource };
+  });
 }
 
 async function runMonorepoOperation(command, workspace, targets, values) {

@@ -1,6 +1,6 @@
 ---
 name: bifang-ui-visual-design
-description: 为 Web、桌面或移动原生 GUI 制定视觉方向、交互原型或复核方案。将 Taste Skill 的视觉方法用于已选设计系统与平台。
+description: 为 Web、桌面或移动原生 GUI 制定视觉方向、交互原型或复核方案。沿用项目设计规范与 Taste 方法，Web 设计结合 ECC frontend-design-direction。
 ---
 
 # 跨平台视觉与交互设计
@@ -8,5 +8,6 @@ description: 为 Web、桌面或移动原生 GUI 制定视觉方向、交互原�
 从已确认的用户任务、目标设备和现有界面确定视觉重点、信息密度与主次动作。以 `ui.foundation` 和项目平台指南为基座，按本轮目标取用审美方向、图像选择和成品复核方法。上游参考见 [Taste Skill](https://github.com/Leonxlnx/taste-skill/blob/main/skills/taste-skill/SKILL.md)。
 
 - 用现有组件和语义令牌建立层级。为常用路径、等待、空态、出错及恢复准备可查看的原型，结合目标窗口尺寸核对信息密度和文字可读性。
-- 在 Web 上用实际页面或交互原型检查响应式布局、键盘焦点和反馈。在桌面和移动原生 GUI 上用目标平台的控件和交互习惯表达同一设计意图，核对窗口缩放或安全区、主要输入方式、焦点与减少动效设定。
+- 在 Web 上结合 ECC 的设计方法明确产品方向、目标视口和适用的内容状态。用实际页面或交互原型检查响应式布局、键盘焦点和反馈，记录渲染证据。 [ECC frontend-design-direction](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/references/frontend-design-direction/SKILL.md)
+- 在桌面和移动原生 GUI 上用目标平台的控件和交互习惯表达同一设计意图，核对窗口缩放或安全区、主要输入方式、焦点与减少动效设定。
 - 交回可打开的原型、覆盖的任务和状态、项目规范依据，以及需用户确认的设计取舍。复核证据记录实际观察的设备或原型环境。

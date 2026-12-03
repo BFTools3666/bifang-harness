@@ -1,9 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildPackage, loadArtifactCollector } from './package-build.mjs';
+import { buildPackage, loadArtifactCollector, workspaceBuildInputs } from './package-build.mjs';
 import { collectionDirectory } from './build-artifacts.mjs';
-import { readJson } from './catalog.mjs';
-import { digest, hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath, sha256 } from './lifecycle-io.mjs';
+import { assertFields, readJson } from './catalog.mjs';
+import { digest, hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { commitBuildMembers, commitBuildSource, withCommitBuildSource } from './commit-build-source.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { checkProject } from './project-lifecycle.mjs';
 import { releaseGateConfiguration, releaseGateResults, testProjectUnits } from './project-gates.mjs';
@@ -53,7 +54,7 @@ async function projectChecks(root, plan, framework, allowWorkflow = false) {
   return frameworkCoreReports(await checkProject(root, plan, allowWorkflow), framework);
 }
 
-async function resolvePackageRoute(catalog, root, plan, { capability, target, version, stage }) {
+async function resolvePackageRoute(catalog, root, plan, { capability, target, version, stage, sourceHead, destination }) {
   const delivery = catalog.capabilities.get(capability);
   if (!delivery?.hooks.ship) throw new Error('找不到打包能力：' + capability);
   requireShipTarget(delivery, target, plan);
@@ -63,17 +64,20 @@ async function resolvePackageRoute(catalog, root, plan, { capability, target, ve
   if (offered.steps.some(step => step.projectEntry && !existing.has(step.id))) {
     throw new Error('打包能力不匹配当前项目的适配器');
   }
-  const route = await (await hook(delivery, 'ship'))({ root, target, version, stage, plan });
+  const workspaceRoot = monorepoMember(root)?.root;
+  const route = await (await hook(delivery, 'ship'))({ root, target, version, stage, plan, workspaceRoot,
+    ...(sourceHead ? { source: 'commit', sourceHead } : {}) });
+  const sourceLabel = sourceHead ? '选定提交' : '标签';
   if (route.notesInputs || route.requiresReleaseNotes) {
     const { loadDocument, normalizeDisplayVersion } = await loadReleaseComponent(catalog, 'scripts/release-notes.mjs');
     const notesPath = ordinaryPath(root, 'release-notes.json');
-    if (!fs.existsSync(notesPath)) throw new Error('所选打包目标需要标签中已提交的 release-notes.json，请先通过 PR 合入更新日志并重新发布');
+    if (!fs.existsSync(notesPath)) throw new Error('所选打包目标需要' + sourceLabel + '中已提交的 release-notes.json');
     const notes = loadDocument(notesPath);
     if (notes.releases[0].version !== normalizeDisplayVersion(version)) {
-      throw new Error('release-notes.json 的最新版本应与标签源码版本一致：' + version);
+      throw new Error('release-notes.json 的最新版本应与' + sourceLabel + '源码版本一致：' + version);
     }
   }
-  return { route: { ...route, collectionDirectory: collectionDirectory(root, capability, target, stage, version) },
+  return { route: { ...route, collectionDirectory: collectionDirectory(root, capability, target, stage, sourceHead ?? version, destination) },
     skill: delivery.skill, form: delivery.packageForm?.file };
 }
 
@@ -196,7 +200,14 @@ export async function shipRelease(input, { packageOnly = false } = {}) {
 export async function buildProject(input) {
   const { catalog, values, cargoConfigFile } = input;
   const root = projectRoot(values.root);
-  if (values.local === undefined) return shipRelease(input, { packageOnly: true });
+  if (values.commit !== undefined) return buildCommitProjects(input);
+  if (values.request !== undefined) throw new Error('build --request 需要 --commit 和 --stage release');
+  if (values.local === undefined) {
+    if (!packageOptions.some(key => values[key] !== undefined)) {
+      throw new Error('先用 form package 核对本次构建项目和目标。按标签打包需要 --tag、--stage、--capability 和 --target');
+    }
+    return shipRelease(input, { packageOnly: true });
+  }
   if (packageOptions.some(key => values[key] !== undefined)) throw new Error('--local 使用 dev 阶段，仅从当前工作树构建');
 
   const { layer, plan } = releaseProject(catalog, root);
@@ -213,6 +224,136 @@ export async function buildProject(input) {
   if (values.apply !== expected) throw new Error('本地构建预览摘要不匹配');
   const result = await buildPackage({ catalog, root, route, identity, action: 'build', verify: () => ({}), cargoConfigFile });
   return { status: 'build-completed', ...preview, ...result };
+}
+
+function commitPackageSelections(values) {
+  if (values.stage !== 'release' || values.tag !== undefined || values.capability !== undefined) {
+    throw new Error('提交打包需要 --commit 和 --stage release，能力通过 --local 或批量 --request 指定');
+  }
+  if (values.request === undefined) {
+    if (values.project?.length > 1) throw new Error('多个成员的能力与目标请通过 --request 指定');
+    if (!values.local?.trim() || !values.target?.trim()) {
+      throw new Error('先用 form package --commit <SHA> --stage release 核对本次构建项目和目标。提交打包需要 --local <打包能力 ID> 和 --target <目标>');
+    }
+    return [{ project: values.project?.[0], capability: values.local, target: values.target }];
+  }
+  if (values.project || values.local !== undefined || values.target !== undefined) {
+    throw new Error('批量 --request 内须提供完整的成员、打包能力和目标');
+  }
+  const request = readJson(path.resolve(values.request));
+  assertFields(request, ['schemaVersion', 'projects'], '构建请求');
+  if (request.schemaVersion !== 1 || !Array.isArray(request.projects) || !request.projects.length) {
+    throw new Error('构建请求需要 schemaVersion 1 和非空的 projects');
+  }
+  const seen = new Set();
+  for (const entry of request.projects) {
+    assertFields(entry, ['project', 'capability', 'target'], '成员构建请求');
+    const { project, capability, target } = entry;
+    if ([project, capability, target].some(value => typeof value !== 'string' || !value.trim())) {
+      throw new Error('成员构建请求需要 project、capability 和 target');
+    }
+    const key = JSON.stringify([project, capability, target]);
+    if (seen.has(key)) throw new Error('重复的构建目标：' + [project, capability, target].join(' / '));
+    seen.add(key);
+  }
+  return request.projects;
+}
+
+function displaySnapshotRoute(route, snapshot) {
+  if (typeof route === 'string') return route.replaceAll(snapshot, '<源码快照>');
+  if (Array.isArray(route)) return route.map(value => displaySnapshotRoute(value, snapshot));
+  if (route && typeof route === 'object') return Object.fromEntries(Object.entries(route)
+    .map(([key, value]) => [key, displaySnapshotRoute(value, snapshot)]));
+  return route;
+}
+
+export async function buildCommitProjects({ values, catalogFor, cargoConfigFile }) {
+  const targets = commitPackageSelections(values);
+  const source = commitBuildSource(values.root, values.commit);
+  const identity = { source: 'commit', sourceHead: source.sourceHead, stage: values.stage };
+  const gates = { e2e: { enabled: values.e2e === true } };
+  const host = { platform: process.platform, arch: process.arch };
+
+  async function prepare({ snapshot, scope, readCommittedFile }, member, { capability, target }) {
+    const root = member.root;
+    const layer = readLayer(root);
+    const catalog = await catalogFor(root, layer);
+    const { plan } = releaseProject(catalog, root, layer);
+    const workspace = monorepoMember(root);
+    const workspaceRoot = workspace?.root;
+    const destination = { root: workspaceRoot ? path.resolve(source.live, path.relative(scope, workspaceRoot)) : source.live,
+      project: member.id ?? workspace?.member.id ?? path.basename(source.live) };
+    const { version } = await readProjectVersion(root, plan, identity.stage);
+    const resolved = await resolvePackageRoute(catalog, root, plan, { ...identity, capability, target, version, destination });
+    const route = { ...resolved.route, capability, target };
+    if (!route.prepare && route.command === 'pnpm') {
+      let directory = route.cwd;
+      while (relativeInside(snapshot, directory)) {
+        if (fs.lstatSync(path.join(directory, 'pnpm-lock.yaml'), { throwIfNoEntry: false })?.isFile()) {
+          route.prepare = { cwd: directory, command: 'pnpm', args: ['install', '--frozen-lockfile'] };
+          break;
+        }
+        if (directory === snapshot) break;
+        directory = path.dirname(directory);
+      }
+    }
+    for (const cwd of [route.cwd, route.prepare?.cwd ?? route.cwd]) {
+      if (!path.isAbsolute(cwd) || !relativeInside(snapshot, fs.realpathSync(cwd))) {
+        throw new Error('打包命令目录必须位于选定提交的源码快照：' + cwd);
+      }
+    }
+    const inputs = workspaceBuildInputs(root, route);
+    for (const input of inputs) {
+      const original = readCommittedFile(ordinaryPath(workspaceRoot, input.path));
+      if (sha256(original) !== input.sha256) {
+        throw new Error(`${destination.project} / ${target} 的 Workspace 暂存文件与选定提交字节不同：${input.path}`);
+      }
+    }
+    const checks = await projectChecks(root, plan, projectFramework(root));
+    const release = { channel: identity.stage, gates };
+    const config = releaseGateConfiguration(root, checks, release);
+    const adapter = catalog.capabilities.get(capability).hooks.ship;
+    const preview = { project: destination.project, version, inventorySha256: layer.sha256,
+      adapterSha256: sha256(fs.readFileSync(adapter)), workspaceInputs: inputs,
+      route: displaySnapshotRoute({ ...route, skill: resolved.skill, form: resolved.form }, snapshot) };
+    return { catalog, root, route, destination, checks, release, config, preview };
+  }
+
+  const ids = targets[0].project === undefined ? undefined : [...new Set(targets.map(target => target.project))];
+  const projects = await withCommitBuildSource(source, async context => {
+    const members = new Map(commitBuildMembers(context.scope, ids).map(member => [member.id, member]));
+    const projects = [];
+    for (const target of targets) projects.push((await prepare(context, members.get(target.project), target)).preview);
+    return projects;
+  });
+  const preview = { root: source.live, ...identity, host, gates, projects };
+  const expected = digest(preview);
+  if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
+  if (values.apply !== expected) throw new Error('本地提交打包预览摘要不匹配，请重新预览');
+
+  const completed = [];
+  for (const target of targets) {
+    try {
+      const result = await withCommitBuildSource(source, async context => {
+        const [member] = commitBuildMembers(context.scope, target.project === undefined ? undefined : [target.project]);
+        const { catalog, root, route, destination, checks, release, config, preview } = await prepare(context, member, target);
+        if (digest(preview) !== digest(projects[completed.length])) throw new Error('成员打包输入已改变，请重新预览');
+        let unit;
+        return buildPackage({ catalog, root, route, destination, snapshot: context.snapshot, cargoConfigFile,
+          identity: { ...identity, version: preview.version, workspaceInputs: preview.workspaceInputs },
+          beforeBuild() { unit = testProjectUnits(root, checks, config, cargoConfigFile); },
+          verify: artifacts => releaseGateResults(root, config, release, unit, artifacts, cargoConfigFile),
+        });
+      });
+      completed.push({ ...projects[completed.length], ...result });
+    } catch (error) {
+      const earlier = completed.length ? '\n已完成的成员清单：\n' + completed.map(project => project.manifest).join('\n') : '';
+      throw new Error([target.project, target.target].filter(Boolean).join(' / ') + '：' + error.message + earlier, { cause: error });
+    }
+  }
+  return { status: 'build-completed', ...preview, projects: completed,
+    artifacts: completed.flatMap(project => project.artifacts),
+    ...(completed.length === 1 ? { manifest: completed[0].manifest, verification: completed[0].verification } : {}) };
 }
 
 export async function pushProject({ catalog, values, installed, cargoConfigFile }) {

@@ -112,8 +112,11 @@ export function workspaceFiles(manifest, rustInstructions) {
     '发布时一次确认 E2E 和语义审查，本次所选成员共用启用设置。检查发现需改动源码时，从最新远端主分支建 `fixed` 分支，并在改动前同步发布所用主线。' +
     '修复、验证并提交后直接推送及创建 PR。' +
     '交付 PR 后结束本次发布，用户合并后重新运行发布。\n\n' +
-    '仅在用户明确要求打包时，从已发布标签预览 `build --root <Workspace> --project <ID> --tag <标签> --stage <阶段> --capability <能力 ID> --target <目标 ID>`，凭摘要执行 `--apply`。' +
-    '沿用用户指定的成员或「全部」，范围未指定时用 `form package --root <Workspace>` 列出登记成员供一次多选。' +
+    'Workspace 构建先用 `form package --root <Workspace>` 确定成员，已指定本地提交时带上 `--commit <SHA> --stage release`。' +
+    '沿用用户点名的成员或明确选择的「全部」。范围未定时只展示无默认项的成员多选题，收到答复后按选定顺序逐成员读取表单。' +
+    '仅复用已明确关联到当前成员的目标。适用目标有多个时只展示该成员的 `targets` 多选题，收到答复再处理下一成员。唯一适用目标直接采用，缺少适用目标时报告受阻成员。\n\n' +
+    '仅在用户明确要求打包时，从已发布标签按每个选定目标分别预览 `build --root <Workspace> --project <ID> --tag <标签> --stage <阶段> --capability <能力 ID> --target <目标 ID>`，凭摘要执行 `--apply`。' +
+    '用户指定本地提交时，用 `build --root <Workspace> --project <ID> --commit <SHA> --stage release --local <打包能力 ID> --target <目标 ID>` 预览单次单目标。批量用 `--request <批量 JSON>`，每个成员、能力与目标的组合单独填写一项，共用同一提交和阶段。' +
     '使用已启用的 Go 本机开发能力时，加 `--local go-server.local-build` 从当前工作树构建。Harness 将制品收集至根目录 `release/artifacts/`，路径和清单见返回的 `artifacts` 与 `manifest`。\n\n' +
     'Plan、ADR 和 ChangeLog 用 Harness `record` 按事项和项目范围新增。单成员记录按成员 ID 归档，跨成员记录位于同类型的 `_shared/`。' +
     '发布标签保留此前随源码合入的记录。' +

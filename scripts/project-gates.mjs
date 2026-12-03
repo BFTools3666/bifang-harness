@@ -45,7 +45,7 @@ function reviewEvidence(input) {
 
 export function releaseGateConfiguration(root, reports, release) {
   const config = stageConfiguration(root, defaultStageConfiguration(reports));
-  if (release.gates?.semanticReview.enabled && release.gates.semanticReview.evidence.sourceHead !== release.sourceHead) {
+  if (release.gates?.semanticReview?.enabled && release.gates.semanticReview.evidence.sourceHead !== release.sourceHead) {
     throw new Error('语义审查证据未绑定本次发布的源码提交');
   }
   if (release.gates?.e2e.enabled && !config[release.channel]?.length) {
