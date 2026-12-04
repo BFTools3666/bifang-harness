@@ -10,6 +10,7 @@ import { canonicalCapabilityId, orderCapabilities, projectDefaultsFor } from './
 const runGit = promisify(execFile);
 const oid = /^[a-f0-9]{40}$/u;
 const scopesDirectory = '.bifang-pack-scopes';
+const cacheGitConfig = ['-c', 'core.autocrlf=false', ...(process.platform === 'win32' ? ['-c', 'core.longpaths=true'] : [])];
 const gitEnv = { ...process.env, GIT_TERMINAL_PROMPT: '0', GIT_OPTIONAL_LOCKS: '0' };
 // Git commands here address cache repositories, even when Harness is invoked from another Git process.
 for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
@@ -77,7 +78,7 @@ const snapshotDir = (cache, sources) => ordinaryPath(cacheScope(cache)?.root ?? 
 
 function verifyCheckout(directory, source) {
   const cwd = ordinaryPath(directory, packDir(source.id));
-  const gitArgs = ['-C', cwd, '-c', 'core.autocrlf=false'];
+  const gitArgs = [...cacheGitConfig, '-C', cwd];
   const head = execFileSync('git', [...gitArgs, 'rev-parse', '--verify', 'HEAD'], { ...gitOptions, stdio: 'pipe' });
   // HEAD 不匹配时已可判定改动，无需再跑 status。
   if (head.trim() !== source.commit || execFileSync('git', [...gitArgs, 'status', '--porcelain=v1', '--untracked-files=all'],
@@ -215,8 +216,8 @@ async function fetchPack(stage, source, snapshotsRoot) {
     }
   }
   try {
-    await runGit('git', ['init', '--quiet', directory], gitOptions);
-    const args = ['-C', directory, '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=' + path.join(directory, '.git', 'disabled-hooks')];
+    await runGit('git', [...cacheGitConfig, 'init', '--quiet', directory], gitOptions);
+    const args = [...cacheGitConfig, '-C', directory, '-c', 'core.hooksPath=' + path.join(directory, '.git', 'disabled-hooks')];
     await runGit('git', [...args, 'fetch', '--quiet', '--depth=1', '--no-tags', '--no-recurse-submodules',
       source.url, source.commit], gitOptions);
     await runGit('git', [...args, 'checkout', '--quiet', '--detach', source.commit], gitOptions);

@@ -179,6 +179,27 @@ test('registered Git sources sync atomically and projects keep using their adopt
   assert.equal(fs.readFileSync(path.join(applied.root, 'product.txt'), 'utf8'), 'product');
 });
 
+test('sync and validate a Windows cache with long checkout paths', { skip: process.platform !== 'win32' }, t => {
+  const { scratch, go, commit, engineRun } = fixture(t);
+  const leaf = 'fixture-'.repeat(12) + '.txt';
+  const relative = path.join('assets', leaf);
+  write(go, relative, 'long checkout fixture\n');
+  commit(go);
+
+  const cache = path.join(scratch, 'deep-cache-'.repeat(6));
+  const synced = engineRun(['packs', 'sync', '--cache-dir', cache]);
+  assert.equal(synced.status, 0, synced.stderr);
+  const snapshots = path.join(cache, 'snapshots');
+  const [snapshot] = fs.readdirSync(snapshots);
+  const file = path.join(snapshots, snapshot, 'bifang-skills-for-go-server', relative);
+  assert.ok(file.length > 260);
+  assert.equal(fs.readFileSync(file, 'utf8'), 'long checkout fixture\n');
+
+  const validated = engineRun(['validate', '--cache-dir', cache]);
+  assert.equal(validated.status, 0, validated.stderr);
+  assert.equal(JSON.parse(validated.stdout).valid, true);
+});
+
 test('scoped sync resolves prerequisites without contacting unrelated remotes or changing the full cache', t => {
   const { scratch, cache, env, initial, harness, engineRun, git, commit, go } = fixture(t);
   harness('packs', 'sync');
