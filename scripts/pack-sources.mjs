@@ -242,7 +242,9 @@ async function fetchPacks(stage, sources, snapshotsRoot) {
 function incomingSnapshot(cache) {
   const directory = ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots');
   fs.mkdirSync(directory, { recursive: true });
-  return fs.mkdtempSync(path.join(directory, '.incoming-'));
+  // mkdtemp adds six characters. On Windows, check out at the same depth as the final SHA-256 directory.
+  const prefix = process.platform === 'win32' ? '.incoming-'.padEnd(64 - 6, '0') : '.incoming-';
+  return fs.mkdtempSync(path.join(directory, prefix));
 }
 
 function publishSnapshot(stage, directory, sources) {
