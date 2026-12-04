@@ -80,6 +80,23 @@ test('published map matches all discoverable capability entries', () => {
   }
 });
 
+test('map validation accepts CRLF and rejects outdated content', t => {
+  const copy = temporary(t);
+  for (const name of ['scripts', '.agents', 'AGENTS.md', 'README.md', 'WORKFLOWS.md']) {
+    fs.cpSync(path.join(harnessRoot, name), path.join(copy, name), { recursive: true });
+  }
+  const map = path.join(copy, 'CAPABILITIES.md');
+  fs.writeFileSync(map, output(engine, ['map']).replaceAll('\n', '\r\n'));
+  const validate = () => invoke(path.join(copy, 'scripts', 'harness.mjs'), engineArgs(['validate', '--check-map']));
+  const current = validate();
+  assert.equal(current.status, 0, current.stderr);
+
+  fs.appendFileSync(map, 'outdated\r\n');
+  const outdated = validate();
+  assert.equal(outdated.status, 1, outdated.stderr);
+  assert.match(outdated.stderr, /CAPABILITIES\.md 已过期/u);
+});
+
 test('host adapters expand the applicable shared language standards', () => {
   const { packSources } = testCatalog();
   const cases = [

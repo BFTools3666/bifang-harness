@@ -12,6 +12,7 @@ import { dependencyReferences, inspectFramework, isDependencyDeclaration } from 
 import { checkProjectFramework, monorepoMember, workspaceFiles } from './workspace-layout.mjs';
 import { readWorkspace, resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
 import { cargoManifest, workspaceCargoMembers } from './workspace-cargo.mjs';
+import { agentRulesHash, agentRulesReceiptName, parseAgentRulesReceipt } from './workspace-agent-rules.mjs';
 
 const verificationPath = '.harness/verification.json';
 
@@ -169,6 +170,58 @@ function includesRootCargo(root, missing, previousHead, tracked, driver) {
     rustProjects.some(project => crate === project.directory || crate.startsWith(project.directory + '/')));
 }
 
+function baselineAgentRules(root, initializing, committed, head, driver) {
+  const changes = new Map();
+  const removals = new Set();
+  for (const member of initializing) {
+    const file = projectStatePath(member.root, agentRulesReceiptName);
+    const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!entry) continue;
+    if (!entry.isFile()) throw new Error('Agent 规则基线记录应为普通文件：' + file);
+    const receipt = parseAgentRulesReceipt(file, fs.readFileSync(file));
+    for (const change of receipt.rootChanges) {
+      const edits = changes.get(change.path) ?? [];
+      edits.push(change);
+      changes.set(change.path, edits);
+    }
+    for (const relative of receipt.memberRemovals) {
+      const source = member.directory + '/' + relative;
+      if (fs.lstatSync(ordinaryPath(root, source), { throwIfNoEntry: false })) {
+        throw new Error('已迁移的成员 Agent 规则文件重新出现：' + source);
+      }
+      removals.add(source);
+    }
+  }
+  const paths = [];
+  const tracked = head ? driver.committedPaths(head, [...changes.keys()]) : new Set();
+  const names = changes.size ? fs.readdirSync(root) : [];
+  for (const [name, edits] of changes) {
+    const file = ordinaryPath(root, name);
+    const entry = names.includes(name) ? fs.lstatSync(file, { throwIfNoEntry: false }) : undefined;
+    if (entry && !entry.isFile()) throw new Error('Workspace Agent 规则基线路径应为普通文件：' + name);
+    const before = tracked.has(name) ? agentRulesHash(driver.readCommitted(head, name)) : null;
+    const after = entry ? agentRulesHash(fs.readFileSync(file)) : null;
+    let cursor = after;
+    let includesHead = !committed || after === before;
+    while (edits.length) {
+      const index = edits.findIndex(edit => edit.after === cursor);
+      if (index < 0) break;
+      cursor = edits.splice(index, 1)[0].before;
+      includesHead ||= cursor === before;
+    }
+    if (edits.length || !includesHead) {
+      throw new Error('Workspace Agent 规则与所选成员的已确认改动不一致，请核对工作区和基线记录：' + name);
+    }
+    if (before !== after) {
+      paths.push(name);
+      if (after === null) removals.add(name);
+    }
+  }
+  const caseRemovedPaths = process.platform === 'win32' ? paths.filter(name => removals.has(name) &&
+    names.some(entry => entry !== name && entry.toLowerCase() === name.toLowerCase())) : [];
+  return { paths, removals, caseRemovedPaths };
+}
+
 function workspaceBaselineState(root, { manifest, members }, driver) {
   const position = driver.inspectBaseline();
   const tracked = position.head ? driver.committedPaths(position.head, [workspaceManifest, cargoManifest,
@@ -214,21 +267,33 @@ function workspaceBaselineState(root, { manifest, members }, driver) {
     for (const library of checkProjectFramework(member.root).report.libraries) libraries.add(library.path);
   }
   if (!initializing.length) throw new Error('所选项目已经存在初始化验证记录，请选择待初始化的成员');
+  const agents = baselineAgentRules(root, initializing, committed, position.head, driver);
+  for (const file of agents.paths) scopes.add(file);
   const baselineScopes = [...scopes, ...libraries];
-  driver.assertScopeUnstaged(baselineScopes);
+  const caseSensitive = agents.caseRemovedPaths.length > 0;
+  if (caseSensitive && driver.supportsCaseSensitiveBaseline !== true) {
+    throw new Error('Windows 修改 Agent 规则文件名大小写需要新版 git 能力，请同步 git 能力并更新项目受管层');
+  }
+  driver.assertScopeUnstaged(baselineScopes, { caseSensitive });
   checkLibraryScope(root, driver, position.head, unselected, libraries);
-  const paths = driver.baselineFiles(baselineScopes);
+  const paths = driver.baselineFiles(baselineScopes, { caseSensitive });
   const included = new Set(paths);
   for (const file of rootFiles) {
     if (!included.has(file)) throw new Error('Workspace 入口文件不在 Git 基线范围：' + file);
   }
-  const files = new Map(paths.map(name => {
+  for (const file of agents.paths) {
+    if (!included.has(file)) throw new Error('Workspace Agent 规则文件不在 Git 基线范围：' + file);
+  }
+  const removed = paths.filter(name => agents.removals.has(name));
+  const files = new Map(paths.filter(name => !agents.removals.has(name)).map(name => {
     const file = ordinaryPath(root, name);
     if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) throw new Error('Workspace 基线文件缺失：' + name);
     return [name, readEntry(file)];
   }));
-  const sourceSha256 = digest(fileRecords(files));
-  return { members, initializing, affectedProjects, position, paths, included, sourceSha256 };
+  const records = fileRecords(files);
+  const sourceSha256 = digest(removed.length ? { files: records, removed } : records);
+  return { members, initializing, affectedProjects, position, paths, included, sourceSha256,
+    caseSensitive, caseRemovedPaths: agents.caseRemovedPaths };
 }
 
 async function prepareWorkspace(root, targets, catalogFor) {
@@ -316,6 +381,7 @@ export async function finalizeWorkspace({ root: input, targets, catalogFor, valu
         written.push({ file, bytes });
       }
       const head = driver.baseline({ paths: [...current.paths, ...verificationPaths], position,
+        caseSensitive: current.caseSensitive, caseRemovedPaths: current.caseRemovedPaths,
         fallbackUsername: values['fallback-username'] });
       return { ...preview, status: 'finalized', head };
     } catch (error) {

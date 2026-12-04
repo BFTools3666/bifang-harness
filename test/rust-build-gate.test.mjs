@@ -119,12 +119,26 @@ test('Tauri wrappers check the native Cargo directory and forward only Cargo pas
   const cwd = path.dirname(write('gui/package.json', '{}'));
   const manifestPath = write('gui/src-tauri/Cargo.toml');
   const args = ['--config', 'build.target-dir="isolated"'];
-  assert.throws(() => spawnStage({ capability: 'tauri.package', command: 'pnpm',
-    args: ['exec', 'tauri', 'build', '--config', 'overlay.json', '--', ...args] }, cwd, 'release',
-  { BIFANG_TEST_BLOCK_BUILD: '1' }, { projectRoot: directory, cargoConfigFile: helper }), error => {
-    assert.deepEqual(JSON.parse(error.message), {
-      projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args,
+  for (const [command, prefix] of [['pnpm', ['exec', 'tauri']], ['PNPM.cmd', ['exec', 'tauri']],
+    ['npm', ['exec', '--', 'tauri']], ['npm', ['run', 'tauri', '--']], ['npx', ['--no-install', 'tauri']],
+    ['npm', ['exec', '--package', '@tauri-apps/cli', '--', 'tauri']], ['npx', ['-p', '@tauri-apps/cli', '--', 'tauri']]]) {
+    assert.throws(() => spawnStage({ command, args: [...prefix, 'build', '--config', 'overlay.json', '--', ...args] },
+      cwd, 'release', { BIFANG_TEST_BLOCK_BUILD: '1' }, { projectRoot: directory, cargoConfigFile: helper }), error => {
+      assert.deepEqual(JSON.parse(error.message), {
+        projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args,
+      });
+      return true;
     });
-    return true;
-  });
+  }
+  for (const route of [
+    { command: 'pnpm', args: ['--dir', cwd, 'exec', 'tauri', 'build'] },
+    { command: 'npm', args: ['exec', '--workspace', 'gui', '--', 'tauri', 'build'] },
+  ]) {
+    assert.throws(() => spawnStage(route, directory, 'release'), /需要声明 cargo\.manifestPath/u);
+    assert.throws(() => spawnStage({ ...route, cargo: { manifestPath: 'gui/src-tauri/Cargo.toml' } }, directory, 'release',
+      { BIFANG_TEST_BLOCK_BUILD: '1' }, { cargoConfigFile: helper }), error => {
+      assert.deepEqual(JSON.parse(error.message), { projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args: [] });
+      return true;
+    });
+  }
 });

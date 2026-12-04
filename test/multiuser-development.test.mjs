@@ -21,8 +21,10 @@ function fixture(t) {
   const cli = path.join(scratch, 'pr-cli.mjs');
   fs.copyFileSync(new URL('./fixtures/multiuser-pr-cli.mjs.txt', import.meta.url), cli);
   fs.chmodSync(cli, 0o755);
+  const globalConfig = path.join(scratch, 'gitconfig');
+  fs.writeFileSync(globalConfig, '');
   const env = {
-    ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: os.devNull,
+    ...process.env, GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: globalConfig,
     GIT_TERMINAL_PROMPT: '0', BIFANG_PR_CLI: cli, BIFANG_TEST_PR_DIRECTORY: prDirectory,
   };
   const git = (root, ...args) => execFileSync('git', ['-C', root, ...args],

@@ -13,6 +13,7 @@ import { frameworkCoreReports } from '../scripts/workspace-rust-core.mjs';
 import { inspectFramework } from '../scripts/workspace-framework.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration } from '../scripts/workspace-migration.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
+import { spawnStage } from '../scripts/stage-runner.mjs';
 import { engineArgs, engineFile, resource } from './workspace.mjs';
 
 function fixture(t) {
@@ -158,7 +159,9 @@ test('the approved extraction moves sources and reuses one library per ecosystem
   for (const name of ['first_app', 'second_app']) {
     const member = path.join(other, name);
     assert.deepEqual(run(member, 'verify').framework.libraries, libraries);
-    command(member, 'npm', ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund']);
+    const install = spawnStage({ command: 'npm', args: ['install', '--offline', '--ignore-scripts', '--no-audit', '--no-fund'] },
+      member, 'test', undefined, { encoding: 'utf8' });
+    assert.equal(install.status, 0, install.error?.message ?? install.stderr);
     command(member, process.execPath, ['index.mjs']);
     assert.match(command(member, 'cargo', ['test', '--offline', '--lib'], tools), /1 passed/u);
     assert.match(command(member, 'go', ['test', './...'], tools), /ok\s+fixture\.test/u);

@@ -19,7 +19,7 @@ const oid = /^[a-f0-9]{40}$/u;
 const blockingRepoStatuses = new Set(['dirty', 'branch-mismatch', 'unreachable', 'non-git']);
 
 function gitIn(directory, ...args) {
-  return runGit('git', ['-C', directory, '-c', 'core.autocrlf=false', ...args], gitOptions);
+  return runGit('git', ['-C', directory, ...args], gitOptions);
 }
 
 function normalizeGitUrl(url) {
@@ -76,7 +76,7 @@ export async function inspectGitRepo(directory, repository, extra = {}) {
   try {
     currentBranch = (await gitIn(directory, 'symbolic-ref', '--quiet', '--short', 'HEAD')).stdout.trim() || null;
   } catch { /* detached HEAD */ }
-  const porcelain = (await gitIn(directory, 'status', '--porcelain=v1', '--untracked-files=all')).stdout.trim();
+  const porcelain = (await gitIn(directory, 'status', '--porcelain=v1', '--untracked-files=all')).stdout.trimEnd();
   const dirty = Boolean(porcelain);
   const dirtyFiles = dirty ? porcelain.split(/\r?\n/u).map(line => line.slice(3)).slice(0, 20) : [];
 
@@ -120,7 +120,7 @@ async function applyGitRepoUpdate(directory, inspection) {
       await gitIn(target, 'fetch', '--quiet', '--no-tags', 'origin', 'refs/heads/' + branch + ':refs/remotes/origin/' + branch);
       const fetched = (await gitIn(target, 'rev-parse', '--verify', 'refs/remotes/origin/' + branch)).stdout.trim();
       if (latest && fetched !== latest) throw new Error('上游提交在预览后发生变化，请重新运行 self-update 预览');
-      await gitIn(target, 'checkout', '--quiet', '-B', branch, 'refs/remotes/origin/' + branch);
+      await gitIn(target, '-c', 'core.autocrlf=false', 'checkout', '--quiet', '-B', branch, 'refs/remotes/origin/' + branch);
       await gitIn(target, 'branch', '--quiet', '--set-upstream-to=origin/' + branch, branch);
       fs.renameSync(target, directory);
       return { status: 'cloned', before: null, after: fetched };

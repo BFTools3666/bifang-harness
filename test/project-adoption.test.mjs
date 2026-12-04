@@ -26,8 +26,12 @@ function write(root, relative, contents = '') {
 }
 
 function invoke(command, root, ...args) {
+  return invokeFrom(path.dirname(root), command, root, ...args);
+}
+
+function invokeFrom(cwd, command, root, ...args) {
   return spawnSync(process.execPath, [engineFile, ...engineArgs([command, '--root', root, ...args])],
-    { cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
 }
 
 function output(command, root, ...args) {
@@ -347,3 +351,92 @@ test('adoption requires a concrete existing downstream project', t => {
   fails('upgrade', monorepo, /多个项目目录/u, '--adopt', '--apply', 'invalid');
   assert.equal(run('upgrade', path.join(monorepo, 'apps/portal'), '--adopt').mode, 'adapter');
 });
+
+test('Windows blocks directory replacement from inside the target and rejects reserved creation names', {
+  skip: process.platform !== 'win32',
+}, t => {
+  const root = fixture(t, 'legacy_windows');
+  web(root, '.');
+  const preview = invokeFrom(root, 'upgrade', root, '--adopt');
+  assert.equal(preview.status, 0, preview.stderr);
+  const blocked = invokeFrom(root, 'upgrade', root, '--adopt', '--apply', JSON.parse(preview.stdout).sha256);
+  assert.equal(blocked.status, 1, blocked.stderr);
+  assert.match(blocked.stderr, /当前工作目录.*--root/u);
+  assert.ok(fs.existsSync(path.join(root, 'package.json')));
+  assert.ok(!fs.existsSync(path.join(root, 'workspace.json')));
+  assert.deepEqual(fs.readdirSync(path.dirname(root)), [path.basename(root)]);
+
+  const empty = fixture(t, 'empty_windows');
+  const created = invokeFrom(empty, 'create', empty, '--empty-workspace', '--apply');
+  assert.equal(created.status, 1, created.stderr);
+  assert.match(created.stderr, /当前工作目录.*--root/u);
+  assert.deepEqual(fs.readdirSync(empty), []);
+  for (const name of ['NUL', 'COM1.backup', 'LPT²', 'name.', 'name ', 'file:stream']) {
+    const invalid = invoke('create', path.join(path.dirname(empty), name), '--empty-workspace', '--apply');
+    assert.equal(invalid.status, 1, invalid.stderr);
+    assert.match(invalid.stderr, /Windows 保存位置包含无效或保留的目录名/u);
+  }
+  assert.deepEqual(fs.readdirSync(path.dirname(empty)), [path.basename(empty)]);
+});
+
+function checkWorkspaceRuleBaseline(t, rootAgentName) {
+  const root = fixture(t, 'workspace_rules');
+  run('create', root, '--empty-workspace', '--apply');
+  const git = (...args) => {
+    const result = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr || result.error?.message);
+    return result.stdout.trim();
+  };
+  git('config', 'user.name', 'Adoption Fixture');
+  git('config', 'user.email', 'fixture@example.invalid');
+  git('config', 'commit.gpgsign', 'false');
+  git('config', 'core.autocrlf', 'true');
+  const defaultAgents = path.join(root, 'AGENTS.md');
+  if (rootAgentName !== 'AGENTS.md') fs.renameSync(defaultAgents, path.join(root, rootAgentName));
+  write(root, rootAgentName, '\uFEFF' + fs.readFileSync(path.join(root, rootAgentName), 'utf8'));
+  const member = path.join(root, 'legacy_portal');
+  web(member, '.');
+  const rule = 'Keep the portal route identifiers stable.';
+  write(member, 'src/AGENTS.md', rule + '\r\n');
+  git('add', '.');
+  git('commit', '-m', 'chore: prepare existing Workspace');
+  const adoption = run('upgrade', member, '--adopt');
+  run('upgrade', member, '--adopt', '--apply', adoption.sha256);
+  const addedRule = 'Keep the alternate portal routes grouped.';
+  write(member, 'src/alternate/AGENTS.md', addedRule + '\n');
+  const upgrade = run('upgrade', member);
+  const receipt = path.join(member, '.harness', 'agent-rules-baseline.json');
+  const priorReceipt = fs.readFileSync(receipt);
+  fs.appendFileSync(receipt, '\n');
+  fails('upgrade', member, /预览摘要不匹配/u, '--apply', upgrade.sha256);
+  assert.ok(fs.existsSync(path.join(member, 'src/alternate/AGENTS.md')));
+  fs.writeFileSync(receipt, priorReceipt);
+  run('upgrade', member, '--apply', upgrade.sha256);
+  const selected = ['--project', 'legacy_portal'];
+  const snapshot = run('verify', root, '--snapshot', ...selected);
+  const finalize = run('finalize', root, ...selected);
+  assert.equal(finalize.sourceSha256, snapshot.sourceSha256);
+  const agents = path.join(root, 'AGENTS.md');
+  const appliedRules = fs.readFileSync(agents);
+  fs.appendFileSync(agents, '\nUnrelated root edit.\n');
+  fails('finalize', root, /Workspace Agent 规则与所选成员的已确认改动不一致/u,
+    ...selected, '--apply', finalize.sha256);
+  assert.ok(fs.readFileSync(agents, 'utf8').includes('Unrelated root edit.'));
+  fs.writeFileSync(agents, appliedRules);
+  write(root, 'unrelated.txt', 'Unrelated staged work.\n');
+  git('add', 'unrelated.txt');
+  const committed = run('finalize', root, ...selected, '--apply', finalize.sha256);
+  assert.equal(committed.head, git('rev-parse', 'HEAD'));
+  assert.match(git('show', 'HEAD:AGENTS.md'), /legacy_portal\/src\/AGENTS.md/u);
+  assert.ok(git('show', 'HEAD:AGENTS.md').includes(rule));
+  assert.ok(git('show', 'HEAD:AGENTS.md').includes(addedRule));
+  assert.deepEqual(git('ls-tree', '--name-only', 'HEAD').split('\n').filter(name => /agents\.md/iu.test(name)), ['AGENTS.md']);
+  assert.equal(git('ls-files', 'legacy_portal/src/AGENTS.md'), '');
+  assert.equal(git('status', '--porcelain'), 'A  unrelated.txt');
+}
+
+test('finalize commits adopted member rules with their scoped deletion and rejects unrelated root edits',
+  t => checkWorkspaceRuleBaseline(t, 'AGENTS.md'));
+
+test('finalize commits a case-only rename of root Agent rules without staging unrelated changes',
+  t => checkWorkspaceRuleBaseline(t, 'aGeNtS.md'));

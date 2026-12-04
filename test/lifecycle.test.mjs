@@ -240,7 +240,7 @@ test('existing frontend service requires a URL and never scaffolds a server', t 
   assert.match(fs.readFileSync(path.join(root, 'external_web_web/.env.dev'), 'utf8'),
     /VITE_API_BASE_URL=https:\/\/api\.example\.invalid\/v1/u);
   assert.match(fs.readFileSync(path.join(root, 'external_web_web/.env.beta'), 'utf8'),
-    /VITE_APP_ENV=beta\nVITE_API_BASE_URL=https:\/\/beta-api\.example\.invalid\/v1/u);
+    /VITE_APP_ENV=beta\r?\nVITE_API_BASE_URL=https:\/\/beta-api\.example\.invalid\/v1/u);
 });
 
 test('independent package builds verify a clean release tag and run requested artifact E2E', async t => {

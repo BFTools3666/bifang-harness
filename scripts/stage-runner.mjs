@@ -61,6 +61,23 @@ function cargoArguments(args, passthrough) {
   return separator < 0 ? args : args.slice(0, separator);
 }
 
+function packageManagerName(command) {
+  return /^(npm|npx|pnpm)(?:\.(?:com|exe|bat|cmd))?$/iu.exec(command)?.[1].toLowerCase();
+}
+
+const packageDirectoryOptions = new Set(['--dir', '-C', '--prefix', '--workspace', '-w', '--filter', '-F']);
+const packageValueOptions = new Set([...packageDirectoryOptions, '--package', '-p', '--config', '--userconfig', '--registry']);
+const packageScopeOptions = new Set([...packageDirectoryOptions, '--workspace-root', '--workspaces', '--recursive', '-r', '--global', '-g']);
+
+function packageOperand(args, start) {
+  let index = start;
+  while (index < args.length && args[index].startsWith('-')) {
+    if (args[index] === '--') return index + 1;
+    index += packageValueOptions.has(args[index]) ? 2 : 1;
+  }
+  return index;
+}
+
 function nshPackageDirectory(root) {
   const candidates = [root, ...fs.readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory() && !entry.name.startsWith('.') && entry.name !== 'node_modules')
@@ -88,15 +105,28 @@ function cargoRouteConfiguration(route) {
 function cargoBuildRoute(route, cwd, projectRoot) {
   const cargo = cargoRouteConfiguration(route);
   const direct = /^cargo(?:\.exe)?$/iu.test(path.basename(route.command));
-  const [action, script] = route.args;
+  const manager = packageManagerName(route.command);
+  const actionIndex = manager ? packageOperand(route.args, 0) : 0;
+  const action = route.args[actionIndex];
+  const wrapped = manager && manager !== 'npx' && ['run', 'run-script', 'exec', 'dlx'].includes(action);
+  const tool = wrapped ? packageOperand(route.args, actionIndex + 1) : actionIndex;
+  const script = route.args[tool];
+  const invokesTauri = (wrapped || manager === 'npx' || manager === 'pnpm') &&
+    /^(?:tauri|@tauri-apps\/cli(?:@[^\s]+)?)$/u.test(script);
   const tauri = route.capability === 'tauri.package' || route.id === 'tauri' ||
-    (route.command === 'pnpm' && (action === 'tauri' || (['run', 'exec'].includes(action) && script === 'tauri')));
+    /^tauri(?:\.exe)?$/iu.test(route.command) || invokesTauri;
   const nshPackage = route.capability === 'nsh.package';
   const nsh = route.capability === 'nsh.adapter' || route.id === 'nsh' || route.id?.startsWith('nsh-') || route.command === 'nsh';
   const nshChecker = route.args.some(arg => /(?:^|[/\\])(?:check_nsh_toolchain|run_scoped_tests)\.mjs$/u.test(arg));
   if (!(direct || tauri || nshPackage || nsh || nshChecker || route.reporter === 'cargo' || cargo)) return;
 
-  const args = direct ? cargoArguments(route.args, false) : tauri ? cargoArguments(route.args, true) : [];
+  if (!cargo && manager && (invokesTauri || nshPackage) && route.args.slice(0, tool).some(arg =>
+    packageScopeOptions.has(arg.split('=', 1)[0]) || /^-[CFw]./u.test(arg))) {
+    throw new Error('改变包管理器工作范围的 Rust 命令需要声明 cargo.manifestPath 和实际构建目录');
+  }
+  const separatesNpmScript = manager === 'npm' && (action === 'run' || action === 'run-script') && route.args[tool + 1] === '--';
+  const toolArgs = invokesTauri ? route.args.slice(separatesNpmScript ? tool + 2 : tool + 1) : route.args;
+  const args = direct ? cargoArguments(route.args, false) : tauri ? cargoArguments(toolArgs, true) : [];
   // NSH can otherwise choose its own target directory when Cargo's setting comes from config.toml alone.
   const forwardTarget = !direct && (nshPackage || nsh || nshChecker);
   if (cargo) {
@@ -109,7 +139,7 @@ function cargoBuildRoute(route, cwd, projectRoot) {
     if (tauri) native = path.join(cwd, 'src-tauri');
     else if (nshPackage || (nshChecker && route.args.includes('package'))) native = nshPackageDirectory(projectRoot);
     if (native) {
-      const customNshPackage = nshPackage && route.command === 'pnpm' && action === 'run' && script?.startsWith('package:');
+      const customNshPackage = nshPackage && manager === 'pnpm' && action === 'run' && script?.startsWith('package:');
       return { manifestPath: path.join(native, 'Cargo.toml'), buildDirectory: customNshPackage ? cwd : native, args, forwardTarget };
     }
   }
@@ -139,17 +169,44 @@ function stageCargoEnvironment(route, cwd, projectRoot, cargoConfigFile, cargoCo
   return forwardTarget ? { ...prepared.environment, CARGO_TARGET_DIR: prepared.targetDirectory } : prepared.environment;
 }
 
+function windowsEnvironmentValue(env, name) {
+  const key = Object.keys(env).sort().find(key => key.toUpperCase() === name);
+  return env[key];
+}
+
+function windowsPackageCommand(command, cwd, env) {
+  const extensions = (windowsEnvironmentValue(env, 'PATHEXT') || '.COM;.EXE;.BAT;.CMD').split(';');
+  const names = path.extname(command) ? [command]
+    : extensions.filter(ext => /^\.(?:com|exe|bat|cmd)$/iu.test(ext)).map(ext => command + ext);
+  const directories = (windowsEnvironmentValue(env, 'PATH') ?? '').split(path.delimiter).filter(Boolean);
+  if (windowsEnvironmentValue(env, 'NODEFAULTCURRENTDIRECTORYINEXEPATH') === undefined) directories.unshift(cwd);
+  for (const directory of directories) {
+    for (const name of names) {
+      const file = path.resolve(cwd, directory.replace(/^"(.*)"$/u, '$1'), name);
+      if (fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+    }
+  }
+}
+
 export function spawnStage(route, cwd, stage, extra, { projectRoot = cwd, cargoConfigFile, cargoConfigCandidate, ...options } = {}) {
-  let { command, args } = route;
+  const { command, args } = route;
   const env = stageCargoEnvironment(route, cwd, projectRoot, cargoConfigFile, cargoConfigCandidate, stageEnvironment(stage, extra));
   const settings = { ...options, cwd, env };
-  if (process.platform === 'win32' && command === 'pnpm') {
-    if (!args.every(arg => /^[a-z0-9_:@=./-]+$/iu.test(arg))) throw new Error('Windows pnpm 入口参数无效');
-    command = ['pnpm', ...args].join(' ');
-    args = [];
-    settings.shell = true;
+  if (process.platform !== 'win32' || !packageManagerName(command)) {
+    return spawnSync(command, args, settings);
   }
-  return spawnSync(command, args, settings);
+  const executable = windowsPackageCommand(command, cwd, env);
+  if (!executable) {
+    return { status: null, error: Object.assign(new Error('找不到 Windows 命令：' + command), { code: 'ENOENT' }) };
+  }
+  if (!/\.(?:bat|cmd)$/iu.test(executable)) return spawnSync(executable, args, settings);
+  const words = [executable, ...args];
+  // Keep arguments literal across cmd.exe's batch parsing and the shim's argv forwarding.
+  if (words.some(word => /["%!\u0000-\u001f]/u.test(word))) throw new Error('Windows ' + command + ' 入口参数无效');
+  const invocation = '"' + words.map(word => '"' + word.replace(/(\\+)$/u, '$1$1') + '"').join(' ') + '"';
+  return spawnSync(windowsEnvironmentValue(env, 'COMSPEC') || 'cmd.exe', ['/d', '/s', '/v:off', '/c', invocation], {
+    ...settings, shell: false, windowsVerbatimArguments: true,
+  });
 }
 
 const reporters = ['cargo', 'go-json', 'vitest-json', 'tap'];

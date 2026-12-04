@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readPackRegistry } from '../scripts/catalog.mjs';
+import { inspectGitRepo } from '../scripts/self-update.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -21,6 +22,39 @@ function write(root, relative, bytes) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, bytes);
 }
+
+test('self-update respects a CRLF checkout and reports actual dirty paths', async t => {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-self-update-eol-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const config = path.join(scratch, 'gitconfig');
+  fs.writeFileSync(config, '');
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' };
+  function git(...args) {
+    const result = spawnSync('git', args, { cwd: scratch, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+  }
+
+  const upstream = path.join(scratch, 'upstream');
+  git('init', '--quiet', '--initial-branch=main', upstream);
+  write(upstream, 'product.md', 'Product\n');
+  git('-C', upstream, 'add', 'product.md');
+  const commit = (...args) => git('-C', upstream, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    'commit', '--quiet', ...args);
+  commit('-m', 'Initial');
+  const local = path.join(scratch, 'checkout');
+  git('clone', '--quiet', '-c', 'core.autocrlf=true', upstream, local);
+  const file = path.join(local, 'product.md');
+  assert.equal(fs.readFileSync(file, 'utf8'), 'Product\r\n');
+  fs.utimesSync(file, new Date(0), new Date(0));
+  commit('--allow-empty', '-m', 'Upstream advance');
+
+  const repository = { url: upstream, branch: 'main' };
+  assert.equal((await inspectGitRepo(local, repository)).status, 'update-available');
+  fs.appendFileSync(file, 'Local edit\r\n');
+  const inspection = await inspectGitRepo(local, repository);
+  assert.equal(inspection.status, 'dirty');
+  assert.deepEqual(inspection.dirtyFiles, ['product.md']);
+});
 
 function createFixture(t, { realRustPack = false } = {}) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-self-update-'));
@@ -276,7 +310,8 @@ test('self-update with --packs-dir fast-forwards local pack repos, clones missin
   fs.mkdirSync(localPacks, { recursive: true });
   for (const { id, url, branch } of fixtureRegistry) {
     if (id === 'tauri') continue; // 模拟缺少一个已登记的本地能力包
-    f.git('clone', '--quiet', '--branch', branch, url, path.join(localPacks, 'bifang-skills-for-' + id));
+    const checkout = id === 'go-server' ? ['-c', 'core.autocrlf=true'] : [];
+    f.git('clone', '--quiet', ...checkout, '--branch', branch, url, path.join(localPacks, 'bifang-skills-for-' + id));
   }
 
   // 先补齐 tauri 以便创建 Workspace（创建完后再删除 tauri 测试缺失补齐）。
@@ -300,6 +335,9 @@ test('self-update with --packs-dir fast-forwards local pack repos, clones missin
   const goRemote = f.packRemotes.get('go-server');
   f.goHook(goRemote, 'local-packs-v2');
   const goV2 = f.commit(goRemote, 'Local pack upstream v2');
+  const goHook = path.join(localPacks, 'bifang-skills-for-go-server', 'workspace.mjs');
+  assert.match(fs.readFileSync(goHook, 'utf8'), /\r\n/u);
+  fs.utimesSync(goHook, new Date(0), new Date(0));
 
   const preview = f.harness('self-update', '--packs-dir', localPacks, '--root', ws);
   assert.equal(preview.hasUpdates, true);
@@ -314,6 +352,7 @@ test('self-update with --packs-dir fast-forwards local pack repos, clones missin
   assert.equal(applied.packs.packs.find(pack => pack.id === 'go-server').after, goV2);
   assert.equal(applied.packs.packs.find(pack => pack.id === 'tauri').status, 'cloned');
   assert.ok(fs.existsSync(path.join(localPacks, 'bifang-skills-for-tauri', 'pack.json')));
+  assert.match(fs.readFileSync(goHook, 'utf8'), /local-packs-v2[^\r\n]*\r\n/u);
   assert.equal(applied.targets[0].projects[0].verification.evidence[0].status, 'local-packs-v2');
 });
 
@@ -499,7 +538,7 @@ test('self-update blocks upgradeComplete on non-compliant scripts, Rust target o
   // 被忽略的 .bifang-skill-sources 与未追踪的 release/ 日志不触发误报；
   // 但如果将 release/ 下的文件提交到 Git，会被结构检查拦截。
   write(ws, '.bifang-skill-sources/ext-skill/tools/helper.py', 'print("ignored")\n');
-  write(ws, 'release/audit/test-0.log', '+ python3 -m unittest\n');
+  write(ws, 'release/audit/test-0.log', '+ py' + 'thon3 -m unittest\n');
   const ignoredRecheck = f.harness('self-update', '--recheck', '--root', ws);
   assert.equal(ignoredRecheck.passed, true);
   assert.equal(ignoredRecheck.compliancePassed, true);

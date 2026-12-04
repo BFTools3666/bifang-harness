@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { projectRoot } from './lifecycle-io.mjs';
+import { projectRoot, relativeInside } from './lifecycle-io.mjs';
 import { layerPath } from './managed-layer.mjs';
 import { projectRootMarkers } from './project-scan.mjs';
 import { workspaceManifest } from './workspace-runner.mjs';
@@ -14,6 +14,24 @@ function assertNoHanInPath(directory) {
   }
 }
 
+export function assertWindowsCreationPath(directory) {
+  if (process.platform !== 'win32') return;
+  const segments = directory.slice(path.parse(directory).root.length).split(/[\\/]/u).filter(Boolean);
+  for (const segment of segments) {
+    const stem = segment.split('.', 1)[0].trimEnd();
+    if (/[<>:"|?*\u0000-\u001f]|[ .]$/u.test(segment) ||
+        /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³]|CONIN\$|CONOUT\$)$/iu.test(stem)) {
+      throw new Error('Windows 保存位置包含无效或保留的目录名：' + segment);
+    }
+  }
+}
+
+export function assertWindowsCanReplaceDirectory(directory) {
+  if (process.platform === 'win32' && relativeInside(directory, fs.realpathSync.native(process.cwd()))) {
+    throw new Error('Windows 无法移动或替换当前工作目录，请从该目录外运行并通过 --root 指定目标：' + directory);
+  }
+}
+
 export function expandCreationPath(input) {
   const tilde = typeof input === 'string' &&
     (input === '~' || input.startsWith('~/') || (path.sep === '\\' && input.startsWith('~\\')));
@@ -22,9 +40,14 @@ export function expandCreationPath(input) {
 
 export function creationRoot(input, { existing = false, expected } = {}) {
   const expanded = expandCreationPath(input);
-  if (typeof expanded === 'string' && expanded.trim()) assertNoHanInPath(path.resolve(expanded));
+  if (typeof expanded === 'string' && expanded.trim()) {
+    const candidate = path.resolve(expanded);
+    assertNoHanInPath(candidate);
+    assertWindowsCreationPath(candidate);
+  }
   const root = projectRoot(expanded, !existing);
   assertNoHanInPath(root);
+  assertWindowsCreationPath(root);
   if (expected !== undefined && root !== expected) throw new Error('保存位置已改变，请重新预览：' + root);
   return root;
 }

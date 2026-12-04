@@ -18,8 +18,15 @@ function fixture(t, includeLocalBuild, nativePackage = false) {
   const root = path.join(scratch, 'workspace');
   const member = path.join(root, project);
   const request = path.join(scratch, 'request.json');
+  const env = { ...process.env };
+  if (includeLocalBuild) {
+    const host = spawnSync('go', ['env', '-json', 'GOHOSTOS', 'GOHOSTARCH'], { encoding: 'utf8' });
+    assert.equal(host.status, 0, host.error?.message ?? host.stderr);
+    const { GOHOSTOS, GOHOSTARCH } = JSON.parse(host.stdout);
+    Object.assign(env, { GOOS: GOHOSTOS, GOARCH: GOHOSTARCH });
+  }
   function run(command, args, cwd) {
-    return spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    return spawnSync(command, args, { cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   }
   function output(result) {
     assert.equal(result.status, 0, result.stderr || result.error?.message);

@@ -482,8 +482,11 @@ async function runSingle(command, values, stage, backend) {
   if (command === 'validate') {
     validateCatalog(catalog);
     orderCapabilities(catalog, catalog.capabilities.keys());
-    if (values['check-map'] && fs.readFileSync(path.join(root, 'CAPABILITIES.md'), 'utf8') !== renderMap(catalog, root)) {
-      throw new Error('CAPABILITIES.md 已过期，请重新生成能力地图');
+    if (values['check-map']) {
+      const currentMap = fs.readFileSync(path.join(root, 'CAPABILITIES.md'), 'utf8').replaceAll('\r\n', '\n');
+      if (currentMap !== renderMap(catalog, root)) {
+        throw new Error('CAPABILITIES.md 已过期，请重新生成能力地图');
+      }
     }
     const sources = [...new Set(catalog.packs.map(pack => pack.root))];
     const cargoOverrides = sources.flatMap(source =>

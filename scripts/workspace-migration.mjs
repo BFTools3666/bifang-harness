@@ -6,6 +6,7 @@ import { frameworkDirectory } from './workspace-framework.mjs';
 import { readWorkspace } from './workspace-runner.mjs';
 import { agentsPath } from './rust-project-agents.mjs';
 import { planWorkspaceAgentRules, verifyMemberAgentRules } from './workspace-agent-rules.mjs';
+import { assertWindowsCanReplaceDirectory } from './project-creation-location.mjs';
 
 function developmentEntries(scan, verified) {
   const routes = [];
@@ -159,6 +160,7 @@ export async function applyWorkspaceMigration(migration, framework, validate, ap
   const { summary, parent, source, beforeGit, files, nextManifest } = migration;
   const { sourceRoot, workspaceRoot, projectRoot, member } = summary;
   const moving = summary.action === 'wrap';
+  if (moving) assertWindowsCanReplaceDirectory(sourceRoot);
   const lock = moving ? path.join(path.dirname(sourceRoot), '.bifang-migrate-' + digest(sourceRoot).slice(0, 12))
     : ordinaryPath(workspaceRoot, workspaceLock);
   try { fs.mkdirSync(lock); }

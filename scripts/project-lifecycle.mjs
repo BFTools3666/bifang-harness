@@ -10,18 +10,19 @@ import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scrip
 import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
 import { acceptsWorkspaceBackend, isBackendAdapter, workspaceBackendClients } from './shared-creation-fields.mjs';
 import { normalizeBackendOptions, splitBackendOptions } from './workspace-backend.mjs';
-import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
+import { assertOutsideProject, assertWindowsCanReplaceDirectory, assertWindowsCreationPath, creationRoot } from './project-creation-location.mjs';
 import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
 import { adoptionScopeIssues, describeUpgrade, recommendAdoption, workspaceWorkflow } from './project-adoption.mjs';
 import { loadProjectDetectors, scanProject } from './project-scan.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt } from './workspace-layout.mjs';
-import { applyWorkspaceMigration, planWorkspaceMigration } from './workspace-migration.mjs';
+import { applyWorkspaceMigration, planWorkspaceMigration, replaceWorkspaceFile } from './workspace-migration.mjs';
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
 import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
 import { appendRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
-import { legacyAgentReadmeEdit, memberAgentRuleFiles, verifyMemberAgentRules } from './workspace-agent-rules.mjs';
+import { agentRulesReceipt, agentRulesReceiptName, legacyAgentReadmeEdit, memberAgentRuleFiles, parseAgentRulesReceipt,
+  verifyMemberAgentRules } from './workspace-agent-rules.mjs';
 
 const creationPath = '.harness/creation.json';
 
@@ -184,6 +185,7 @@ export async function prepareProject({ catalog, chosen, values, harnessRoot }, w
   const resources = prepareIdentityResources(values.request, plan, logo, brandSupportRoot);
   if (workspaceRoot !== undefined) {
     root = path.join(workspaceRoot, identity.projectId);
+    assertWindowsCreationPath(root);
     assertDownstreamLocation(root, catalog, harnessRoot);
   }
   if (path.basename(root) !== identity.projectId) throw new Error('--root 的末段应与项目 ID 一致：' + identity.projectId);
@@ -332,6 +334,7 @@ export async function createProject(input) {
   const { root, identity, preview } = prepared;
   if (!values.apply) return { status: 'preview', ...preview };
 
+  assertWindowsCanReplaceDirectory(root);
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-create-'));
   try {
     const workspace = path.join(stage, identity.projectId);
@@ -467,11 +470,28 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const packUpdates = bundle.lock.packSources?.filter(source => previous.get(source.id) !== source.commit)
     .map(({ id, commit, url, branch }) => ({ id, url, branch, before: previous.get(id) ?? null, after: commit }));
   const removedCapabilities = selected.filter(id => !plan.selected.includes(id));
+  const rulesReceipt = parent?.manifest.repository === 'monorepo' && !fs.existsSync(projectStatePath(root, 'verification.json'))
+    ? agentRulesReceipt(migration.workspaceEdits, memberFiles) : undefined;
+  let receiptBefore = null;
+  let receiptAfter;
+  if (rulesReceipt) {
+    const file = projectStatePath(root, agentRulesReceiptName);
+    const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (entry && !entry.isFile()) throw new Error('Agent 规则基线记录应为普通文件：' + file);
+    if (entry) {
+      receiptBefore = fs.readFileSync(file);
+      const previousReceipt = parseAgentRulesReceipt(file, receiptBefore);
+      rulesReceipt.rootChanges.unshift(...previousReceipt.rootChanges);
+      rulesReceipt.memberRemovals = [...new Set([...previousReceipt.memberRemovals, ...rulesReceipt.memberRemovals])];
+    }
+    receiptAfter = jsonBytes(rulesReceipt);
+  }
   const preview = { workflow: 'upgrade', root, before: current?.sha256 ?? null, after: bundle.lock.sha256,
     action: current ? 'upgrade' : 'adopt', scan, ...describeUpgrade(scan, plan, verified, recommended?.decisions),
     migration: migration.summary, framework: plannedFramework,
     selection: plan.selected, addedCapabilities: plan.selected.filter(id => !selected.includes(id)),
     ...(removedCapabilities.length ? { removedCapabilities } : {}),
+    ...(receiptAfter ? { agentRulesBaseline: { before: receiptBefore ? sha256(receiptBefore) : null, sha256: sha256(receiptAfter) } } : {}),
     writeRoot: path.relative(root, projectStatePath(root, 'bifang')).split(path.sep).join('/'), operations, verified,
     ...(packUpdates ? { packSources: bundle.lock.packSources, packUpdates } : {}) };
   const expected = digest(preview);
@@ -502,6 +522,11 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
       recheck();
       if (!mutated && digest(installation.adapters) !== digest(verified)) {
         throw new Error('适配器核对结果发生变化，请重新预览');
+      }
+      if (receiptAfter) {
+        replaceWorkspaceFile(staging, agentRulesReceiptName, {
+          file: projectStatePath(project, agentRulesReceiptName), before: receiptBefore, after: receiptAfter,
+        }, undo);
       }
       return { ...installation, framework: report };
     }, recheck);

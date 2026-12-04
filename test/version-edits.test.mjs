@@ -112,13 +112,22 @@ test('a registered Rust member updates its packages in the tracked Workspace roo
   register([]);
   await assert.rejects(planEdits(), /登记子项目/u);
   register([project]);
-  const lockPath = path.join(scratch, 'Cargo.lock');
-  const backup = path.join(scratch, 'backup.lock');
-  fs.renameSync(lockPath, backup);
-  fs.symlinkSync(backup, lockPath);
-  await assert.rejects(planEdits(), /拒绝符号链接/u);
-  fs.unlinkSync(lockPath);
-  fs.renameSync(backup, lockPath);
+  await t.test('rejects a symbolic link in place of the Workspace lock', async t => {
+    const lockPath = path.join(scratch, 'Cargo.lock');
+    const backup = path.join(scratch, 'backup.lock');
+    fs.renameSync(lockPath, backup);
+    try {
+      try { fs.symlinkSync(backup, lockPath, 'file'); }
+      catch (error) {
+        if (['EPERM', 'EACCES', 'ENOTSUP'].includes(error.code)) return t.skip('file symlink unavailable: ' + error.code);
+        throw error;
+      }
+      await assert.rejects(planEdits(), /拒绝符号链接/u);
+    } finally {
+      fs.rmSync(lockPath, { force: true });
+      fs.renameSync(backup, lockPath);
+    }
+  });
 
   apply(edits, ['../Cargo.lock', 'ledger_core/Cargo.toml']);
   assert.equal(read('../Cargo.lock'), lock(newVersion));

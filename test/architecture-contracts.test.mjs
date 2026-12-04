@@ -259,9 +259,9 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   const policy = fs.readFileSync(path.join(memberDir, 'docs/AGENT_POLICY.md'), 'utf8');
   assert.doesNotMatch(policy, /superpowers|task_worktrees|parallel_worktree_subagents/u);
   assert.match(policy, /完成 Git 同步后结束/u);
-  assert.match(policy, /完成本地提交后直接推送工作分支并创建或更新 PR/u);
+  assert.match(policy, /提交本轮变更或沿用已有提交，再运行 `push` 检查、推送工作分支并创建或更新 PR/u);
   const workspaceInstructions = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
-  assert.match(workspaceInstructions, /完成本地提交后，直接用 `push`.*创建或更新 PR/u);
+  assert.match(workspaceInstructions, /提交本轮变更或沿用已有提交，再直接用 `push`.*创建或更新 PR/u);
   assert.match(workspaceInstructions, /最新远端 `main` 或 `master`.*`test`、`beta` 或 `release`/u);
   assert.match(workspaceInstructions, /建 `fixed` 分支.*创建 PR。交付 PR 后结束本次发布/u);
   assert.match(workspaceInstructions, /仅在用户明确要求打包时，从已发布标签/u);

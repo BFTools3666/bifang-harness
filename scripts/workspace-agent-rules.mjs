@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { assertFields } from './catalog.mjs';
 import { byCodeUnit, sha256 } from './lifecycle-io.mjs';
 import { agentsPath, appendRustAgentInstructions } from './rust-project-agents.mjs';
 
@@ -8,9 +9,43 @@ const buildOutputs = new Set(['target', 'dist', 'build', 'out', 'coverage']);
 const projectManifests = new Set(['Cargo.toml', 'go.mod', 'package.json', 'pyproject.toml']);
 const section = '<!-- bifang:workspace-agent-rules -->';
 const heading = '## 项目专属 Agent 规则\n\n通用规则适用于整个 Workspace。下列规则各自适用于列出的目录及其子目录，相对路径按原文件所在目录解释，随共享库迁移的路径对应到库的新位置。';
+export const agentRulesReceiptName = 'agent-rules-baseline.json';
 
 export function isAgentRulePath(relative) {
   return typeof relative === 'string' && path.posix.basename(relative).toLowerCase() === 'agents.md';
+}
+
+export function agentRulesHash(content) {
+  return content === null ? null : sha256(content.toString('utf8').replace(/^\uFEFF/u, '').replaceAll('\r\n', '\n'));
+}
+
+export function agentRulesReceipt(edits, memberFiles = []) {
+  const rootChanges = edits.filter(({ relative }) => isAgentRulePath(relative))
+    .map(({ relative, before, after }) => ({ path: relative, before: agentRulesHash(before), after: agentRulesHash(after) }));
+  const memberRemovals = memberFiles.map(rule => rule.relative);
+  if (rootChanges.length || memberRemovals.length) return { schemaVersion: 1, rootChanges, memberRemovals };
+}
+
+export function parseAgentRulesReceipt(file, bytes) {
+  const receipt = JSON.parse(bytes.toString('utf8'));
+  assertFields(receipt, ['schemaVersion', 'rootChanges', 'memberRemovals'], 'Agent 规则基线记录');
+  if (receipt.schemaVersion !== 1 || !Array.isArray(receipt.rootChanges) || !Array.isArray(receipt.memberRemovals)) {
+    throw new Error('Agent 规则基线记录格式不正确：' + file);
+  }
+  const hash = value => value === null || (typeof value === 'string' && /^[a-f0-9]{64}$/u.test(value));
+  for (const change of receipt.rootChanges) {
+    assertFields(change, ['path', 'before', 'after'], 'Workspace Agent 规则基线改动');
+    if (!isAgentRulePath(change.path) || /[\\/:]/u.test(change.path) || !hash(change.before) || !hash(change.after)) {
+      throw new Error('Workspace Agent 规则基线改动无效：' + file);
+    }
+  }
+  for (const relative of receipt.memberRemovals) {
+    if (!isAgentRulePath(relative) ||
+        relative.split('/').some(part => !part || part === '.' || part === '..' || /[\\:]/u.test(part))) {
+      throw new Error('成员 Agent 规则基线路径无效：' + file);
+    }
+  }
+  return receipt;
 }
 
 function readRuleFile(root, relative, entry) {

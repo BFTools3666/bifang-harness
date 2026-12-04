@@ -2,12 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
 import { initializeGitWorkspace, initializeGitWorkspaceFromCatalog } from './git-capability.mjs';
-import { jsonBytes, ordinaryPath, sha256, writeTree } from './lifecycle-io.mjs';
+import { jsonBytes, ordinaryPath, projectStatePath, sha256, writeTree } from './lifecycle-io.mjs';
 import { layerSourceCache } from './managed-layer.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
 import { isBackendAdapter, workspaceBackendClients } from './shared-creation-fields.mjs';
 import { inspectWorkspaceBackend, resolveBatchBackendOptions } from './workspace-backend.mjs';
-import { assertOutsideProject, creationRoot } from './project-creation-location.mjs';
+import { assertOutsideProject, assertWindowsCanReplaceDirectory, creationRoot } from './project-creation-location.mjs';
 import { describeWorkspaceProject } from './workspace-project.mjs';
 import { readWorkspace, workspaceManifest } from './workspace-runner.mjs';
 import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspaceCreationTitle } from './workflow-forms.mjs';
@@ -15,12 +15,13 @@ import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { replaceWorkspaceFile } from './workspace-migration.mjs';
 import { agentsPath, rustAgentInstructions } from './rust-project-agents.mjs';
-import { planWorkspaceAgentRules } from './workspace-agent-rules.mjs';
+import { agentRulesReceipt, agentRulesReceiptName, planWorkspaceAgentRules } from './workspace-agent-rules.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 import { cargoManifest, liftProjectWorkspace, validateWorkspaceCargo, workspaceCargoTemplate } from './workspace-cargo.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
 async function installNewWorkspace(root, values, manifest, { populate, plan, catalog, rustInstructions } = {}) {
+  assertWindowsCanReplaceDirectory(root);
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
   try {
     const stagedRoot = path.join(stage, 'workspace');
@@ -259,6 +260,11 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend, a
       ensureFramework(stage);
       if (monorepo) fs.writeFileSync(path.join(stage, cargoManifest), cargoBefore ?? workspaceCargoTemplate(), { flag: 'wx' });
       const staged = await scaffoldMembers(entries, stage, harnessRoot, monorepo);
+      const rulesReceipt = monorepo && agentRulesReceipt(agentEdits);
+      if (rulesReceipt) {
+        const owner = entries.findIndex(({ prepared }) => rustAgentInstructions(prepared.bundle));
+        fs.writeFileSync(projectStatePath(staged[Math.max(owner, 0)].source, agentRulesReceiptName), jsonBytes(rulesReceipt), { flag: 'wx' });
+      }
       const next = withFramework({ ...current.manifest, ...(backend ? { backend } : {}),
         projects: [...current.manifest.projects, ...staged.map(({ member }) => member)] });
       const stagedManifest = path.join(stage, workspaceManifest);
