@@ -257,11 +257,13 @@ function passedTests(route, output, root) {
   if (reporter === 'tap') {
     const count = Number(/^# pass\s+(\d+)\s*$/mu.exec(output)?.[1] ?? 0);
     if (route.command !== 'node' || !route.args.includes('--test')) return count;
-    // Node can report a test file without declared cases as one passing item.
+    // Node can report a test file without declared cases as one passing item, including in auto-discovery or glob runs.
     const cwd = path.resolve(root, route.cwd);
     const inputFiles = new Set(route.args.filter(arg => !arg.startsWith('-')).map(arg => path.resolve(cwd, arg)));
-    const fileOnly = [...output.matchAll(/^ok \d+ - (.+)$/gmu)].filter(([, name]) =>
-      inputFiles.has(path.resolve(cwd, name)));
+    const fileOnly = [...output.matchAll(/^ok \d+ - (.+)$/gmu)].filter(([, name]) => {
+      const candidate = path.resolve(cwd, name.trim());
+      return inputFiles.has(candidate) || Boolean(fs.lstatSync(candidate, { throwIfNoEntry: false })?.isFile());
+    });
     return count - fileOnly.length;
   }
   const report = JSON.parse(output);

@@ -148,9 +148,9 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 创建或追加实际成员时，用 `--phase logo` 读取选图步骤。结合已确认的双语项目名、设计规划及用户主动提供的需求、用途和品牌视觉偏好，调用图像生成能力分别生成三张不同的正方形 PNG。Codex 中优先使用内置图像生成工具。按 `candidate-1`、`candidate-2`、`candidate-3` 的顺序一次展示三张完整预览，请用户选定一张或重新生成。图像生成能力不可用时，创建停在 Logo 阶段。只创建服务成员也经过选图，同批成员共用一张选中的母版。
 
-创建请求顶层必须提交 `logoCandidates`，以三个候选编号为键填写 PNG 路径。`logoMaster` 填用户选中的同一路径。绝对路径和相对于请求文件所在目录的路径均可使用。将三张候选保存在目标目录之外，Harness 只安装选中的母版及派生资源，并在创建记录中保留摘要。Go 服务留存选中母版，产品功能可在后续使用它。已有成员继续使用当前 Logo。 [Logo 选图流程](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
+创建请求顶层必须提交 `logoCandidates`，以三个候选编号为键填写 PNG 路径。`logoMaster` 填用户选中的同一路径。绝对路径和相对于请求文件所在目录的路径均可使用。将三张候选保存在目标目录之外，Harness 只安装选中的母版及派生资源，并在创建记录中保留摘要。服务端与 CLI/MCP 成员同样留存选中母版，产品功能可在后续使用它。已有成员继续使用当前 Logo。 [Logo 选图流程](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 
-创建空 Workspace 时，用 `form workspace` 确认名称和保存位置，跳过 Logo 阶段。根据英文名建议小写连字符目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"name":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，用 `create --empty-workspace --root /path/to/bifang-test-project --request /path/to/workspace.json` 核对路径，以「创建空 Workspace」为标题展示双语名称和实际路径。确认后沿用其余参数并加 `--apply`。命令行省略展示名时，默认取目录名。空 Workspace 会初始化空的根 Git 仓库，首个提交在追加实际成员并执行 `finalize` 后建立。
+创建空 Workspace 时，用 `form workspace` 确认名称和保存位置，跳过 Logo 阶段。根据英文名建议小写连字符目录名。例如，将「毕方测试项目」译为 `Bifang Test Project` 后，可在用户选定的保存位置下使用 `bifang-test-project`。将 `{"nameZh":"毕方测试项目","nameEn":"Bifang Test Project"}` 保存为创建请求，用 `create --empty-workspace --root /path/to/bifang-test-project --request /path/to/workspace.json` 核对路径，以「创建空 Workspace」为标题展示双语名称和实际路径。确认后沿用其余参数并加 `--apply`。命令行省略展示名时，默认取目录名。空 Workspace 会初始化空的根 Git 仓库，首个提交在追加实际成员并执行 `finalize` 后建立。
 
 ### 创建一个服务
 
@@ -213,7 +213,9 @@ node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --r
 
 在开发能力表单中选择 Rust 后端服务。Go Server 与 Rust Server 共用 `_server` 成员后缀，同一批创建时选择其中一个。Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
 
-详细表单中的数据库默认不启用。选择「SQLite（SeaORM）」时，在创建请求中填写 `"adapterOptions": {"rust-server": {"serverDatabase": "sqlite"}}`。Rust Server 生成 SeaORM 依赖和 SQLite 启动迁移接线。React Web 独立选择起步能力，默认生成空白页面。接入同一 Workspace 的后端时，Web 使用通用 HTTP 客户端和 Vite 开发代理，业务页面按项目的接口合同实现。
+详细表单可选 SQLite、PostgreSQL、MySQL、MongoDB，内存或 Redis 缓存，RabbitMQ、Kafka、NATS JetStream、RocketMQ，S3 兼容存储、阿里云 OSS、腾讯云 COS，以及 GraphQL、WebSocket、SSE、gRPC 和日志输出。默认仅启用控制台日志。通过 `adapterOptions["rust-server"]` 传递这些配置，生成代码中的 `server/INFRASTRUCTURE.md` 说明环境变量与启动方式。React Web 接入同一 Workspace 时使用通用 HTTP 客户端及 Vite 开发代理。
+
+Rust Server 适配器随项目安装关系型持久化、MongoDB、缓存、消息队列、对象存储、gRPC、日志和 HTTP 中间件 Skill。可在 [能力地图的 Rust Server 部分](CAPABILITIES.md#rust-server) 查找各项入口。创建后从服务成员的 `.harness/bifang/SKILLS.md` 打开本地 Skill。
 
 ```sh
 node scripts/harness.mjs packs sync --pack rust-server

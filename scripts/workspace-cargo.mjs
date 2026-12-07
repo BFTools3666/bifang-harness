@@ -121,6 +121,17 @@ function canonical(value) {
 
 const sameSpec = (left, right) => JSON.stringify(canonical(left)) === JSON.stringify(canonical(right));
 
+function hasExistingFeatures(current, requested) {
+  const left = typeof current === 'string' ? { version: current, features: [] } : current;
+  const right = typeof requested === 'string' ? { version: requested, features: [] } : requested;
+  if (!left || typeof left !== 'object' || !right || typeof right !== 'object') return false;
+  const { features: existing = [], ...currentSettings } = left;
+  const { features: required = [], ...requestedSettings } = right;
+  return Array.isArray(existing) && Array.isArray(required)
+    && sameSpec(currentSettings, requestedSettings)
+    && required.every(feature => existing.includes(feature));
+}
+
 /** 按表头切分；第一个块为表头之前的内容（header 为 null）。 */
 export function splitSections(text) {
   const sections = [{ header: null, lines: [] }];
@@ -264,10 +275,10 @@ class CargoWorkspace {
     }
   }
 
-  register(name, spec, source) {
+  register(name, spec, source, { reuseFeatures = false } = {}) {
     const current = this.registry.get(name);
     if (current !== undefined) {
-      if (!sameSpec(current, spec)) {
+      if (!sameSpec(current, spec) && !(reuseFeatures && hasExistingFeatures(current, spec))) {
         throw new Error('Workspace 已登记 ' + name + ' = ' + renderValue(current) + '，' + source + ' 需要 ' + renderValue(spec) +
           '。请先统一根 Cargo.toml 的登记');
       }
@@ -357,7 +368,7 @@ export function liftProjectWorkspace({ root, directory, rootText, frameworkCrate
   const dependencies = sections.find(section => section.header === 'workspace.dependencies');
   for (const item of dependencies ? assignments(dependencies) : []) {
     if (item.path.length !== 1) throw new Error(directory + ' 的 [workspace.dependencies] 不支持写法：' + item.path.join('.'));
-    workspace.register(item.key, registrySpec(item.value, projectRoot, root), directory + '/Cargo.toml');
+    workspace.register(item.key, registrySpec(item.value, projectRoot, root), directory + '/Cargo.toml', { reuseFeatures: true });
   }
   const crates = [...members.map(member => path.join(projectRoot, member, cargoManifest)),
     ...frameworkCrates.map(crate => path.join(root, crate, cargoManifest))];

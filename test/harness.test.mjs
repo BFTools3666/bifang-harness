@@ -102,6 +102,27 @@ test('downstream documentation uses installed references and keeps upstream link
     /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/[^/]+\/\.agents\/skills\/web-review-api-contract\/references\/data-access\.md#/u);
 });
 
+test('Rust Server infrastructure skills are discoverable and load through the adapter', () => {
+  const cases = [
+    ['PostgreSQL', 'persistence'],
+    ['MongoDB', 'mongodb'],
+    ['Redis', 'cache'],
+    ['RocketMQ', 'message-queue'],
+    ['MinIO', 'object-storage'],
+    ['Tonic', 'grpc'],
+    ['JSON 日志', 'logging'],
+    ['CORS', 'http-middleware'],
+  ];
+  const { steps } = harness('load', '--select', 'rust-server.adapter');
+  for (const [query, name] of cases) {
+    const id = 'rust-server.' + name;
+    const { matches } = harness('discover', '--pack', 'rust-server', '--query', query);
+    assert.ok(matches.some(match => match.id === id), id + ' should match ' + query);
+    const step = steps.find(item => item.id === id);
+    assert.ok(step?.content.includes('name: rust-server-' + name + '\n'), id + ' should load its own skill');
+  }
+});
+
 test('map validation accepts CRLF and rejects outdated content', t => {
   const copy = temporary(t);
   for (const name of ['scripts', '.agents', 'AGENTS.md', 'README.md', 'WORKFLOWS.md']) {

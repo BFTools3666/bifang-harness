@@ -569,6 +569,15 @@ async function applyPostHarness({ harnessRoot, values }) {
         packsResult = { mode: 'cache', scope: 'none', cache, status: 'skipped', sources: [] };
       }
     }
+    if (catalog) {
+      const sources = [...new Set([harnessRoot, ...catalog.packs.map(pack => pack.root)])];
+      const cargoOverrides = sources.flatMap(source =>
+        [...findCargoTargetOverrides(source, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
+      if (cargoOverrides.length) {
+        throw new Error('能力包或 Harness 辅助脚本存在私自修改 Rust 构建目录的违规项：' +
+          cargoOverrides.map(item => `${item.file}:${item.line}`).join('；'));
+      }
+    }
   }
 
   // Adapter checks may query Cargo metadata with the project's existing toolchain.
@@ -576,6 +585,7 @@ async function applyPostHarness({ harnessRoot, values }) {
   const targetResults = [];
   for (const target of targets) {
     const projectResults = [];
+    let wrappedTarget = false;
     for (const member of target.members) {
       let layer;
       try {
@@ -589,62 +599,70 @@ async function applyPostHarness({ harnessRoot, values }) {
           message: '该项目尚未接入受管层，如需接入请运行 upgrade --adopt' });
         continue;
       }
-      const preview = await upgradeProject({ catalog, chosen: undefined, values: { root: member.root }, harnessRoot });
-      if (preview.status === 'needs-review') {
-        projectResults.push({ id: member.id, root: member.root, status: 'needs-review', before: layer.sha256, issues: preview.issues });
-        continue;
-      }
-      if (upgradeHasChanges(preview)) {
-        const applied = await upgradeProject({
-          catalog,
-          chosen: undefined,
-          values: { root: member.root, apply: preview.sha256 },
-          harnessRoot,
-        });
-        const verified = await verifyProject({
-          catalog,
-          values: { root: applied.root },
-          installed: readLayer(applied.root),
-        });
-        projectResults.push({
-          id: member.id,
-          root: applied.root,
-          ...(applied.root !== member.root ? { previousRoot: member.root } : {}),
-          status: 'updated',
-          before: preview.before,
-          after: preview.after,
-          migrationAction: preview.migration?.action,
-          operations: preview.operations,
-          projectFiles: preview.framework?.files ?? [],
-          packUpdates: preview.packUpdates ?? [],
-          workspaceFiles: preview.migration?.workspaceFiles ?? [],
-          verification: verified,
-        });
-      } else {
-        const verified = await verifyProject({ catalog, values: { root: member.root }, installed: layer });
-        projectResults.push({
-          id: member.id,
-          root: member.root,
-          status: 'current',
-          inventorySha256: layer.sha256,
-          verification: verified,
-        });
+      try {
+        const preview = await upgradeProject({ catalog, chosen: undefined, values: { root: member.root }, harnessRoot });
+        if (preview.status === 'needs-review') {
+          projectResults.push({ id: member.id, root: member.root, status: 'needs-review', before: layer.sha256, issues: preview.issues });
+          continue;
+        }
+        if (upgradeHasChanges(preview)) {
+          const applied = await upgradeProject({
+            catalog,
+            chosen: undefined,
+            values: { root: member.root, apply: preview.sha256 },
+            harnessRoot,
+          });
+          if (applied.root !== member.root && target.kind === 'project') wrappedTarget = true;
+          const verified = await verifyProject({
+            catalog,
+            values: { root: applied.root },
+            installed: readLayer(applied.root),
+          });
+          projectResults.push({
+            id: member.id,
+            root: applied.root,
+            ...(applied.root !== member.root ? { previousRoot: member.root } : {}),
+            status: 'updated',
+            before: preview.before,
+            after: preview.after,
+            migrationAction: preview.migration?.action,
+            operations: preview.operations,
+            projectFiles: preview.framework?.files ?? [],
+            packUpdates: preview.packUpdates ?? [],
+            workspaceFiles: preview.migration?.workspaceFiles ?? [],
+            verification: verified,
+          });
+        } else {
+          const verified = await verifyProject({ catalog, values: { root: member.root }, installed: layer });
+          projectResults.push({
+            id: member.id,
+            root: member.root,
+            status: 'current',
+            inventorySha256: layer.sha256,
+            verification: verified,
+          });
+        }
+      } catch (error) {
+        projectResults.push({ id: member.id, root: member.root, status: 'error', error: error.message });
       }
     }
-    const workspaceRuntimeUpdates = target.kind === 'workspace'
-      ? applyWorkspaceRuntimeUpdates(target.root, target.manifest)
-      : target.parent?.member ? applyWorkspaceRuntimeUpdates(target.parent.root, target.parent.manifest) : [];
-    const compliance = auditTargetCompliance(target, { harnessRoot });
-    const status = projectResults.some(item => item.status === 'layer-modified') ? 'partial'
+    const effectiveTarget = wrappedTarget
+      ? resolveTargets([target.root], undefined, harnessRoot, packsDir)[0]
+      : target;
+    const workspaceRuntimeUpdates = effectiveTarget.kind === 'workspace'
+      ? applyWorkspaceRuntimeUpdates(effectiveTarget.root, effectiveTarget.manifest)
+      : effectiveTarget.parent?.member ? applyWorkspaceRuntimeUpdates(effectiveTarget.parent.root, effectiveTarget.parent.manifest) : [];
+    const compliance = auditTargetCompliance(effectiveTarget, { harnessRoot });
+    const status = projectResults.some(item => item.status === 'error' || item.status === 'layer-modified') ? 'partial'
       : projectResults.some(item => item.status === 'needs-review') ? 'needs-review'
       : projectResults.some(item => item.status === 'updated') || workspaceRuntimeUpdates.length ? 'updated'
       : projectResults.length && projectResults.every(item => item.status === 'unmanaged') ? 'unmanaged'
       : 'current';
     targetResults.push({
-      kind: target.kind,
-      root: target.root,
+      kind: effectiveTarget.kind,
+      root: effectiveTarget.root,
       status,
-      ...(target.kind === 'workspace' || workspaceRuntimeUpdates.length ? { workspaceRuntimeUpdates } : {}),
+      ...(effectiveTarget.kind === 'workspace' || workspaceRuntimeUpdates.length ? { workspaceRuntimeUpdates } : {}),
       projects: projectResults,
       compliance,
     });
@@ -698,6 +716,12 @@ async function runRecheck({ harnessRoot, values }) {
     for (const pack of preview.packs.packs ?? []) {
       if (pack.directory && fs.lstatSync(pack.directory, { throwIfNoEntry: false })?.isDirectory()) {
         sourceDirs.push(pack.directory);
+      }
+    }
+  } else if (previewCatalog) {
+    for (const pack of previewCatalog.packs) {
+      if (pack.root && fs.lstatSync(pack.root, { throwIfNoEntry: false })?.isDirectory()) {
+        sourceDirs.push(pack.root);
       }
     }
   }

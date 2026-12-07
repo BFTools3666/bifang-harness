@@ -11,7 +11,7 @@
       "summary": "Rust 命令行程序、参数解析、JSON 输出、退出码及原生打包。",
       "keywords": ["Rust CLI", "Clap", "命令行", "JSON 输出", "退出码"],
       "creation": {
-        "order": 6,
+        "order": 7,
         "adapter": "cli.adapter",
         "label": "Rust CLI 命令行工具",
         "description": "创建可在终端运行、可由脚本调用的 Rust 命令行程序。"
@@ -44,7 +44,7 @@
       "summary": "基于 Rust 的本地 stdio MCP 服务、工具契约和原生打包。",
       "keywords": ["Rust MCP", "MCP", "stdio", "rmcp", "工具服务", "归档验收"],
       "creation": {
-        "order": 7,
+        "order": 8,
         "adapter": "mcp.adapter",
         "label": "Rust stdio MCP 服务",
         "description": "创建由 MCP 客户端启动并通过标准输入输出调用的 Rust 工具服务。"
@@ -114,10 +114,10 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust-server",
       "branch": "main",
       "title": "Rust Server",
-      "summary": "Axum + Tokio 后端服务、REST/GraphQL、SeaORM 持久化与可选 SQLite 起步示例、接口验证与原生打包。",
-      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "WebSocket", "SSE", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx"],
+      "summary": "Axum + Tokio 后端服务、REST/GraphQL/实时协议，以及可选关系型数据库、MongoDB、Redis、消息队列、对象存储和结构化日志。",
+      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "S3", "MinIO", "OSS", "COS", "日志"],
       "creation": {
-        "order": 5,
+        "order": 6,
         "adapter": "rust-server.adapter",
         "label": "Rust 后端服务",
         "description": "创建基于 Axum 和 Tokio 的 Rust HTTP 服务，为网页、客户端或其他系统提供 API。"

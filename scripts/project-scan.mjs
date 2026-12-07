@@ -196,11 +196,13 @@ export function scanProject(root, detectors = new Map()) {
     const crate = /^\s*\[package\]\s*$/mu.test(cargo);
     const nsh = nshConfig || (crate && /^\s*["']?nsh-(?:app|core)["']?\s*(?:\.workspace\s*)?=/mu.test(cargo));
     const tauri = tauriConfig || (crate && /^\s*["']?tauri["']?\s*(?:\.workspace\s*)?=/mu.test(cargo));
+    const axum = crate && /^\s*["']?axum["']?\s*(?:\.workspace\s*)?=/mu.test(cargo);
     const plasmo = dependencies.has('plasmo');
     const go = observed('go.mod') ? files.readText(relative('go.mod')) : null;
     const gin = go !== null && /^\s*(?:require\s+)?github\.com\/gin-gonic\/gin\s+\S/mu.test(go);
     if (go !== null) technologies.add('Go');
     if (gin) technologies.add('Gin');
+    if (axum) technologies.add('Axum');
     if (tauri) technologies.add('Tauri');
     if (nsh) technologies.add('NSH');
     if (plasmo) technologies.add('Plasmo');

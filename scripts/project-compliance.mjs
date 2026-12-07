@@ -14,6 +14,7 @@ const requiredGitAttributes = [
   '/*/.harness/release-context.json -text',
   '/.harness/projects/*/release-context.json -text',
   '/*/release-notes.json -text',
+  '/*/docs/releases/*.md -text',
   '/framework/** -text',
 ];
 

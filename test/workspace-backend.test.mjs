@@ -166,7 +166,10 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   const getRuntime = id => fs.readFileSync(path.join(root, id, 'src/data/api/client/httpRuntime.ts'), 'utf8');
   assert.doesNotMatch(getRuntime('suite_web'), /requestGoTransport/u);
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
-  assert.doesNotMatch(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /sea-orm/u);
+  const defaultServerCargo = fs.readFileSync(path.join(root, 'suite_server/server/Cargo.toml'), 'utf8');
+  assert.match(defaultServerCargo, /^default = \[\]$/mu);
+  assert.doesNotMatch(defaultServerCargo, /^sea-orm\b/mu);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^(?:sea-orm|rdkafka|rocketmq-|opendal|mongodb|redis)\b/mu);
   assert.equal(fs.existsSync(path.join(root, 'suite_server/server/src/sqlite.rs')), false);
 
   const selection = ['--select', 'go-server.adapter', '--select', 'react-web.adapter'];
@@ -188,7 +191,7 @@ test('optional Rust Server SQLite keeps default React Web blank and connects its
   const details = harness('form', 'create', '--workspace-members', '--phase', 'details', ...selection);
   const database = details.forms.find(form => form.pack === 'rust-server').fields.find(field => field.id === 'serverDatabase');
   assert.equal(database.default, 'none');
-  assert.deepEqual(database.options.map(option => option.value), ['none', 'sqlite']);
+  assert.deepEqual(database.options.map(option => option.value), ['none', 'sqlite', 'postgres', 'mysql', 'mongo']);
   const webFeatures = details.forms.find(form => form.pack === 'react-web').fields.find(field => field.id === 'webFeatures');
   assert.deepEqual(webFeatures.default, []);
 
@@ -201,12 +204,23 @@ test('optional Rust Server SQLite keeps default React Web blank and connects its
 
   const read = file => fs.readFileSync(path.join(root, file), 'utf8');
   const cargo = read('Cargo.toml');
-  assert.match(cargo, /^sea-orm = .*"sqlx-sqlite"/mu);
-  assert.match(cargo, /^sea-orm-migration = .*"sqlx-sqlite"/mu);
-  assert.match(read('suite_server/server/Cargo.toml'), /^sea-orm-migration\.workspace = true$/mu);
+  assert.match(cargo, /^sea-orm-migration = /mu);
+  assert.match(read('suite_server/server/Cargo.toml'), /^sea-orm-migration = .*"sqlx-sqlite"/mu);
   assert.match(read('suite_server/server/src/main.rs'), /^mod sqlite;$/mu);
   assert.match(read('suite_server/server/src/sqlite/migration.rs'), /impl MigratorTrait/u);
   assert.equal(fs.existsSync(path.join(root, 'suite_server/server/data')), false);
+  const state = 'suite_server/.harness/bifang/';
+  const inventory = JSON.parse(read(state + 'inventory.json'));
+  const map = read(state + 'SKILLS.md');
+  const guide = 'references/infrastructure.md';
+  assert.ok(fs.existsSync(path.join(root, state, 'skills/rust-server-adapter/', guide)));
+  for (const name of ['persistence', 'mongodb', 'cache', 'message-queue', 'object-storage', 'grpc', 'logging', 'http-middleware']) {
+    const skill = 'skills/rust-server-' + name + '/SKILL.md';
+    assert.ok(inventory.active.includes('rust-server.' + name));
+    assert.ok(map.includes('](' + skill + ')'));
+    const links = [...read(state + skill).matchAll(/\]\(([^)\s]+)\)/gu)].map(([, link]) => link.split('#')[0]);
+    assert.ok(links.includes('../rust-server-adapter/' + guide), name + ' should link to the local guide');
+  }
 
   assert.equal(JSON.parse(read('workspace.json')).backend.member, 'suite_server');
   assert.match(read('suite_web/.env.dev'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
@@ -290,4 +304,92 @@ test('finalize allows additive workspace backend metadata when adding server and
   const finalized = harness('finalize', '--root', root, '--project', 'suite_server', '--project', 'suite_nsh',
     '--fallback-username', 'tester', '--apply', secondPreview.sha256);
   assert.equal(finalized.status, 'finalized');
+});
+
+test('Plasmo Extension with Rust Server skips Go transport, dual Tauri members merge cleanly, and backend sync preserves custom policies', t => {
+  const { root, harness, writeRequest } = fixture(t);
+
+  // 1. Create Workspace with Rust Server + Plasmo Extension (firefox first) + Tauri (without deep-link) + NSH.
+  const firstReq = writeRequest({
+    adapterPlatforms: {
+      'rust-server': ['server'],
+      'plasmo-extension': ['firefox-mv2', 'chrome-mv3'],
+      tauri: ['macos'],
+      nsh: ['macos', 'web'],
+    },
+    adapterOptions: {
+      'plasmo-extension': { serverMode: 'create' },
+      tauri: { serverMode: 'create' },
+      nsh: { serverMode: 'create' },
+    },
+  });
+  const created = harness('create', '--workspace-members', '--root', root, '--request', firstReq,
+    '--select', 'rust-server.adapter', '--select', 'plasmo-extension.adapter',
+    '--select', 'tauri.adapter', '--select', 'nsh.desktop', '--select', 'nsh.web', '--apply');
+  assert.equal(created.status, 'created');
+
+  // Plasmo Extension connected to Rust Server must NOT install requestGoTransport or goTransport.ts.
+  const extRuntime = fs.readFileSync(path.join(root, 'suite_extension/src/data/api/client/httpRuntime.ts'), 'utf8');
+  assert.doesNotMatch(extRuntime, /requestGoTransport/u);
+  assert.equal(fs.existsSync(path.join(root, 'suite_extension/src/data/api/client/goTransport.ts')), false);
+  // Plasmo Extension exposes unique dev entries regardless of extension-targets.json ordering.
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
+  const extEntry = manifest.projects.find(p => p.id === 'suite_extension');
+  assert.deepEqual(extEntry.development.map(d => d.id), ['chrome-mv3', 'firefox-mv2']);
+  const extTargetsPath = path.join(root, 'suite_extension/extension-targets.json');
+  const extPkgPath = path.join(root, 'suite_extension/package.json');
+  fs.writeFileSync(extTargetsPath, JSON.stringify(['firefox-mv2', 'chrome-mv3'], null, 2) + '\n');
+  const extPkg = JSON.parse(fs.readFileSync(extPkgPath, 'utf8'));
+  extPkg.scripts['dev:chrome'] = 'node scripts/build.mjs dev chrome-mv3';
+  fs.writeFileSync(extPkgPath, JSON.stringify(extPkg, null, 2) + '\n');
+  const reorderedVerify = harness('verify', '--root', root, '--project', 'suite_extension');
+  const checkedExt = reorderedVerify.evidence.find(item => item.workspace?.development);
+  assert.deepEqual(checkedExt.workspace.development.map(d => d.id), ['firefox-mv2', 'chrome-mv3']);
+  // Rust Server should include Tauri & NSH Web dev CORS origins and exclude unused heavy crates from root Cargo.toml.
+  const rustHttp = fs.readFileSync(path.join(root, 'suite_server/server/src/http_baseline.rs'), 'utf8');
+  assert.match(rustHttp, /http:\/\/localhost:1420/u);
+  assert.match(rustHttp, /http:\/\/127\.0\.0\.1:8790/u);
+  const rootCargo = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
+  assert.doesNotMatch(rootCargo, /^(?:rdkafka|rocketmq-|opendal|mongodb|redis)\b/mu);
+
+  // 2. Append a second Tauri member WITH single-instance + deep-link in the same Workspace (no Cargo conflict).
+  const secondReq = writeRequest({
+    projectId: 'suite_deep',
+    adapterPlatforms: { tauri: ['macos'] },
+    adapterOptions: { tauri: { serverMode: 'create' } },
+  });
+  const added = harness('add', '--workspace-members', '--root', root, '--request', secondReq,
+    '--select', 'tauri.adapter', '--select', 'tauri.single-instance', '--select', 'tauri.deep-link', '--apply');
+  assert.equal(added.status, 'added');
+  const deepCargo = fs.readFileSync(path.join(root, 'suite_deep_tauri/suite_deep_tauri_gui/src-tauri/Cargo.toml'), 'utf8');
+  assert.match(deepCargo, /^tauri-plugin-single-instance = \{ workspace = true, features = \["deep-link"\] \}$/mu);
+
+  // 3. Custom Tauri CSP img-src, NSH custom HTTP grant, and duplicate .env keys are preserved/cleaned on backend sync.
+  const tauriConfPath = path.join(root, 'suite_tauri/suite_tauri_gui/src-tauri/tauri.conf.json');
+  const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+  tauriConf.app.security.csp += '; img-src \'self\' https://cdn.images.test';
+  fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + '\n');
+
+  const nshConfPath = path.join(root, 'suite_nsh/suite_nsh/nsh.json');
+  const nshConf = JSON.parse(fs.readFileSync(nshConfPath, 'utf8'));
+  const customGrant = { host: 'cdn.images.test', schemes: ['https'], port: 443, pathPrefix: '/' };
+  nshConf.capabilities.network.http.push(customGrant);
+  fs.writeFileSync(nshConfPath, JSON.stringify(nshConf, null, 2) + '\n');
+
+  const extBetaPath = path.join(root, 'suite_extension/.env.beta');
+  fs.writeFileSync(extBetaPath, 'PLASMO_PUBLIC_API_BASE_URL=https://stale.example.test\nPLASMO_PUBLIC_API_BASE_URL=https://old.example.test\n');
+
+  harness('backend', '--root', root, '--stage', 'beta', '--url', 'https://beta.new.test', '--apply');
+
+  const updatedTauri = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
+  assert.match(updatedTauri.app.security.csp, /img-src 'self' https:\/\/cdn\.images\.test/u);
+  assert.match(updatedTauri.app.security.csp, /https:\/\/beta\.new\.test/u);
+
+  const updatedNsh = JSON.parse(fs.readFileSync(nshConfPath, 'utf8'));
+  assert.ok(updatedNsh.capabilities.network.http.some(g => g.host === 'cdn.images.test'));
+  assert.ok(updatedNsh.capabilities.network.http.some(g => g.host === 'beta.new.test'));
+
+  const updatedEnvLines = fs.readFileSync(extBetaPath, 'utf8').trim().split('\n')
+    .filter(line => line.startsWith('PLASMO_PUBLIC_API_BASE_URL='));
+  assert.deepEqual(updatedEnvLines, ['PLASMO_PUBLIC_API_BASE_URL=https://beta.new.test']);
 });

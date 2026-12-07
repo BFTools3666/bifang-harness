@@ -114,6 +114,14 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '执行 [数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' + migrationInstructions, rustInstructions));
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
+  if (!workspace) {
+    put('.gitattributes', [
+      '/.harness/bifang/** -text',
+      '/.harness/release-context.json -text',
+      '/release-notes.json -text',
+      '/docs/releases/*.md -text',
+    ].join('\n') + '\n');
+  }
   return files;
 }
 

@@ -119,7 +119,7 @@ export function workspaceFiles(manifest, rustInstructions) {
     '仅复用已明确关联到当前成员的目标。适用目标有多个时只展示该成员的 `targets` 多选题，收到答复再处理下一成员。唯一适用目标直接采用，缺少适用目标时报告受阻成员。\n\n' +
     '仅在用户明确要求打包时，从已发布标签按每个选定目标分别预览 `build --root <Workspace> --project <ID> --tag <标签> --stage <阶段> --capability <能力 ID> --target <目标 ID>`，凭摘要执行 `--apply`。' +
     '用户指定本地提交时，用 `build --root <Workspace> --project <ID> --commit <SHA> --stage release --local <打包能力 ID> --target <目标 ID>` 预览单次单目标。批量用 `--request <批量 JSON>`，每个成员、能力与目标的组合单独填写一项，共用同一提交和阶段。' +
-    '使用已启用的 Go 本机开发能力时，加 `--local go-server.local-build` 从当前工作树构建。Harness 将制品收集至根目录 `release/artifacts/`，路径和清单见返回的 `artifacts` 与 `manifest`。\n\n' +
+    '使用已启用的本机开发构建能力时，加 `--local go-server.local-build` 或 `--local rust-server.local-build` 从当前工作树构建。Harness 将制品收集至根目录 `release/artifacts/`，路径和清单见返回的 `artifacts` 与 `manifest`。\n\n' +
     'Plan、ADR 和 ChangeLog 用 Harness `record` 按事项和项目范围新增。单成员记录按成员 ID 归档，跨成员记录位于同类型的 `_shared/`。' +
     '发布标签保留此前随源码合入的记录。' +
     '并行补充或修订时，在各自分支创建记录，用 `refs` 引用已有记录，可用 `author` 署名。PR 描述可链接本次记录与验证。\n\n' +
@@ -133,7 +133,7 @@ export function workspaceFiles(manifest, rustInstructions) {
   return new Map([
     ['package.json', { bytes: jsonBytes(packageJson) }],
     [workspaceManifest, { bytes: jsonBytes(manifest) }],
-    ...(monorepo ? [['.gitignore', { bytes: Buffer.from(['/.harness/workspace-add.lock/', '/.harness/.bifang-project-*/', ...workspaceCargoIgnore].join('\n') + '\n') }],
+    ...(monorepo ? [['.gitignore', { bytes: Buffer.from(['/.harness/workspace-add.lock/', '/.harness/.bifang-project-*/', '/release/', ...workspaceCargoIgnore].join('\n') + '\n') }],
       ['.gitattributes', { bytes: Buffer.from(releaseAttributes) }],
       ['framework/.gitkeep', { bytes: Buffer.alloc(0) }]] : []),
     ...[...runtimeSources].map(([target, source]) => [target, { bytes: fs.readFileSync(new URL('./' + source, import.meta.url)) }]),

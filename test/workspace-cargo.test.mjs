@@ -80,6 +80,43 @@ test('member workspaces merge into one root registry and members only inherit fr
   }
 });
 
+test('appending a Rust Server reuses the existing SQLite workspace feature set', t => {
+  const root = scratch(t);
+  const seaOrm = 'sea-orm = { version = "=2.0.4", default-features = false, features = ["macros", "runtime-tokio", "sqlx-sqlite"] }';
+  const migration = 'sea-orm-migration = { version = "=2.0.4", default-features = false, features = ["runtime-tokio", "sqlx-sqlite"] }';
+  memberWorkspace(root, 'sqlite', { extra: [seaOrm, migration].join('\n') });
+  const existing = liftProjectWorkspace({
+    root, directory: 'sqlite', rootText: workspaceCargoTemplate(), frameworkCrates: ['framework/sqlite_domain'],
+  });
+  const requested = 'sea-orm = { version = "=2.0.4", default-features = false, features = ["macros"] }';
+  memberWorkspace(root, 'api', {
+    extra: requested + '\nsea-orm-migration = { version = "=2.0.4", default-features = false }',
+  });
+  const memberManifest = path.join(root, 'api/api_app/Cargo.toml');
+  const inherited = 'sea-orm = { workspace = true, optional = true }';
+  fs.writeFileSync(memberManifest, fs.readFileSync(memberManifest, 'utf8').replace('[dependencies]\n',
+    '[dependencies]\n' + inherited + '\nsea-orm-migration.workspace = true\n'));
+
+  const merged = liftProjectWorkspace({ root, directory: 'api', rootText: existing, frameworkCrates: ['framework/api_domain'] });
+  assert.deepEqual(merged.split('\n').filter(line => /^sea-orm(?:-migration)? = /u.test(line)), [seaOrm, migration]);
+  assert.ok(fs.readFileSync(memberManifest, 'utf8').split('\n').includes(inherited));
+
+  for (const [id, incompatible] of [
+    ['version', requested.replace('=2.0.4', '=2.0.3')],
+    ['source', requested.replace('version = "=2.0.4",', 'version = "=2.0.4", registry = "private",')],
+    ['defaults', requested.replace('default-features = false', 'default-features = true')],
+    ['driver', requested.replace('["macros"]', '["macros", "sqlx-postgres"]')],
+  ]) {
+    memberWorkspace(root, id, { extra: incompatible });
+    assert.throws(() => liftProjectWorkspace({ root, directory: id, rootText: merged }), /Workspace 已登记 sea-orm /u);
+  }
+
+  memberWorkspace(root, 'direct');
+  fs.appendFileSync(path.join(root, 'direct/direct_app/Cargo.toml'), requested + '\n');
+  assert.throws(() => liftProjectWorkspace({ root, directory: 'direct', rootText: merged }),
+    /Workspace 已登记 sea-orm /u);
+});
+
 test('a crate registered with another spec, an unknown section or a lock policy stops the merge', t => {
   const root = scratch(t);
   memberWorkspace(root, 'alpha');

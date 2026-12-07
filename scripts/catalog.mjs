@@ -256,6 +256,7 @@ export function readPackRegistry() {
   const { externalPacks, disabledPacks, builtInPacks } = readBuiltInCatalog();
   const reserved = new Set([...disabledPacks, ...builtInPacks.map(({ id }) => id)]);
   const entries = Object.entries(externalPacks);
+  const creationOrders = new Map();
   for (const [id, entry] of entries) {
     if (!packName.test('bifang-skills-for-' + id) || reserved.has(id)) {
       throw new Error('无效的远端能力包 ID：' + id);
@@ -265,6 +266,13 @@ export function readPackRegistry() {
       // 创建入口只登记同步前展示所需的信息；成员后缀、布局、角色与互斥以 pack.json 为准。
       assertFields(entry.creation, ['order', 'adapter', 'label', 'description'], id + ' creation');
       assertIds([entry.creation.adapter], id + ' creation.adapter');
+      if (!Number.isInteger(entry.creation.order) || entry.creation.order < 1) {
+        throw new Error('无效的 creation.order：' + id);
+      }
+      if (creationOrders.has(entry.creation.order)) {
+        throw new Error(`重复的 creation.order ${entry.creation.order}：${creationOrders.get(entry.creation.order)}、${id}`);
+      }
+      creationOrders.set(entry.creation.order, id);
     }
     if (entry.url === undefined || entry.branch === undefined) throw new Error('远端能力包须声明仓库和分支：' + id);
     readRepository({ url: entry.url, branch: entry.branch }, id);
@@ -594,9 +602,20 @@ export function validateCatalog(catalog) {
   for (const directory of new Set(catalog.packs.map(pack => pack.root))) {
     const root = path.join(directory, '.agents', 'skills');
     for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
-      const file = path.join(root, entry.name, 'SKILL.md');
-      if (entry.isDirectory() && fs.existsSync(file) && !registered.has(file)) {
+      if (!entry.isDirectory()) continue;
+      const skillDir = path.join(root, entry.name);
+      const file = path.join(skillDir, 'SKILL.md');
+      if (fs.existsSync(file) && !registered.has(file)) {
         throw new Error(`Skill 尚未登记：${file}`);
+      }
+      const vendorDir = path.join(skillDir, 'assets', 'vendor');
+      if (fs.lstatSync(vendorDir, { throwIfNoEntry: false })?.isDirectory()) {
+        for (const vendored of fs.readdirSync(vendorDir, { withFileTypes: true })) {
+          const vendoredFile = path.join(vendorDir, vendored.name, 'SKILL.md');
+          if (vendored.isDirectory() && fs.existsSync(vendoredFile) && !registered.has(vendoredFile)) {
+            throw new Error(`Vendored Skill 尚未登记：${vendoredFile}`);
+          }
+        }
       }
     }
   }

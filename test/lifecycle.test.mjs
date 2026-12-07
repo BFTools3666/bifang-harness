@@ -378,11 +378,11 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   }
   assert.match(cargoManifest, /^rust-version = "1\.100\.0"$/mu);
   assert.match(cargoManifest, /^tauri = "~2\.13\.0"$/mu);
-  assert.match(cargoManifest, /^tauri-plugin-dialog = \{ version = "2\.8\.4", default-features = false, features = \["xdg-portal"\] \}$/mu);
+  assert.match(cargoManifest, /^tauri-plugin-dialog = \{ version = "2\.9\.0", default-features = false, features = \["xdg-portal"\] \}$/mu);
   assert.equal(frontendManifest.dependencies['@tauri-apps/api'], '>=2.13.0 <2.14.0');
   assert.equal(frontendManifest.devDependencies['@tauri-apps/cli'], '>=2.13.0 <2.14.0');
   assert.deepEqual(tauriConfig.bundle.linux.deb.depends, ['xdg-desktop-portal', 'zenity']);
-  assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link: enabled$/mu);
+  assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link = enabled$/mu);
   const native = fs.readFileSync(path.join(root, 'sample_tauri_gui/src-tauri/src/lib.rs'), 'utf8');
   assert.match(native, /sample_tauri_core::scaffold_status\(\)/u);
   assert.match(native, /tauri_plugin_single_instance::init[\s\S]+tauri_plugin_deep_link::init/u);
@@ -403,7 +403,7 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   assert.ok(fs.existsSync(path.join(root, managed, 'skills/bifang-ui-visual-design/SKILL.md')));
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/bifang-rust-migration')));
   assert.ok(fs.existsSync(path.join(root, managed, 'skills/bifang-rust-best-practices/SKILL.md')));
-  assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link: enabled$/mu);
+  assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link = enabled$/mu);
   failed(root, 'create', /目标必须为空/u, ...packs, ...createArgs, '--apply');
 });
 
