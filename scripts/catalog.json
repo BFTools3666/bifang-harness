@@ -4,6 +4,19 @@
     "branch": "main"
   },
   "externalPacks": {
+    "cli": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-cli",
+      "branch": "main",
+      "title": "Rust CLI",
+      "summary": "Rust 命令行程序、参数解析、JSON 输出、退出码及原生打包。",
+      "keywords": ["Rust CLI", "Clap", "命令行", "JSON 输出", "退出码"],
+      "creation": {
+        "order": 6,
+        "adapter": "cli.adapter",
+        "label": "Rust CLI 命令行工具",
+        "description": "创建可在终端运行、可由脚本调用的 Rust 命令行程序。"
+      }
+    },
     "git": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-git",
       "branch": "main",
@@ -22,6 +35,19 @@
         "adapter": "go-server.adapter",
         "label": "Go 后端服务",
         "description": "创建向网页、客户端或其他系统提供 API 的服务。"
+      }
+    },
+    "mcp": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-mcp",
+      "branch": "main",
+      "title": "Rust stdio MCP",
+      "summary": "基于 Rust 的本地 stdio MCP 服务、工具契约和原生打包。",
+      "keywords": ["Rust MCP", "MCP", "stdio", "rmcp", "工具服务"],
+      "creation": {
+        "order": 7,
+        "adapter": "mcp.adapter",
+        "label": "Rust stdio MCP 服务",
+        "description": "创建由 MCP 客户端启动并通过标准输入输出调用的 Rust 工具服务。"
       }
     },
     "nsh": {
@@ -228,5 +254,5 @@
     "react-web.write-recovery": "react.write-recovery",
     "react-web.event-stream": "react.event-stream"
   },
-  "disabledPacks": ["cli", "mantine", "mcp"]
+  "disabledPacks": ["mantine"]
 }

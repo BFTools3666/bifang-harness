@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/catalog.mjs';
 import { projectStatePath } from '../scripts/lifecycle-io.mjs';
 import { engineArgs, engineFile as engine, packRoot, resource, testCatalog } from './workspace.mjs';
@@ -15,7 +14,6 @@ import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/ic
 import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = path.dirname(path.dirname(engine));
-const workspace = fileURLToPath(new URL('../../', import.meta.url));
 const tauriProfile = resource('tauri.adapter', 'scripts/tauri_profile_from_plan.mjs');
 const roleIds = ['product-manager', 'designer', 'project-manager', 'developer', 'tester', 'operations'];
 const designerReference = 'references/frontend-design-direction';
@@ -60,7 +58,9 @@ test('published map matches all discoverable capability entries', () => {
   assert.ok(map.capabilities.some(item => item.id === 'nsh.design'));
   assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['ui', 'workflow']);
   for (const id of ['git', 'release', 'version']) assert.equal(map.packs.find(pack => pack.id === id).builtIn, false);
-  assert.ok(!map.capabilities.some(item => /^(cli|mantine|mcp)\./u.test(item.id)));
+  for (const id of ['cli.adapter', 'cli.package', 'mcp.adapter', 'mcp.package']) {
+    assert.ok(map.capabilities.some(item => item.id === id), id);
+  }
   assert.ok(!map.packs.some(pack => pack.id === 'mantine'));
   const markdown = output(engine, ['map', '--format', 'markdown']);
   for (const { id, url, branch } of readPackRegistry()) {
@@ -105,6 +105,8 @@ test('host adapters expand the applicable shared language standards', () => {
     ['react-web.adapter', ['react.foundation']],
     ['plasmo-extension.adapter', ['react.foundation']],
     ['go-server.adapter', []],
+    ['cli.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
+    ['mcp.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
   ];
   for (const [adapter, expected] of cases) {
     const { steps } = harness('load', '--select', adapter);
@@ -302,6 +304,8 @@ test('roles load independently and can share the current capability plan', t => 
 
 test('the operations role loads the packaging guide and form from each selected host pack', () => {
   const cases = [
+    ['cli.adapter', 'cli.package', ['cli-macos', 'cli-windows', 'cli-linux']],
+    ['mcp.adapter', 'mcp.package', ['mcp-macos', 'mcp-windows', 'mcp-linux']],
     ['react-web.adapter', 'react-web.build', ['web']],
     ['plasmo-extension.adapter', 'plasmo-extension.package', ['chrome-mv3', 'firefox-mv2']],
     ['go-server.adapter', 'go-server.package', ['darwin/amd64', 'darwin/arm64', 'linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64']],
@@ -332,6 +336,8 @@ test('project intake offers development capabilities as one multi-select after b
     ['react-web.adapter', /React.*Web/u],
     ['plasmo-extension.adapter', /Plasmo.*扩展|扩展.*Plasmo/u],
     ['go-server.adapter', /Go.*(?:后端服务|服务端)/u],
+    ['cli.adapter', /Rust CLI.*命令行/u],
+    ['mcp.adapter', /Rust stdio MCP.*服务/u],
   ]);
   const adapters = [...testCatalog().capabilities.values()]
     .filter(entry => entry.projectEntry && entry.hooks.initialize && entry.hooks.check);
@@ -773,7 +779,7 @@ test('selected desktop, web and server capabilities can create one combined proj
 
 test('Git, version and release load from independent directories without an adapter', t => {
   const root = temporary(t);
-  for (const id of ['cli', 'mantine', 'mcp', 'ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
+  for (const id of ['mantine', 'ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
   for (const id of ['git', 'release', 'version']) fs.cpSync(packRoot(id), path.join(root, 'bifang-skills-for-' + id), {
     recursive: true,
     filter: file => path.basename(file) !== '.git',
@@ -809,7 +815,7 @@ test('Mantine list skills load from their selected host pack', () => {
     const { steps } = harness('load', '--select', id);
     const list = steps.find(step => step.id === id);
     assert.equal(list.pack, host);
-    assert.ok(list.skill.startsWith(path.join(workspace, 'bifang-skills-for-' + host, '.agents', 'skills') + path.sep));
+    assert.ok(list.skill.startsWith(path.join(packRoot(host), '.agents', 'skills') + path.sep));
     assert.ok(steps.some(step => step.id === 'ui.foundation'));
     assert.ok(!steps.some(step => step.pack === other || step.pack === 'mantine'));
   }
