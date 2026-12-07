@@ -132,6 +132,20 @@
 | `rust.review` | [Rust 代码审查](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-review/SKILL.md) | 验证 | `rust.best-practices` | — | — | — |
 | `rust.core-review` | [Rust Core 与适配器边界审查](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-core-review/SKILL.md) | 验证 | `rust.core`、`rust.dependency-review` | — | — | — |
 
+## [Rust Server](https://github.com/BFTools3666/bifang-skills-for-rust-server)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `rust-server.adapter` | [Rust HTTP 服务项目适配器](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-adapter/SKILL.md) · [创建表单](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-adapter/references/creation-form.json) | 实施 | `rust.best-practices` | `rust-server.package` | — | — |
+| `rust-server.local-build` | [构建 Rust Server 本机开发二进制](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-build-local/SKILL.md) | 交付 | `rust-server.adapter`、`rust.dependency-review` | — | — | — |
+| `rust-server.test` | [Rust 服务行为与联调验证](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-test/SKILL.md) | 验证 | `rust-server.adapter` | — | — | — |
+| `rust-server.graphql` | [Rust GraphQL 查询与 REST 边界](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-graphql/SKILL.md) | 实施 | `rust-server.adapter` | `rust-server.test` | — | — |
+| `rust-server.persistence` | [Rust 数据库迁移与仓储](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-persistence/SKILL.md) | 实施 | `rust-server.adapter` | — | — | — |
+| `rust-server.file-operations` | [Rust 服务端文件操作](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-file-operations/SKILL.md) | 实施 | `rust-server.adapter`、`rust.file-operations` | — | — | — |
+| `rust-server.external-command` | [Rust 服务端外部进程](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-external-command/SKILL.md) | 实施 | `rust-server.adapter`、`rust.external-process` | — | — | — |
+| `rust-server.email-verification` | [Rust 邮箱验证码与真实投递](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-email-verification/SKILL.md) | 实施 | `rust-server.adapter` | — | — | — |
+| `rust-server.package` | [配置并打包 Rust Server](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-package/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-package/references/package-form.json) | 交付 | `rust-server.adapter`、`rust.dependency-review` | — | — | — |
+
 ## [Tauri](https://github.com/BFTools3666/bifang-skills-for-tauri)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
