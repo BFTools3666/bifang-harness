@@ -221,6 +221,7 @@ test('all five adapters expose hooks.detect and validateOptions catches invalid 
   checkRejected('go-server.adapter', ['server'], { 'go-server': { serverMode: 'none' } }, /go-server 不接受后端参数/u);
   checkRejected('plasmo-extension.adapter', ['chrome-mv3'], {}, /最多 75 个字符/u, { nameEn: 'A'.repeat(76) });
   checkRejected('go-server.adapter', ['server'], { 'go-server': { serverDatabase: 'oracle' } }, /serverDatabase/u);
+  checkRejected('rust-server.adapter', ['server'], { 'rust-server': { serverDatabase: 'oracle' } }, /serverDatabase/u);
   checkRejected('tauri.adapter', ['macos'], { tauri: { sidebarMode: 'invalid' } }, /sidebar-?mode/iu);
   checkRejected('nsh.web', ['web'], { nsh: { sidebarMode: 'compact' } }, /desktop|sidebarMode/u);
   checkRejected('react-web.adapter', ['web'], {}, /nameEn 应为英文名称/u, { nameEn: '纯中文名称' });

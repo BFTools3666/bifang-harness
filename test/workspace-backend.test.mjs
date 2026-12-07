@@ -166,6 +166,8 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   const getRuntime = id => fs.readFileSync(path.join(root, id, 'src/data/api/client/httpRuntime.ts'), 'utf8');
   assert.doesNotMatch(getRuntime('suite_web'), /requestGoTransport/u);
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /sea-orm/u);
+  assert.equal(fs.existsSync(path.join(root, 'suite_server/server/src/sqlite.rs')), false);
 
   const selection = ['--select', 'go-server.adapter', '--select', 'react-web.adapter'];
   const details = harness('form', 'add', '--workspace-members', '--root', root, '--phase', 'details', ...selection);
@@ -178,6 +180,35 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   assert.equal(saved.backend.member, 'suite_server');
   assert.doesNotMatch(getRuntime('extra_web'), /requestGoTransport/u);
   assert.match(fs.readFileSync(path.join(root, 'extra_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
+});
+
+test('Rust Server details opt into SeaORM and SQLite in a new React Web workspace', t => {
+  const { root, harness, writeRequest } = fixture(t);
+  const selection = ['--select', 'rust-server.adapter', '--select', 'react-web.adapter'];
+  const details = harness('form', 'create', '--workspace-members', '--phase', 'details', ...selection);
+  const database = details.forms.find(form => form.pack === 'rust-server').fields.find(field => field.id === 'serverDatabase');
+  assert.equal(database.default, 'none');
+  assert.deepEqual(database.options.map(option => option.value), ['none', 'sqlite']);
+
+  const request = writeRequest({
+    adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] },
+    adapterOptions: { 'rust-server': { serverDatabase: 'sqlite' }, 'react-web': { serverMode: 'create' } },
+  });
+  const created = harness('create', '--workspace-members', '--root', root, '--request', request, ...selection, '--apply');
+  assert.equal(created.status, 'created');
+
+  const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  const cargo = read('Cargo.toml');
+  assert.match(cargo, /^sea-orm = .*"sqlx-sqlite"/mu);
+  assert.match(cargo, /^sea-orm-migration = .*"sqlx-sqlite"/mu);
+  assert.match(read('suite_server/server/Cargo.toml'), /^sea-orm-migration\.workspace = true$/mu);
+  assert.match(read('suite_server/server/src/main.rs'), /sqlite::routes\(\)\.await\?/u);
+  assert.match(read('suite_server/server/src/sqlite/migration.rs'), /create_notes/u);
+  assert.match(read('suite_server/server/src/sqlite/notes.rs'), /\/api\/v1\/notes/u);
+  assert.equal(fs.existsSync(path.join(root, 'suite_server/server/data/notes.sqlite3')), false);
+
+  assert.equal(JSON.parse(read('workspace.json')).backend.member, 'suite_server');
+  assert.match(read('suite_web/.env.dev'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 });
 
 test('same-batch existing backend shares URL across clients while respecting explicit overrides and offline members', t => {
