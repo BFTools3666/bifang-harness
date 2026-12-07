@@ -246,6 +246,8 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
     '--apply', ...useScope).status, 'created');
   const inventory = JSON.parse(fs.readFileSync(path.join(root, '.harness/bifang/inventory.json'), 'utf8'));
   assert.deepEqual(inventory.packSources, scoped.sources);
+  const skill = fs.readFileSync(path.join(root, '.harness/bifang/skills/go-server-adapter/SKILL.md'), 'utf8');
+  assert.match(skill, /\[Shared Rust Core\]\(\.\.\/rust-core\/SKILL\.md\)/u);
   const verified = engineRun(['verify', '--root', root], offline);
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(JSON.parse(verified.stdout).evidence[0].status, 'initial');

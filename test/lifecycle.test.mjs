@@ -141,7 +141,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       assert.match(invoke(root, process.execPath, args).stderr, /输出目录已存在/u);
     } else {
       const skill = path.join(root, managed, 'skills', hostSkill, 'SKILL.md');
-      assert.match(fs.readFileSync(skill, 'utf8'), /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-react-foundation\/SKILL\.md/u);
+      assert.match(fs.readFileSync(skill, 'utf8'), /\]\(\.\.\/bifang-react-foundation\/SKILL\.md\)/u);
       assert.ok(fs.existsSync(path.resolve(path.dirname(skill), '../bifang-react-foundation/SKILL.md')));
       assert.equal(JSON.parse(contents).name, id);
       assert.equal(result.initialized[0].serverMode, 'none');
@@ -391,8 +391,8 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   const index = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
   assert.match(index, /`tauri\.list-view`[^\n]+skills\/desktop-implement-list-view\/SKILL\.md/u);
   const tauriSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-gui-adapter/SKILL.md'), 'utf8');
-  assert.match(tauriSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-react-foundation\/SKILL\.md/u);
-  assert.match(tauriSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-rust\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-rust-core\/SKILL\.md/u);
+  assert.match(tauriSkill, /\]\(\.\.\/bifang-react-foundation\/SKILL\.md\)/u);
+  assert.match(tauriSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
   // Tauri keeps the desktop guidance; the shared React pack ships the list page templates.
   assert.ok(fs.existsSync(path.join(root, managed, 'skills/desktop-implement-list-view/references/checklist.md')));
   assert.match(index, /`react\.list-page`[^\n]+skills\/bifang-react-list-page\/SKILL\.md/u);
@@ -428,7 +428,7 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   const runner = path.join(root, managed, 'skills/desktop-add-nsh-adapter/assets/runtime/run_scoped_tests.mjs');
   assert.match(invoke(root, process.execPath, [runner, 'rust']).stderr, /Rust 定向测试要求/u);
   const nshSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-nsh-adapter/SKILL.md'), 'utf8');
-  assert.match(nshSkill, /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-rust\/blob\/(?:main|[a-f0-9]{40})\/\.agents\/skills\/bifang-rust-core\/SKILL\.md/u);
+  assert.match(nshSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/bifang-react-foundation')));
   let product = path.join(root, 'Cargo.toml');
   const original = fs.readFileSync(product);

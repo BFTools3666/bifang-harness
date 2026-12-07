@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/catalog.mjs';
 import { projectStatePath } from '../scripts/lifecycle-io.mjs';
+import { buildLayer } from '../scripts/managed-layer.mjs';
+import { planSelection } from '../scripts/selection.mjs';
 import { engineArgs, engineFile as engine, packRoot, resource, testCatalog } from './workspace.mjs';
 import { requireShipTarget } from '../scripts/workflow-forms.mjs';
 import { acceptsWorkspaceBackend, describeAdapterCreationForm } from '../scripts/shared-creation-fields.mjs';
@@ -78,6 +80,26 @@ test('published map matches all discoverable capability entries', () => {
       }
     }
   }
+});
+
+test('downstream documentation uses installed references and keeps upstream links for optional material', () => {
+  const catalog = testCatalog();
+  const plan = planSelection(catalog, ['react.event-stream', 'rust-server.graphql', 'ui.brand-support']);
+  const { files } = buildLayer(plan, catalog, harnessRoot);
+  const read = name => files.get('skills/' + name + '/SKILL.md').bytes.toString('utf8');
+  const apiContract = 'web-review-api-contract/references/data-access.md';
+  assert.ok(files.has('skills/' + apiContract));
+  assert.match(read('web-review-api-contract'), /\]\(\.\/references\/data-access\.md#列表查询协议强约定\)/u);
+  assert.ok(read('web-implement-event-stream').includes('](../' + apiContract + ')'));
+  assert.ok(read('rust-server-graphql').includes('](../' + apiContract + '#'));
+  const brand = 'bifang-ui-brand-support/assets/brand-support';
+  assert.ok([...files.keys()].some(file => file.startsWith('skills/' + brand + '/')));
+  assert.match(read('bifang-ui-brand-support'), /\]\(\.\/assets\/brand-support\)/u);
+
+  const standalone = buildLayer(planSelection(catalog, ['rust-server.graphql']), catalog, harnessRoot).files;
+  assert.ok(!standalone.has('skills/' + apiContract));
+  assert.match(standalone.get('skills/rust-server-graphql/SKILL.md').bytes.toString('utf8'),
+    /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/[^/]+\/\.agents\/skills\/web-review-api-contract\/references\/data-access\.md#/u);
 });
 
 test('map validation accepts CRLF and rejects outdated content', t => {

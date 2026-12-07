@@ -41,11 +41,13 @@ function sources(entries, cache) {
 }
 
 function mappedPaths(files, entries) {
+  const entryFiles = new Map(entries.map(step => ['skills/' + skillName(step) + '/SKILL.md', step.skill]));
   const map = new Map();
-  for (const step of entries) map.set(step.skill, 'skills/' + skillName(step) + '/SKILL.md');
   for (const [relative, file] of files) {
+    const source = entryFiles.get(relative) ?? file;
     map.set(file, relative);
-    let original = path.dirname(file);
+    map.set(source, relative);
+    let original = path.dirname(source);
     let destination = path.posix.dirname(relative);
     while (destination.startsWith('skills/')) {
       if (!map.has(original)) map.set(original, destination);
@@ -72,7 +74,7 @@ function content(file, relative, map, catalog, cache) {
   if (relative.endsWith('.md')) {
     const markdown = pinSourceLinks(original.toString('utf8'), catalog.packSources);
     return Buffer.from(markdown.replace(/(?<!!)\[([^\]\n]+)\]\(([^()\s]+)\)/gu, (match, label, target) => {
-      if (target.startsWith(catalog.repository.url + '/blob/')) {
+      if (/^https:\/\//iu.test(target)) {
         const resolved = sourceReference(target, catalog);
         const installed = resolved && mappedLink(file, relative, target, map, resolved);
         return installed ? '[' + label + '](' + installed + ')' : match;

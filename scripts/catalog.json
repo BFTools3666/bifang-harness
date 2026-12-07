@@ -28,8 +28,8 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-go-server",
       "branch": "main",
       "title": "Go Server",
-      "summary": "Go + Gin 后端服务、GORM/SQLite 持久化、REST/GraphQL 与多平台打包。",
-      "keywords": ["Go", "Gin", "后端服务", "REST API", "GraphQL", "SQLite", "MySQL", "PostgreSQL"],
+      "summary": "Go + Gin 后端服务、GORM 与 MongoDB 持久化、REST/GraphQL、可选基础设施与多平台打包。",
+      "keywords": ["Go", "Gin", "后端服务", "REST API", "GraphQL", "SQLite", "MySQL", "PostgreSQL", "MongoDB", "Swagger", "Redis", "WebSocket", "SSE", "gRPC", "消息队列", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "日志", "对象存储", "S3", "MinIO", "OSS", "COS"],
       "creation": {
         "order": 5,
         "adapter": "go-server.adapter",
@@ -42,7 +42,7 @@
       "branch": "main",
       "title": "Rust stdio MCP",
       "summary": "基于 Rust 的本地 stdio MCP 服务、工具契约和原生打包。",
-      "keywords": ["Rust MCP", "MCP", "stdio", "rmcp", "工具服务"],
+      "keywords": ["Rust MCP", "MCP", "stdio", "rmcp", "工具服务", "归档验收"],
       "creation": {
         "order": 7,
         "adapter": "mcp.adapter",
@@ -55,7 +55,7 @@
       "branch": "main",
       "title": "NSH",
       "summary": "Native Shell Mixed 全端应用，按需启用桌面、移动、Web 或终端界面与共享 Rust Core。",
-      "keywords": ["NSH", "Native Shell", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端"],
+      "keywords": ["NSH", "Native Shell", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端", "nsh-extra", "camera", "location", "photos", "push", "speech", "share", "相机", "定位", "相册", "推送", "语音识别", "分享", "OAuth", "nsh-oauth2", "自启", "开机启动", "autostart", "通知", "Notifications", "全局快捷键", "GlobalShortcut"],
       "creation": {
         "order": 2,
         "adapter": "nsh.adapter",
@@ -68,7 +68,7 @@
       "branch": "main",
       "title": "Plasmo Extension",
       "summary": "Chrome MV3 与 Firefox MV2 浏览器扩展、React popup/options 与扩展存储。",
-      "keywords": ["Plasmo", "浏览器扩展", "Web Extension", "Chrome MV3", "Firefox MV2", "popup", "options"],
+      "keywords": ["Plasmo", "浏览器扩展", "Web Extension", "Chrome MV3", "Firefox MV2", "popup", "options", "后台恢复", "跨上下文通信", "Port 重连"],
       "creation": {
         "order": 4,
         "adapter": "plasmo-extension.adapter",
@@ -81,7 +81,7 @@
       "branch": "main",
       "title": "共用 React 标准",
       "summary": "跨宿主 React 组件基线、API 契约、HTTP 接线、身份会话、访问控制、存储、事件流与国际化。",
-      "keywords": ["React", "HTTP", "API 契约", "身份会话", "权限控制", "浏览器存储", "SSE", "i18n"]
+      "keywords": ["React", "HTTP", "API 契约", "身份会话", "权限控制", "浏览器存储", "SSE", "恢复游标", "i18n", "国际化", "写入恢复", "写操作恢复", "结果未知"]
     },
     "react-web": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-react-web",
@@ -115,7 +115,7 @@
       "branch": "main",
       "title": "Rust Server",
       "summary": "Axum + Tokio 后端服务、REST/GraphQL、SeaORM 持久化与可选 SQLite 起步示例、接口验证与原生打包。",
-      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "SeaORM", "SQLite", "ORM", "SQLx"],
+      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "WebSocket", "SSE", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx"],
       "creation": {
         "order": 5,
         "adapter": "rust-server.adapter",
@@ -128,7 +128,7 @@
       "branch": "main",
       "title": "Tauri",
       "summary": "Tauri 2 + Rust Core + React WebView 跨平台桌面应用与本机安装包。",
-      "keywords": ["Tauri", "Tauri 2", "桌面应用", "WebView", "IPC", "托盘", "深链接", "DMG", "NSIS"],
+      "keywords": ["Tauri", "Tauri 2", "桌面应用", "WebView", "IPC", "CSP", "签名", "公证", "托盘", "深链接", "DMG", "NSIS"],
       "creation": {
         "order": 1,
         "adapter": "tauri.adapter",
@@ -185,7 +185,7 @@
         {
           "id": "ui.foundation",
           "title": "跨框架界面基座与数据网格",
-          "keywords": ["UI 规范", "设计基座", "主题", "数据网格", "可访问性"],
+          "keywords": ["UI 规范", "设计基座", "主题", "数据网格", "data-grid.md", "可访问性"],
           "phase": "prepare",
           "skill": ".agents/skills/bifang-ui-foundation/SKILL.md"
         },
@@ -236,7 +236,7 @@
           "id": "workflow.workspace",
           "title": "Workspace 创建、既有项目接入与下游升级",
           "phase": "prepare",
-          "keywords": ["Workspace", "多项目", "子项目", "目录清单", "启动调试", "按需安装 Skill", "下游升级", "既有项目", "技术栈扫描", "接入 Plan", "framework", "core-first", "共享业务库", "共享资源", "公共资源", "assets", "keys", "相对路径", "upgrade", "adopt"],
+          "keywords": ["Workspace", "多项目", "子项目", "目录清单", "启动调试", "按需安装 Skill", "下游升级", "既有项目", "技术栈扫描", "接入 Plan", "framework", "core-first", "共享业务库", "cli-mcp-shared-core", "共享资源", "公共资源", "assets", "keys", "相对路径", "upgrade", "adopt"],
           "skill": ".agents/skills/bifang-workflow-workspace/SKILL.md",
           "requires": ["workflow.forms"]
         },
@@ -244,7 +244,7 @@
           "id": "workflow.stages",
           "title": "开发、测试与发布门禁",
           "phase": "prepare",
-          "keywords": ["dev test beta release", "BIFANG_STAGE", "E2E", "语义审查", "推送前单元测试", "ponytail", "ponytail-review", "ponytail-audit"],
+          "keywords": ["dev test beta release", "BIFANG_STAGE", "E2E", "语义审查", "推送前单元测试", "数据库迁移", "database-migration-check", "ponytail", "ponytail-review", "ponytail-audit"],
           "skill": ".agents/skills/bifang-workflow-stages/SKILL.md"
         },
         {
