@@ -40,6 +40,14 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(goPack.synced, false);
   assert.equal(goPack.syncCommand, 'node scripts/harness.mjs packs sync --pack go-server');
 
+  const rust = runRaw(['discover', '--pack', 'rust-server', '--query', 'Axum', '--cache-dir', cache]);
+  assert.equal(rust.status, 0, rust.stderr);
+  const [rustPack] = JSON.parse(rust.stdout).matches;
+  assert.equal(rustPack.id, 'rust-server.adapter');
+  assert.equal(rustPack.pack, 'rust-server');
+  assert.equal(rustPack.synced, false);
+  assert.equal(rustPack.syncCommand, 'node scripts/harness.mjs packs sync --pack rust-server');
+
   const tauri = runRaw(['discover', '--query', 'Tauri', '--cache-dir', cache]);
   assert.equal(tauri.status, 0, tauri.stderr);
   assert.ok(JSON.parse(tauri.stdout).matches.some(item => item.pack === 'tauri' && item.synced === false));

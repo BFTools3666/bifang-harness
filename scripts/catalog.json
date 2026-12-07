@@ -110,6 +110,19 @@
       "summary": "BeautifulRust 写法规范、Cargo 工作区、依赖准入、文件与进程契约、代码审查与 Rust 迁移。",
       "keywords": ["Rust", "Cargo", "BeautifulRust", "Core", "rust-anything", "代码审查", "迁移"]
     },
+    "rust-server": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-rust-server",
+      "branch": "main",
+      "title": "Rust Server",
+      "summary": "Axum + Tokio 后端服务、REST/GraphQL、持久化、接口验证与原生打包。",
+      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "SQLx"],
+      "creation": {
+        "order": 5,
+        "adapter": "rust-server.adapter",
+        "label": "Rust 后端服务",
+        "description": "创建基于 Axum 和 Tokio 的 Rust HTTP 服务，为网页、客户端或其他系统提供 API。"
+      }
+    },
     "tauri": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-tauri",
       "branch": "main",

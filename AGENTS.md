@@ -4,7 +4,7 @@
 
 ## 源码仓库的 Git 工作方式
 
-本 Harness 源码仓库及 [登记的十二个 BFTools3666 Skill 源码仓库](https://github.com/BFTools3666/bifang-harness/blob/main/scripts/catalog.json) 日常在各自的 `main` 开发。获准直接推送主分支的维护任务，在通过相关检查后快进推送并复核远端提交。
+本 Harness 源码仓库及 [登记的 BFTools3666 Skill 源码仓库](https://github.com/BFTools3666/bifang-harness/blob/main/scripts/catalog.json) 日常在各自的 `main` 开发。获准直接推送主分支的维护任务，在通过相关检查后快进推送并复核远端提交。
 
 用户说「提交」时，本次请求即授权本地提交、推送工作分支并创建或更新面向远端主分支的 PR。源码仓从最新远端主线建立或复用工作分支，只纳入本轮变更，通过源码门禁后直接推送并核对 PR 链接。已有本轮提交时沿用，用户指定「仅本地提交」时在本地提交完成后结束。
 

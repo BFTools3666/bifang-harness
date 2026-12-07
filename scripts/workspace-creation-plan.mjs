@@ -21,6 +21,15 @@ export function planWorkspaceMembers(catalog, chosen = []) {
   }
   if (!adapters.size) throw new Error('请选择一个有创建入口的框架能力');
 
+  const suffixes = new Map();
+  for (const adapter of adapters.values()) {
+    const existing = suffixes.get(adapter.memberSuffix);
+    if (existing) {
+      throw new Error(`${existing} 与 ${adapter.id} 都使用 _${adapter.memberSuffix} 后缀，请分批使用不同的项目 ID 创建`);
+    }
+    suffixes.set(adapter.memberSuffix, adapter.id);
+  }
+
   const sharedPacks = new Set(catalog.packs.filter(pack => pack.builtIn).map(pack => pack.id));
   for (const step of orderCapabilities(catalog, projectDefaultsFor(catalog))) sharedPacks.add(step.pack);
   const assigned = new Set();

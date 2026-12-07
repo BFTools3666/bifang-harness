@@ -58,7 +58,7 @@ test('published map matches all discoverable capability entries', () => {
   assert.ok(map.capabilities.some(item => item.id === 'nsh.design'));
   assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['ui', 'workflow']);
   for (const id of ['git', 'release', 'version']) assert.equal(map.packs.find(pack => pack.id === id).builtIn, false);
-  for (const id of ['cli.adapter', 'cli.package', 'mcp.adapter', 'mcp.package']) {
+  for (const id of ['cli.adapter', 'cli.package', 'mcp.adapter', 'mcp.package', 'rust-server.adapter', 'rust-server.package']) {
     assert.ok(map.capabilities.some(item => item.id === id), id);
   }
   assert.ok(!map.packs.some(pack => pack.id === 'mantine'));
@@ -105,6 +105,7 @@ test('host adapters expand the applicable shared language standards', () => {
     ['react-web.adapter', ['react.foundation']],
     ['plasmo-extension.adapter', ['react.foundation']],
     ['go-server.adapter', []],
+    ['rust-server.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
     ['cli.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
     ['mcp.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
   ];
@@ -336,6 +337,7 @@ test('project intake offers development capabilities as one multi-select after b
     ['react-web.adapter', /React.*Web/u],
     ['plasmo-extension.adapter', /Plasmo.*扩展|扩展.*Plasmo/u],
     ['go-server.adapter', /Go.*(?:后端服务|服务端)/u],
+    ['rust-server.adapter', /Rust.*(?:后端服务|服务端)/u],
     ['cli.adapter', /Rust CLI.*命令行/u],
     ['mcp.adapter', /Rust stdio MCP.*服务/u],
   ]);
@@ -386,6 +388,13 @@ test('project intake offers development capabilities as one multi-select after b
   const details = harness('form', 'create', '--phase', 'details', '--root', proposedRoot, '--select', 'go-server.adapter');
   assert.deepEqual(details.forms.map(form => form.capability), ['go-server.adapter']);
   assert.ok(!fs.existsSync(proposedRoot));
+});
+
+test('Workspace creation rejects backend adapters with the same member suffix before preparing details', () => {
+  const result = invoke(engine, ['form', 'create', '--workspace-members', '--phase', 'details',
+    '--select', 'go-server.adapter', '--select', 'rust-server.adapter']);
+  assert.equal(result.status, 1);
+  assert.match(result.stderr, /go-server\.adapter.*rust-server\.adapter.*_server.*分批/u);
 });
 
 test('creation forms expose only the documented phases', t => {
