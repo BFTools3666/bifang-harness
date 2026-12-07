@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { hook } from '../scripts/lifecycle-io.mjs';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
+import { planSelection } from '../scripts/selection.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
 
@@ -310,6 +312,33 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', as
     assert.ok(fs.existsSync(path.join(root, 'framework', item.name + '_domain', 'Cargo.toml')));
     const evidence = run('verify', applied.root).evidence.find(report => report.capability === item.adapter);
     assert.equal(evidence.frameworkCore, '../framework/' + item.name + '_domain/Cargo.toml');
+  }
+});
+
+test('automatic adoption selects only the declared CLI and MCP binary crates', async t => {
+  const catalog = testCatalog();
+  for (const interfaces of [['cli'], ['mcp'], ['cli', 'mcp']]) {
+    const projectId = 'existing_' + interfaces.join('_');
+    const root = fixture(t, projectId);
+    const identity = { projectId, targetPlatforms: ['macos'] };
+    const adapters = interfaces.map(name => name + '.adapter');
+    const plan = planSelection(catalog, adapters);
+    for (const adapter of adapters) {
+      const initialize = await hook(plan.steps.find(step => step.id === adapter), 'initialize');
+      await initialize({ root, identity, plan });
+    }
+
+    const preview = run('upgrade', root, '--adopt');
+    assert.equal(preview.status, 'preview', JSON.stringify(preview.issues));
+    assert.equal(preview.mode, 'adapter');
+    assert.deepEqual(preview.decisions.map(({ directory, capability, status }) => [directory, capability, status]),
+      interfaces.map(name => [projectId + '_' + name, name + '.adapter', 'selected']));
+    assert.equal(fs.existsSync(path.join(root, '.harness')), false);
+
+    const applied = run('upgrade', root, '--adopt', '--apply', preview.sha256);
+    assert.equal(applied.status, 'applied');
+    assert.deepEqual(applied.verification.adapters.map(({ capability }) => capability), adapters);
+    assert.deepEqual(run('verify', applied.root).evidence.map(({ capability }) => capability), adapters);
   }
 });
 

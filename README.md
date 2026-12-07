@@ -380,8 +380,8 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 
 | 项目事实 | 能力选择 |
 | --- | --- |
-| Cargo `interfaces` 包含 `cli`，具备对应的 CLI 二进制成员 | 接入时用 `--select cli.adapter` 显式选择 |
-| Cargo `interfaces` 包含 `mcp`，具备使用 `rmcp` 的 stdio MCP 成员 | 接入时用 `--select mcp.adapter` 显式选择 |
+| Cargo `interfaces` 包含 `cli`，且对应的 `<projectId>_cli` 二进制成员通过检查 | `upgrade --adopt` 自动选择 `cli.adapter` |
+| Cargo `interfaces` 包含 `mcp`，且使用 `rmcp` 的 `<projectId>_mcp` 成员通过检查 | `upgrade --adopt` 自动选择 `mcp.adapter` |
 | Cargo `interfaces` 包含 `gui`，框架为 Tauri 或未声明 | `tauri.adapter`，加已启用的桌面选项 |
 | Cargo `interfaces` 为顶层 `nsh` | 按 `nsh-targets` 选 `nsh.desktop`、`nsh.mobile`、`nsh.web`、`nsh.tui` |
 | 桌面 profile 中的 `single_instance`、`deep_link` | 选择对应宿主的 `.single-instance`、`.deep-link` |
