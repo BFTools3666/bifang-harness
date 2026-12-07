@@ -49,6 +49,8 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
     member: 'suite_server',
     baseUrls: { dev: 'http://127.0.0.1:8080' },
   });
+  assert.match(fs.readFileSync(path.join(root, 'suite_web/src/data/api/client/httpRuntime.ts'), 'utf8'), /requestGoTransport/u);
+  assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 
   // 2. Reject insecure remote release URL.
   const insecure = run('backend', '--root', root, '--stage', 'release', '--url', 'http://api.example.test', '--apply');
@@ -153,6 +155,29 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_API_BASE_URL=http:\/\/127\.0\.0\.1:9090$/mu);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8')).backend.baseUrls.dev, 'http://127.0.0.1:8080');
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/backend.config.json'), 'utf8')).dev, 'http://127.0.0.1:8080');
+});
+
+test('React Web uses the selected Rust backend even when an additional Go backend is created later', t => {
+  const { root, harness, writeRequest } = fixture(t);
+  const created = writeRequest({ adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] } });
+  harness('create', '--workspace-members', '--root', root, '--request', created,
+    '--select', 'rust-server.adapter', '--select', 'react-web.adapter', '--apply');
+
+  const getRuntime = id => fs.readFileSync(path.join(root, id, 'src/data/api/client/httpRuntime.ts'), 'utf8');
+  assert.doesNotMatch(getRuntime('suite_web'), /requestGoTransport/u);
+  assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
+
+  const selection = ['--select', 'go-server.adapter', '--select', 'react-web.adapter'];
+  const details = harness('form', 'add', '--workspace-members', '--root', root, '--phase', 'details', ...selection);
+  const modes = details.forms.find(form => form.pack === 'react-web').fields.find(field => field.id === 'serverMode');
+  assert.match(modes.options.find(mode => mode.value === 'create').label, /suite_server/u);
+
+  const added = writeRequest({ projectId: 'extra', adapterPlatforms: { 'go-server': ['server'], 'react-web': ['web'] } });
+  harness('add', '--workspace-members', '--root', root, '--request', added, ...selection, '--apply');
+  const saved = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
+  assert.equal(saved.backend.member, 'suite_server');
+  assert.doesNotMatch(getRuntime('extra_web'), /requestGoTransport/u);
+  assert.match(fs.readFileSync(path.join(root, 'extra_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 });
 
 test('same-batch existing backend shares URL across clients while respecting explicit overrides and offline members', t => {

@@ -61,8 +61,8 @@ export function splitBackendOptions(options = {}) {
   return { own, backend };
 }
 
-/** 端只接收规范化后的 { serverMode, baseUrls }；接入方式、地址与 HTTPS 规则在此统一校验。 */
-export function normalizeBackendOptions(adapter, input, hasServer) {
+/** Harness 统一校验接入方式和地址，并在已知同 Workspace 适配器时提供其 ID。 */
+export function normalizeBackendOptions(adapter, input, hasServer, adapterId) {
   const serverMode = effectiveServerMode(adapter, input, hasServer);
   if (!serverModes.includes(serverMode)) throw new Error(adapter.id + ' 的 serverMode 请选择 ' + serverModes.join('、'));
   if (serverMode === 'create' && !hasServer) {
@@ -79,7 +79,7 @@ export function normalizeBackendOptions(adapter, input, hasServer) {
     throw new Error(adapter.id + ' 的 serverMode=none 不能配置服务地址');
   }
   if (serverMode !== 'none' && !baseUrls.dev) throw new Error(adapter.id + ' 的服务接线需要 devBaseUrl');
-  return { serverMode, baseUrls };
+  return { serverMode, baseUrls, ...(serverMode === 'create' && adapterId ? { adapterId } : {}) };
 }
 
 function readJsonIfExists(file) {
@@ -104,7 +104,8 @@ async function inspectMemberBackend(workspaceRoot, project, catalogFor) {
   if (!layer) return null;
   const plan = planSelection(catalogFor(memberRoot, layer), layer.selection.selected);
   const base = { id: project.id, directory: project.directory };
-  if (plan.steps.some(isBackendAdapter)) return { ...base, role: 'server', connected: false, baseUrls: {}, sources: {} };
+  const server = plan.steps.find(isBackendAdapter);
+  if (server) return { ...base, role: 'server', adapterId: server.id, connected: false, baseUrls: {}, sources: {} };
   const client = plan.steps.find(step => step.hooks.inspectBackend);
   if (!client) return null;
   const report = await (await hook(client, 'inspectBackend'))({ root: memberRoot, plan });
@@ -180,6 +181,7 @@ async function inspectBackendOf(workspace, catalogFor, requiredProjectIds) {
     workspaceRoot: workspace.root,
     hasServer: Boolean(member),
     member,
+    adapterId: members.find(item => item.id === member && item.role === 'server')?.adapterId,
     recordedMember: recordedMember ?? null,
     recordedBaseUrls,
     baseUrls,
@@ -249,6 +251,7 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
   }
 
   const member = existingBackend?.member ?? (batchServer ? serverMemberId : undefined);
+  const backendAdapterId = existingBackend?.member ? existingBackend.adapterId : batchServer?.id;
   const nextBaseUrls = { ...(existingBackend?.baseUrls ?? {}), ...explicitShared };
   if (member || connected.length) {
     for (const stage of serviceStages) {
@@ -262,7 +265,7 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
     ? { ...(member ? { member } : {}), ...(Object.keys(nextBaseUrls).length ? { baseUrls: nextBaseUrls } : {}) }
     : undefined;
 
-  return { adapterOptions: resolvedAdapterOptions, sharedUrls, backend };
+  return { adapterOptions: resolvedAdapterOptions, sharedUrls, backend, backendAdapterId };
 }
 
 function atomicWrite(file, bytes) {

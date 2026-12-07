@@ -24,15 +24,15 @@ const notConnected = { value: 'none', label: '暂不接入，可以以后添加'
 const existingService = { value: 'existing', label: '接入已有后端' };
 
 function backendFields({ preferWorkspaceBackend }, batchBackend, workspaceBackend) {
-  const existingMember = !batchBackend && workspaceBackend?.hasServer ? workspaceBackend.member : undefined;
+  const existingMember = workspaceBackend?.hasServer ? workspaceBackend.member : undefined;
   const withBackend = Boolean(batchBackend || existingMember);
   const configuredUrls = workspaceBackend?.baseUrls ?? {};
   const configuredStages = Object.keys(configuredUrls);
   const inheritedDevUrl = configuredUrls.dev;
   const existing = { answers: { serverMode: ['existing'] } };
   const modeOptions = [notConnected, existingService,
-    ...(batchBackend ? [{ value: 'create', label: '接入本次创建的后端（' + batchBackend.title + '）' }] : []),
-    ...(existingMember ? [{ value: 'create', label: '接入当前 Workspace 的后端（' + existingMember + '）' }] : [])];
+    ...(existingMember ? [{ value: 'create', label: '接入当前 Workspace 的后端（' + existingMember + '）' }]
+      : batchBackend ? [{ value: 'create', label: '接入本次创建的后端（' + batchBackend.title + '）' }] : [])];
   const inheritedNote = configuredStages.length
     ? '当前 Workspace 已配置 ' + configuredStages.join('、') + ' 阶段服务地址，接入后默认直接沿用，不再重复询问，除非用户要求更换。'
     : '同一 Workspace 的服务地址（dev/test/beta/release）只需配置一次，其他端默认沿用，除非用户要求更换。';
