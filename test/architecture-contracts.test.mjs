@@ -137,6 +137,8 @@ test('script policy catches executable dependencies in scripts, templates, workf
     ['README.md', ['~~~sh', interpreter + ' tools/check', '~~~'].join('\n')],
     ['requirements-dev.txt', ''],
     ['helper.py.template', ''],
+    ['requirements.txt.template', ''],
+    ['pyproject.toml.tmpl', ''],
   ];
   for (const [name, contents] of snippets) {
     const file = path.join(dir, name);
@@ -169,6 +171,12 @@ test('validate blocks unauthorized Rust build target directory overrides in help
     ['package.json', JSON.stringify({ scripts: { build: 'CARGO_TARGET_DIR=./target cargo build' } })],
     ['.cargo/config.toml', '[build]\ntarget-dir = "local-target"\n'],
     ['ci.yml', 'env:\n  CARGO_BUILD_BUILD_DIR: /tmp/build\n'],
+    ['.cargo/config.toml.template', '[build]\ntarget-dir = "local-target"\n'],
+    ['assets/cargo-config.toml', '[build]\nbuild-dir = "local-build"\n'],
+    ['assets/test/gen.sh', 'export CARGO_TARGET_DIR=./out\n'],
+    ['assets/package.json.template', JSON.stringify({ scripts: { build: 'cargo build --target-dir out' } })],
+    ['assets/tauri.conf.json', JSON.stringify({ build: { beforeBuildCommand: 'CARGO_TARGET_DIR=out cargo build' } })],
+    ['.agents/skills/alpha-entry/references/build.md', '# Build\n\n~~~sh\ncargo build --target-dir out\n~~~\n'],
   ];
   for (const [relative, content] of violations) {
     const file = path.join(packRoot, relative);
@@ -185,6 +193,7 @@ test('validate blocks unauthorized Rust build target directory overrides in help
   const safe = path.join(packRoot, 'scripts/check.mjs');
   fs.mkdirSync(path.dirname(safe), { recursive: true });
   fs.writeFileSync(safe, "if (!process.env.CARGO_TARGET_DIR) console.log('ok');\n");
+  fs.writeFileSync(path.join(packRoot, 'README.md'), '辅助脚本不得使用 `--target-dir` 或设置 `CARGO_TARGET_DIR`。\n');
   assert.deepEqual([...findCargoTargetOverrides(packRoot)], []);
   const clean = runRaw(['validate', '--packs-dir', dir]);
   assert.equal(clean.status, 0, clean.stderr);

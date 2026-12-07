@@ -58,11 +58,8 @@ function managedPrefixesFor(target) {
     if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) prefixes.push(relative);
   };
   for (const member of target.members ?? []) {
-    try {
-      addManaged(projectStatePath(member.root, 'bifang'));
-    } catch {
-      addManaged(path.join(member.root, '.harness', 'bifang'));
-    }
+    // An unresolvable state directory is reported as a structure issue by the member check.
+    try { addManaged(projectStatePath(member.root, 'bifang')); } catch {}
   }
   return [...new Set(prefixes)];
 }
@@ -340,37 +337,6 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
           recommendation: 'Monorepo 仅保留 Workspace 根 Git 仓库，清理嵌套 .git 后重新校验',
         });
       }
-      if (typeof member.stateDirectory === 'string') {
-        const legacyState = path.join(member.root, '.harness');
-        if (fs.lstatSync(legacyState, { throwIfNoEntry: false })) {
-          structureIssues.push({
-            file: legacyState,
-            relative: toPosix(path.relative(root, legacyState)),
-            category: 'structure',
-            reason: `成员 ${member.id} 已声明集中状态目录 ${member.stateDirectory}，但成员内仍残留旧 .harness 目录`,
-            recommendation: '清理成员内重复的旧 .harness 目录并确保所有引用指向集中状态目录',
-          });
-        }
-      }
-    }
-
-    // 检查旧版 NSH 成员内嵌脚本目录与新受管运行入口并存导致的路径分叉。
-    const legacyNshScripts = path.join(member.root, '.agents', 'skills', 'desktop-add-nsh-adapter', 'scripts');
-    let managedNshRuntime = false;
-    try {
-      managedNshRuntime = fs.lstatSync(
-        projectStatePath(member.root, 'bifang/skills/desktop-add-nsh-adapter/assets/runtime'),
-        { throwIfNoEntry: false },
-      )?.isDirectory() === true;
-    } catch { /* ignore */ }
-    if (managedNshRuntime && fs.lstatSync(legacyNshScripts, { throwIfNoEntry: false })?.isDirectory()) {
-      structureIssues.push({
-        file: legacyNshScripts,
-        relative: toPosix(path.relative(root, legacyNshScripts)),
-        category: 'structure',
-        reason: `成员 ${member.id} 已安装受管 NSH 运行入口，但仍保留旧位置脚本目录 .agents/skills/desktop-add-nsh-adapter/scripts`,
-        recommendation: '将引用迁移至受管入口并清理旧目录',
-      });
     }
 
     // 检查 framework 共享库相对路径约束。
@@ -390,10 +356,11 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
     let stagesFile;
     try {
       stagesFile = path.join(projectStateDirectory(member.root), 'stages.json');
-    } catch {
-      stagesFile = path.join(member.root, '.harness', 'stages.json');
+    } catch (error) {
+      structureIssues.push({ file: member.root, relative: toPosix(path.relative(root, member.root)) || '.',
+        category: 'structure', reason: error.message, recommendation: '每个成员只保留一份状态目录后重新校验' });
     }
-    const stages = readJsonSafe(stagesFile);
+    const stages = stagesFile && readJsonSafe(stagesFile);
     if (stages) {
       checkRouteArrayReferences(root, stagesFile, member.root, stages.test?.unit,
         `成员 ${member.id} stages.json test.unit`, brokenReferences, cargoTargetOverrides);

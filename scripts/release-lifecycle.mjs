@@ -116,7 +116,7 @@ function startReleaseFix(driver, source) {
   return driver.createBranch(plan);
 }
 
-// Pinned release packs use the original logical context path for filesystem and Git operations.
+// release.workflow addresses its context by the logical member path; map it to the resolved state directory.
 export function releaseStateHost(releaseGit) {
   const context = '.harness/release-context.json';
   return {
@@ -149,7 +149,7 @@ export function releaseStateHost(releaseGit) {
 async function releaseWorkflow(catalog, cargoConfigFile) {
   const { createReleaseWorkflow } = await loadReleaseComponent(catalog, 'scripts/release-workflow.mjs');
   if (typeof createReleaseWorkflow !== 'function') throw new Error('release.workflow 缺少发布流程入口');
-  return createReleaseWorkflow({
+  const workflow = createReleaseWorkflow({
     digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
     readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion, startReleaseFix,
     readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration,
@@ -158,11 +158,14 @@ async function releaseWorkflow(catalog, cargoConfigFile) {
     testProjectUnits: (root, reports, config) => testProjectUnits(root, reports, config, cargoConfigFile),
     applyPackage: context => applyPackage({ ...context, cargoConfigFile }),
   });
+  if (!workflow.usesRemoteSource || !workflow.buildsWithHarness) {
+    throw new Error('release.workflow 版本过旧，请先预览并应用成员 upgrade');
+  }
+  return workflow;
 }
 
 export async function prepareRelease(input) {
   const workflow = await releaseWorkflow(input.catalog, input.cargoConfigFile);
-  if (!workflow.usesRemoteSource) throw new Error('新发布需要支持远端主分支同步的 release.workflow，请先预览并应用成员 upgrade');
   return workflow.prepareRelease(input);
 }
 
@@ -172,29 +175,12 @@ export async function shipRelease(input, { packageOnly = false } = {}) {
   const { catalog, values, cargoConfigFile } = input;
   const root = projectRoot(values.root);
   const workflow = await releaseWorkflow(catalog, cargoConfigFile);
-  if (packageOptions.some(key => values[key] !== undefined)) {
-    if (!workflow.usesRemoteSource) throw new Error('按标签打包需要更新 release.workflow 与 git.release 能力');
-    return workflow.shipRelease({ ...input, packageOnly: true });
-  }
+  if (packageOptions.some(key => values[key] !== undefined)) return workflow.shipRelease({ ...input, packageOnly: true });
   const context = projectStatePath(root, 'release-context.json');
   if (!fs.existsSync(context)) throw new Error('按标签打包需要 --tag、--stage、--capability 和 --target');
   const release = readJson(context);
   if (release.after?.action === 'push') assertReleasePush(release.branch, release.channel, release.channelRef ?? release.channel);
-  if (workflow.buildsWithHarness) return workflow.shipRelease({ ...input, packageOnly });
-  if (values.apply === undefined && !packageOnly) return workflow.shipRelease(input);
-  // A pinned older release pack still owns its tag checks and preview format.
-  if (release.after?.action !== 'package') {
-    if (packageOnly) throw new Error('build 需要已登记的 package 构建动作');
-    return workflow.shipRelease(input);
-  }
-  const { sha256: expected, status, ...preview } = await workflow.shipRelease({ ...input, values: { ...values, apply: undefined } });
-  if (status !== 'preview' || preview.route?.action !== 'package') throw new Error('需要打包预览');
-  if (values.apply === undefined) return { status, sha256: expected, ...preview };
-  if (values.apply !== expected) throw new Error('交付预览摘要不匹配');
-  const state = releaseProject(catalog, root);
-  const checks = await projectChecks(root, state.plan, projectFramework(root));
-  return applyPackage({ catalog, root, release, preview, checks, cargoConfigFile,
-    config: releaseGateConfiguration(root, checks, release), driver: await releaseGit(state, root, release.channel) });
+  return workflow.shipRelease({ ...input, packageOnly });
 }
 
 export async function buildProject(input) {

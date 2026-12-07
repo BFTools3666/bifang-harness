@@ -228,8 +228,7 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
       ? ' 本批共用已选提交和 release 阶段。用 build --commit <SHA> --stage release 配合 --local <能力 ID> --target <目标> 或批量 --request 预览。批量请求中每个确认的目标占一行。'
       : ' 从已发布标签打包时，按已确认的项目和目标逐一用 build --tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> 预览。' +
         '本地提交用 form package --commit <SHA> --stage release 读取该提交中的目标。') +
-      '按摘要执行构建，从 artifacts 和 manifest 取得最终制品与清单。' +
-      '旧版能力的可构建目标仍标为 project 时，先预览 upgrade 并经确认后升级。仅供运行验证的目标按其指南验收。';
+      '按摘要执行构建，从 artifacts 和 manifest 取得最终制品与清单。仅供运行验证的目标按其指南验收。';
     if (!fields.length) header.interaction.instructions += ' 此成员没有可选打包目标，请报告受阻的成员和缺少的受管目标。';
     return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), ...(buildSource ? { buildSource } : {}),
       fields, confirmations: packageConfirmations, forms,

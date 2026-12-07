@@ -256,16 +256,5 @@
         }
       ]
     }
-  ],
-  "capabilityAliases": {
-    "react-web.http-service": "react.http-service",
-    "react-web.api-contract": "react.api-contract",
-    "react-web.api-documentation": "react.api-documentation",
-    "react-web.i18n": "react.i18n",
-    "react-web.auth-session": "react.auth-session",
-    "react-web.access-control": "react.access-control",
-    "react-web.write-recovery": "react.write-recovery",
-    "react-web.event-stream": "react.event-stream"
-  },
-  "disabledPacks": ["mantine"]
+  ]
 }

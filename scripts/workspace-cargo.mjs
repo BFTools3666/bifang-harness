@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { relativeInside } from './lifecycle-io.mjs';
 import { spawnSync } from 'node:child_process';
 
 /**
@@ -164,6 +165,23 @@ function multiLineArrays(lines) {
   return out;
 }
 
+/**
+ * Tolerant table view of any Cargo manifest for dependency scanning. Array tables become their table name
+ * and lines outside the supported value syntax are skipped instead of rejecting the manifest.
+ */
+export function cargoTables(text) {
+  const sections = [{ header: null, lines: [] }];
+  for (const line of text.replace(/\r\n/gu, '\n').split('\n')) {
+    const header = /^\s*\[\[?\s*([^\][]+?)\s*\]\]?\s*(?:#.*)?$/u.exec(line);
+    if (header) sections.push({ header: header[1], lines: [] });
+    else sections.at(-1).lines.push(line.replace(/^\s*#.*$/u, ''));
+  }
+  return sections.map(({ header, lines }) => ({ header, entries: multiLineArrays(lines).flatMap(line => {
+    if (!line.trim()) return [];
+    try { return [parseAssignment(line)].filter(Boolean); } catch { return []; }
+  }) }));
+}
+
 function assignments(section) {
   return multiLineArrays(section.lines.slice(section.header === null ? 0 : 1))
     .filter(line => line.trim() && !line.trim().startsWith('#'))
@@ -191,9 +209,8 @@ function registrySpec(spec, base, root) {
   const registry = Object.fromEntries(Object.entries(spec).filter(([key]) => !memberOnlyKeys.has(key)));
   if (typeof registry.path === 'string') {
     const resolved = path.resolve(base, registry.path);
-    const relative = path.relative(root, resolved).split(path.sep).join('/');
-    if (relative.startsWith('..') || path.isAbsolute(relative)) throw new Error('Cargo 本地依赖超出 Workspace：' + registry.path);
-    registry.path = relative;
+    if (!relativeInside(root, resolved)) throw new Error('Cargo 本地依赖超出 Workspace：' + registry.path);
+    registry.path = path.relative(root, resolved).split(path.sep).join('/');
   }
   return registry;
 }

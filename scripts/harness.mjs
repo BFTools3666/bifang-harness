@@ -3,9 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { findCargoTargetOverrides, findPythonUsage, officialCargoGatePaths } from './script-policy.mjs';
+import { scanSourcePolicy } from './script-policy.mjs';
 import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
-import { canonicalCapabilityId, orderCapabilities, planSelection, readSelection } from './selection.mjs';
+import { orderCapabilities, planSelection, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
 import { buildCommitProjects, buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
 import { commitBuildMembers, commitBuildSource, withCommitBuildSource } from './commit-build-source.mjs';
@@ -203,7 +203,7 @@ function standaloneCatalog(command, values, chosen, stage) {
   const catalog = readCatalog();
   const builtIn = new Set(catalog.packs.map(pack => pack.id));
   const requested = searchPack === undefined
-    ? [...(chosen ?? []), ...(values.focus ?? [])].map(id => canonicalCapabilityId(catalog, id).split('.')[0])
+    ? [...(chosen ?? []), ...(values.focus ?? [])].map(id => id.split('.')[0])
     : [searchPack];
   return requested.every(id => builtIn.has(id)) ? catalog : undefined;
 }
@@ -495,9 +495,7 @@ async function runSingle(command, values, stage, backend) {
         throw new Error('CAPABILITIES.md 已过期，请重新生成能力地图');
       }
     }
-    const sources = [...new Set(catalog.packs.map(pack => pack.root))];
-    const cargoOverrides = sources.flatMap(source =>
-      [...findCargoTargetOverrides(source, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
+    const { cargoOverrides, pythonUsage } = scanSourcePolicy([root, ...catalog.packs.map(pack => pack.root)]);
     if (cargoOverrides.length > 0) {
       const locations = cargoOverrides.map(({ file, line, reason }) => `  ${file}:${line} (${reason})`);
       throw new Error([
@@ -505,7 +503,6 @@ async function runSingle(command, values, stage, backend) {
         ...locations,
       ].join('\n'));
     }
-    const pythonUsage = sources.flatMap(source => [...findPythonUsage(source)]);
     if (pythonUsage.length > 0) {
       const locations = pythonUsage.map(({ file, line }) => '  ' + (line ? `${file}:${line}` : file));
       process.stderr.write([

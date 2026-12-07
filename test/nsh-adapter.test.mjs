@@ -92,7 +92,6 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', async t
     cwd: root, encoding: 'utf8',
   });
   assert.match(runner.stderr, /Rust 定向测试要求/u);
-  assert.ok(fs.existsSync(path.join(root, '.agents/skills/nsh/LICENSE-APACHE')));
 
   if (host) {
     const catalog = testCatalog();

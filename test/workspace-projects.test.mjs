@@ -400,7 +400,7 @@ test('Workspace member creation reviews and creates NSH, Go and React Web as sib
   assert.deepEqual(fs.readFileSync(path.join(nshRoot, 'member_suite_nsh/assets/logo.png')),
     fs.readFileSync(path.join(webRoot, 'public/logo.png')));
   assert.match(fs.readFileSync(path.join(webRoot, '.env.dev'), 'utf8'), /^VITE_API_BASE_URL=http:\/\/127\.0\.0\.1:8080$/mu);
-  assert.match(fs.readFileSync(path.join(webRoot, 'src/data/api/client/httpRuntime.ts'), 'utf8'), /fetch: requestGoTransport/u);
+  assert.ok(fs.existsSync(path.join(webRoot, 'src/data/api/system.ts')));
   const webLayer = JSON.parse(fs.readFileSync(path.join(webRoot, '.harness/bifang/inventory.json'), 'utf8'));
   assert.ok(webLayer.active.includes('react-web.adapter'));
   assert.ok(!webLayer.active.some(id => id.startsWith('go-server.')));
@@ -827,7 +827,7 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.ok(!fs.existsSync(path.join(root, 'incomplete_tauri')));
   assert.deepEqual(fs.readFileSync(inventory), bytes);
   assert.deepEqual(fs.readdirSync(path.join(root, '.harness')).sort(),
-    ['lifecycle-io.mjs', 'run-workspace.mjs', 'stage-runner.mjs', 'workspace-framework.mjs']);
+    ['lifecycle-io.mjs', 'run-workspace.mjs', 'stage-runner.mjs', 'workspace-cargo.mjs', 'workspace-framework.mjs']);
   const next = member('scheduled_jobs', '调度服务', '处理定时任务', 'go-server.adapter', ['server']);
   const lock = path.join(root, '.harness/workspace-add.lock');
   fs.mkdirSync(lock);

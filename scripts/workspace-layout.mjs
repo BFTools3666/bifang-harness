@@ -13,6 +13,7 @@ const runtimeSources = new Map([
   [workspaceRunner, 'workspace-runner.mjs'],
   ['.harness/' + stageRunnerName, stageRunnerName],
   ['.harness/workspace-framework.mjs', 'workspace-framework.mjs'],
+  ['.harness/workspace-cargo.mjs', 'workspace-cargo.mjs'],
   ['.harness/lifecycle-io.mjs', 'lifecycle-io.mjs'],
 ]);
 export const workspaceRuntimeFiles = [...runtimeSources.keys()];

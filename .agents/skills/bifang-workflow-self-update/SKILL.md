@@ -52,14 +52,14 @@ node scripts/harness.mjs self-update [--packs-dir .. | --cache-dir <缓存目录
 逐项核对 `compliance` 与更新后的 Skills 规则：
 
 1. **项目结构合规性**：
-   - 核对 Workspace 根 `workspace.json`、成员目录、集中状态目录（`.harness/projects/<ID>`）是否一致，清理迁入集中状态后残留的旧成员 `.harness/` 目录或重复配置。
+   - 核对 Workspace 根 `workspace.json`、成员目录、集中状态目录（`.harness/projects/<ID>`）是否一致，每个成员只保留一份状态目录。
    - 核对所选成员的 Agent 规则已归入 Workspace 根 `AGENTS.md`。规则迁移保留现有根内容，并记录原文件位置与适用路径。应用时先保存并核对根文件，再清理已迁移的成员文件及其大小写变体。依赖、构建产物、缓存和嵌套独立 Git 仓库不在迁移范围内。
    - 核对根 `.gitattributes` 换行保护、根 `.gitignore`（`/target/`、`/Cargo.lock`）、统一根 `Cargo.toml` 工作区（如适用）以及 `framework/` 共享业务库相对路径约束。
 2. **各类脚本合规性**：
    - **清理/转换不合规脚本**：扫描出的闲置 Python 脚本、依赖清单（`requirements*.txt`、`pyproject.toml` 等）或调用应予清理；仍在使用的辅助脚本必须转换为 Node.js 标准库实现（`.mjs`），并同步更新调用入口与文档。
    - **禁止私自修改 Rust 构建目录**：清除任何辅助脚本、`package.json` 脚本、CI/构建文件或项目 `.cargo/config(.toml)` 中私自设置 `CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir` 的代码或配置，确保所有 Rust 构建严格读取宿主全局配置并按脚本指定位置执行。
 3. **重构文件位置与引用关系**：
-   - 将偏离最新 Skills 规范的文件、旧路径运行时脚本（如旧 `.agents/skills/.../scripts/` 引用）重构至规范位置。
+   - 将偏离最新 Skills 规范的文件重构至规范位置。
    - 同步更新 `package.json`、`workspace.json`、`stages.json`、Cargo/前端依赖清单、测试与文档中的全部路径引用，消除所有断链（`brokenReferences`）。
 4. **运行项目校验与受影响测试**：
    - 对每个受影响成员运行 `node scripts/harness.mjs verify --root <Workspace> --project <ID>` 及直接受影响的单元测试（含 Rust/前端/Go 测试），确认重构后行为无回归。

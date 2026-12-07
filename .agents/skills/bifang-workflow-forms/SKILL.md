@@ -41,6 +41,6 @@ description: 读取毕方 Harness 的创建、发布或打包表单，复用已�
 - 复用已确认的发布标签、阶段、版本以及已配置的阶段服务地址。确定目标后，核对宿主、适用架构、输出位置和交付用途，再按该端检查实际格式、签名、配置与制品。标签打包按每个成员和目标分别用 `build --tag <已发布标签> --stage <阶段> --capability <能力 ID> --target <目标 ID>` 预览并凭摘要执行。用户选定制品 E2E 时加 `--e2e`。从 `artifacts` 和 `manifest` 读取最终交付位置。
 - 用户要求当前工作树的开发制品时，确认成员后从打包表单的 `localBuilds` 使用已启用的能力，通过 `build --local <能力 ID>` 预览并凭摘要应用。
 - 按指定 Git 提交在本机打包 Release 时，用 `form package --root <目录> --commit <完整 SHA> --stage release` 读取该提交中的成员、目标和配置。本批共用已确认的 SHA、阶段和制品 E2E 选择。单次单目标传 `--project <ID> --local <打包能力 ID> --target <目标>`，独立项目省略 `--project`。Workspace 批量构建用 `--request <批量 JSON>`，每个 `(project, capability, target)` 组合各占一项，同一成员的不同目标可分别列入。用 `build --root <目录> --commit <SHA> --stage release` 预览并按摘要执行，从各目标的结果读取制品及清单。
-- 需要发布制品，但表单为空（`forms: []`）或缺少适用构建目标时，报告对应成员及缺少的目标。若旧版能力仍将可构建目标标为 `project`，用 `upgrade` 预览成员升级，经用户确认后应用并重读表单。NSH 的 `tui` 供终端交互验证。
+- 需要发布制品，但表单为空（`forms: []`）或缺少适用构建目标时，报告对应成员及缺少的目标。NSH 的 `tui` 供终端交互验证。
 
 Harness 维护问询顺序、共用字段和请求结构。各端声明适用约束、配置、原生构建命令及制品识别规则。Harness 统一执行构建和归档。 [生命周期入口](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#下游生命周期)

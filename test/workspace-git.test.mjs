@@ -493,12 +493,6 @@ test('central member state supports verification, upgrade, test and idempotent r
   fs.mkdirSync(legacy);
   write(directory + '/.harness/stages.json', JSON.stringify(stages));
   assert.match(cli('verify', ...selected).stderr, /同时存在集中与本地/u);
-  delete manifest.projects[0].stateDirectory;
-  write('workspace.json', JSON.stringify(manifest));
-  fs.rmSync(legacy, { recursive: true });
-  fs.renameSync(state, legacy);
-  fs.mkdirSync(state);
-  assert.equal(run('verify', ...selected).root, member);
 });
 
 test('a failed release stops on a fixed branch until the correction is pushed and merged', t => {

@@ -145,7 +145,7 @@ test('React Web, Plasmo Extension and Go Server can be created independently', t
       assert.ok(fs.existsSync(path.resolve(path.dirname(skill), '../bifang-react-foundation/SKILL.md')));
       assert.equal(JSON.parse(contents).name, id);
       assert.equal(result.initialized[0].serverMode, 'none');
-      assert.equal(fs.existsSync(path.join(root, id, 'src/data/api/client/goTransport.ts')), false);
+      assert.equal(fs.existsSync(path.join(root, id, 'src/data/api/system.ts')), false);
     }
     if (member === 'web') {
       assert.match(fs.readFileSync(path.join(root, id, 'index.html'), 'utf8'), /<title>Web &amp; \$ Extension<\/title>/u);
@@ -187,7 +187,7 @@ test('frontend service composition installs optional guidance on demand without 
     const directory = path.join(root, 'web_workspace_' + member);
     assert.match(fs.readFileSync(path.join(directory, '.env.dev'), 'utf8'),
       new RegExp(prefix + '_API_BASE_URL=http://127\\.0\\.0\\.1:8080', 'u'));
-    assert.match(fs.readFileSync(path.join(directory, 'src/data/api/client/httpRuntime.ts'), 'utf8'), /fetch: requestGoTransport/u);
+    assert.ok(fs.existsSync(path.join(directory, 'src/data/api/system.ts')));
   }
   const server = path.join(root, 'web_workspace_server');
   assert.ok(fs.existsSync(path.join(server, 'internal/platform/push/provider.go')));
@@ -342,7 +342,7 @@ test('independent package builds verify a clean release tag and run requested ar
   fs.writeFileSync(path.join(oldSkill, 'scripts/release-workflow.mjs'),
     'export function createReleaseWorkflow() { return {}; }\n');
   catalog.capabilities.get('release.workflow').skill = path.join(oldSkill, 'SKILL.md');
-  await assert.rejects(prepareRelease({ catalog, values: { root, request: release } }), /远端主分支同步.*upgrade/u);
+  await assert.rejects(prepareRelease({ catalog, values: { root, request: release } }), /版本过旧.*upgrade/u);
 });
 
 test('Tauri creation materializes only applicable skills and preserves opt-in plugin order', t => {

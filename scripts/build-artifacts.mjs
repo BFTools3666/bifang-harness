@@ -30,7 +30,7 @@ function entries(root, visit) {
   walk(root, '');
 }
 
-// Fixed output paths from older adapters may already exist before this build.
+// Fixed output paths may already exist before this build.
 export function artifactStamp(file) {
   if (!fs.lstatSync(file, { throwIfNoEntry: false })) return null;
   const hash = createHash('sha256');

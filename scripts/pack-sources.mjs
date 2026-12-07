@@ -5,7 +5,7 @@ import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { assertFields, readCatalog, readJson, validateCatalog } from './catalog.mjs';
 import { byCodeUnit, digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
-import { canonicalCapabilityId, orderCapabilities, projectDefaultsFor } from './selection.mjs';
+import { orderCapabilities, projectDefaultsFor } from './selection.mjs';
 
 const runGit = promisify(execFile);
 const oid = /^[a-f0-9]{40}$/u;
@@ -303,7 +303,7 @@ function missingDependencies(catalog, registry) {
     for (const id of [...entry.requires, ...entry.includes, ...entry.requiresSelection,
       ...(entry.projectEntry ? projectDefaultsFor(catalog) : []),
       ...packageTargets.flatMap(target => target.requires ?? [])]) {
-      const pack = canonicalCapabilityId(catalog, id).split('.')[0];
+      const pack = id.split('.')[0];
       if (!loaded.has(pack) && registry.has(pack)) missing.add(pack);
     }
   }

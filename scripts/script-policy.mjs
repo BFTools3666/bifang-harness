@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 
-const excludedDirectories = new Set(['.git', '.deja', 'node_modules']);
-const complianceExcludedDirectories = new Set(['.git', '.deja', 'node_modules', 'dist', 'build', '.nsh']);
+// Generated output and dependency trees are not authored sources.
+const excludedDirectories = new Set(['.git', '.deja', 'node_modules', 'target', 'dist', 'build', '.nsh']);
+// Template copies are checked as the file they render to.
+const templateSuffix = /\.(?:template|tmpl|tpl|example)$/iu;
+const policyName = name => name.replace(templateSuffix, '');
 const scriptFile = /\.py(?:[ciowz]|zw)?(?:\.(?:in|tmpl|template|txt))?$/iu;
 const manifestFile = /^(?:pyproject\.toml|requirements(?:[-.][\w.-]+)?\.txt|Pipfile(?:\.lock)?|(?:poetry|uv|pdm)\.lock|\.python-version)$/iu;
 const tool = String.raw`(?:(?:pythonw?|pypy|pip)(?:[23](?:\.\d+)*)?|pytest|pyinstaller|tox)(?:\.exe)?`;
@@ -26,11 +29,12 @@ const rules = [command, commandValue, withArgument, packageInstall, pythonImage,
 const cargoTargetEnvName = String.raw`(?:CARGO_TARGET_DIR|CARGO_BUILD_TARGET_DIR|CARGO_BUILD_BUILD_DIR)`;
 const cargoScriptExt = /\.(?:[cm]?[jt]s|tsx?|sh|bash|zsh|ps1|bat|cmd|py|rb)$/iu;
 const cargoConfigExt = /\.(?:ya?ml)$/iu;
-const cargoTestFile = /(?:\.(?:test|spec|fixture|test-cases)\.[cm]?[jt]sx?$|^test\/|\/test\/)/iu;
+const cargoTestFile = /(?:\.(?:test|spec|fixture|test-cases)\.[cm]?[jt]sx?$|^test\/)/iu;
 const cargoEnvAssignJs = new RegExp(
   String.raw`(?:(?:\.|\[\s*["'])${cargoTargetEnvName}(?:["']\s*\])?\s*=(?!=)|\b${cargoTargetEnvName}\s*:(?!\s*\}))`, 'u');
 const cargoEnvAssignShell = new RegExp(
   String.raw`(?:^|[\s;&|(])(?:export\s+|set\s+|ENV\s+|\$env:)?${cargoTargetEnvName}\s*=(?!=)`, 'mu');
+const cargoEnvAssignQuoted = new RegExp(String.raw`["'\x60]\s*(?:export\s+|set\s+)?${cargoTargetEnvName}\s*=(?!=)`, 'u');
 const cargoEnvAssignYaml = new RegExp(String.raw`^\s*${cargoTargetEnvName}\s*:\s*\S`, 'mu');
 const cargoTargetDirFlag = /(?:["'`]\s*--target-dir(?:=[^"'`\s]*)?\s*["'`]|\bcargo\b[^\n;&|]*?\s--target-dir(?:=|\s|$))/u;
 const cargoConfigTargetOverride = /--config(?:=|\s+)["']?\s*build\.(?:target-dir|build-dir)\s*=/u;
@@ -65,7 +69,8 @@ function usageIndex(name, text) {
   return -1;
 }
 
-export function* findPythonUsage(directory, { excludeRelativePrefixes = [] } = {}) {
+/** Every authored regular text file under one source root, shared by all script rules. */
+function* sourceFiles(directory, excludeRelativePrefixes = []) {
   const root = path.resolve(directory);
   const prefixes = excludeRelativePrefixes.map(prefix => prefix.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, ''));
   function* walk(current) {
@@ -75,25 +80,32 @@ export function* findPythonUsage(directory, { excludeRelativePrefixes = [] } = {
       if (prefixes.some(prefix => relative === prefix || relative.startsWith(prefix + '/'))) continue;
       if (entry.isDirectory()) {
         if (!excludedDirectories.has(entry.name)) yield* walk(file);
-        continue;
-      }
-      if (scriptFile.test(entry.name) || manifestFile.test(entry.name)) {
-        yield { file };
-        continue;
-      }
-      // Check link names above, but never read a resource outside the source tree.
-      if (!entry.isFile()) continue;
-      const bytes = fs.readFileSync(file);
-      if (bytes.includes(0)) continue;
-      const text = bytes.toString('utf8');
-      const index = usageIndex(entry.name, text);
-      if (index !== -1) {
-        const line = text.slice(0, index).split('\n').length;
-        yield { file, line };
+      } else {
+        yield { file, relative, name: policyName(entry.name), regular: entry.isFile() };
       }
     }
   }
   yield* walk(root);
+}
+
+function readText(file) {
+  const bytes = fs.readFileSync(file);
+  return bytes.includes(0) ? null : bytes.toString('utf8');
+}
+
+export function* findPythonUsage(directory, { excludeRelativePrefixes = [] } = {}) {
+  for (const { file, name, regular } of sourceFiles(directory, excludeRelativePrefixes)) {
+    if (scriptFile.test(name) || manifestFile.test(name)) {
+      yield { file };
+      continue;
+    }
+    // Check link names above, but never read a resource outside the source tree.
+    if (!regular) continue;
+    const text = readText(file);
+    if (text === null) continue;
+    const index = usageIndex(name, text);
+    if (index !== -1) yield { file, line: text.slice(0, index).split('\n').length };
+  }
 }
 
 function cargoConfigTargetOverrideLine(text) {
@@ -114,11 +126,41 @@ function cargoConfigTargetOverrideLine(text) {
   return -1;
 }
 
+const lineAt = (text, index) => text.slice(0, index).split('\n').length;
+
+function firstMatch(text, patterns) {
+  for (const [pattern, reason] of patterns) {
+    const match = pattern.exec(text);
+    if (match) return { line: lineAt(text, match.index), reason };
+  }
+  return null;
+}
+
+const commandPatterns = [
+  [cargoTargetDirFlag, '禁止通过 --target-dir 修改 Rust 构建目录'],
+  [cargoConfigTargetOverride, '禁止通过 --config build.target-dir/build.build-dir 修改 Rust 构建目录'],
+];
+
 function cargoOverrideInText(name, text, relative) {
-  if (/(?:^|\/)\.cargo\/config(?:\.toml)?$/u.test(relative)) {
+  if (/(?:^|\/)\.cargo\/config$/u.test(relative.replace(templateSuffix, '')) || name.endsWith('.toml')) {
     const line = cargoConfigTargetOverrideLine(text);
-    if (line !== -1) return { line, reason: '项目 .cargo 配置禁止覆盖 build.target-dir 或 build.build-dir' };
+    if (line !== -1) return { line, reason: 'Cargo 配置禁止覆盖 build.target-dir 或 build.build-dir' };
+    if (name.endsWith('.toml')) return null;
+  }
+  if (name.endsWith('.md')) {
+    // Prose may name the rule; fenced examples are copied and must comply.
+    for (const block of text.matchAll(/^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)^\1[ \t]*$/gmu)) {
+      const code = block[2];
+      const offset = block.index + block[0].indexOf(code);
+      const tomlLine = cargoConfigTargetOverrideLine(code);
+      const hit = tomlLine !== -1 ? { line: tomlLine, reason: '文档示例禁止覆盖 build.target-dir 或 build.build-dir' }
+        : firstMatch(code, [[cargoEnvAssignShell, '文档示例禁止设置 Rust 构建目录环境变量'], ...commandPatterns]);
+      if (hit) return { line: lineAt(text, offset) + hit.line - 1, reason: hit.reason };
+    }
     return null;
+  }
+  if (name.endsWith('.json') && name !== 'package.json') {
+    return firstMatch(text, [[cargoEnvAssignQuoted, 'JSON 配置禁止设置 Rust 构建目录环境变量'], ...commandPatterns]);
   }
   if (name === 'package.json') {
     let manifest;
@@ -144,17 +186,9 @@ function cargoOverrideInText(name, text, relative) {
     ] : []),
     ...(isYaml ? [[cargoEnvAssignYaml, 'CI/配置文件禁止覆盖 CARGO_TARGET_DIR / CARGO_BUILD_TARGET_DIR / CARGO_BUILD_BUILD_DIR']] : []),
     ...(isBuildFile ? [[cargoEnvAssignShell, '构建文件禁止覆盖 CARGO_TARGET_DIR / CARGO_BUILD_TARGET_DIR / CARGO_BUILD_BUILD_DIR']] : []),
-    [cargoTargetDirFlag, '禁止通过 --target-dir 修改 Rust 构建目录'],
-    [cargoConfigTargetOverride, '禁止通过 --config build.target-dir/build.build-dir 修改 Rust 构建目录'],
+    ...commandPatterns,
   ];
-  for (const [pattern, reason] of patterns) {
-    const match = pattern.exec(text);
-    if (match) {
-      const line = text.slice(0, match.index).split('\n').length;
-      return { line, reason };
-    }
-  }
-  return null;
+  return firstMatch(text, patterns);
 }
 
 export function* findCargoTargetOverrides(directory, {
@@ -162,26 +196,22 @@ export function* findCargoTargetOverrides(directory, {
   allowRelativePaths = new Set(),
   excludeRelativePrefixes = [],
 } = {}) {
-  const root = path.resolve(directory);
-  const prefixes = excludeRelativePrefixes.map(prefix => prefix.replace(/\\/gu, '/').replace(/^\/+|\/+$/gu, ''));
-  function* walk(current) {
-    for (const entry of fs.readdirSync(current, { withFileTypes: true })) {
-      const file = path.join(current, entry.name);
-      const relative = path.relative(root, file).replace(/\\/gu, '/');
-      if (prefixes.some(prefix => relative === prefix || relative.startsWith(prefix + '/'))) continue;
-      if (entry.isDirectory()) {
-        if (!complianceExcludedDirectories.has(entry.name)) yield* walk(file);
-        continue;
-      }
-      if (!entry.isFile()) continue;
-      if (allowRelativePaths.has(relative)) continue;
-      if (skipTests && cargoTestFile.test(relative)) continue;
-      const bytes = fs.readFileSync(file);
-      if (bytes.includes(0)) continue;
-      const text = bytes.toString('utf8');
-      const hit = cargoOverrideInText(entry.name, text, relative);
-      if (hit) yield { file, relative, line: hit.line, reason: hit.reason };
-    }
+  for (const { file, relative, name, regular } of sourceFiles(directory, excludeRelativePrefixes)) {
+    if (!regular || allowRelativePaths.has(relative)) continue;
+    if (skipTests && cargoTestFile.test(relative)) continue;
+    const text = readText(file);
+    if (text === null) continue;
+    const hit = cargoOverrideInText(name, text, relative);
+    if (hit) yield { file, relative, line: hit.line, reason: hit.reason };
   }
-  yield* walk(root);
+}
+
+/** One policy pass over Harness and pack sources, shared by validate, self-update and its recheck. */
+export function scanSourcePolicy(roots) {
+  const sources = [...new Set(roots)];
+  return {
+    cargoOverrides: sources.flatMap(source =>
+      [...findCargoTargetOverrides(source, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]),
+    pythonUsage: sources.flatMap(source => [...findPythonUsage(source)]),
+  };
 }

@@ -169,3 +169,15 @@ test('a project without its own Cargo workspace is left as it is', t => {
   write(root, 'web/package.json', '{}');
   assert.equal(liftProjectWorkspace({ root, directory: 'web', rootText: workspaceCargoTemplate() }), null);
 });
+
+test('framework usage follows workspace registry sub-tables and inherited dependency sub-tables', t => {
+  const root = scratch(t);
+  write(root, 'Cargo.toml', '[workspace]\nmembers = ["portal"]\nresolver = "3"\n\n[workspace.dependencies.domain]\npath = "framework/domain"\n');
+  write(root, 'framework/domain/Cargo.toml', '[package]\nname = "domain"\nversion = "0.1.0"\nedition = "2024"\n');
+  write(root, 'framework/domain/src/lib.rs', '');
+  write(root, 'portal/Cargo.toml', '[package]\nname = "portal"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies.domain]\nworkspace = true\n');
+  write(root, 'portal/src/lib.rs', '');
+  const { usages, issues } = inspectFramework(path.join(root, 'portal'), root);
+  assert.deepEqual(issues, []);
+  assert.deepEqual(usages.map(usage => usage.library), ['framework/domain']);
+});

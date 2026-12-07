@@ -148,27 +148,6 @@ test('record validation refuses unknown scopes, invalid input, bad timestamps an
   assert.deepEqual(fs.readdirSync(outside), []);
 });
 
-test('old flat records can be retried and referenced without rewriting their links or location', t => {
-  const { root, request, setRequest } = fixture(t);
-  const input = { root, kind: 'changelog', projects: ['go_api'], request, apply: true };
-  const original = '# 下载账单\n\n日期 2026-11-30\n\n## 项目范围\n\n- [go_api](../../go_api/)\n\n## 变更\n\n- 支持下载\n';
-  const legacy = 'docs/changelog/invoice-download-20261130180000.md';
-  fs.mkdirSync(path.join(root, 'docs/changelog'), { recursive: true });
-  fs.writeFileSync(path.join(root, legacy), original);
-  setRequest({ changes: ['支持下载'] });
-  for (const timestamp of [undefined, '20261130180000']) {
-    const retry = writeWorkspaceRecord({ ...input, timestamp });
-    assert.equal(retry.status, 'unchanged');
-    assert.equal(retry.path, legacy);
-    assert.equal(retry.markdown, original);
-  }
-  setRequest({ changes: ['支持批量下载'], refs: [legacy] });
-  const followup = writeWorkspaceRecord({ ...input, timestamp: '20261130180000' });
-  assert.equal(followup.path, expectedPath(followup, 'changelog', 'go_api'));
-  assert.ok(followup.markdown.includes('](../' + path.basename(legacy) + ')'));
-  assert.equal(fs.readFileSync(path.join(root, legacy), 'utf8'), original);
-});
-
 test('Git merges independent contributions to the same ADR from the same second without editing the original', t => {
   const { root, request, setRequest, scratch } = fixture(t);
   const git = (...args) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();

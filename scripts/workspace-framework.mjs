@@ -1,22 +1,22 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { byCodeUnit, digest, ordinaryPath, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { cargoTables } from './workspace-cargo.mjs';
 
 export const frameworkDirectory = 'framework';
-const ignored = new Set(['.git', '.harness', '.next', '.plasmo', 'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage']);
+// Tool state and generated output; generated manifests may contain machine-specific dependency paths.
+const ignored = new Set(['.git', '.harness', '.nsh', '.plasmo', '.workspace-assets', 'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage']);
 const manifests = new Map([['package.json', 'node'], ['Cargo.toml', 'rust'], ['go.mod', 'go']]);
 const configNames = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-(?:workspace|lock)\.yaml|yarn\.lock|bun\.lock|Cargo\.(?:toml|lock)|go\.(?:mod|work)|(?:ts|js)config(?:\.[\w-]+)?\.json)$/u;
 const localProtocol = /^(?:file|link|portal|(?:path|git)\+file):/iu;
 const onDisk = /^(?:\.{1,2}(?:[/\\]|$)|[/\\]|~(?:[/\\]|$)|[a-z]:)/iu;
 
-function* sourceFiles(directory, prefix = '', member = false) {
+function* sourceFiles(directory, prefix = '') {
   const entries = fs.readdirSync(directory, { withFileTypes: true }).sort((left, right) => byCodeUnit(left.name, right.name));
   for (const entry of entries) {
     if (ignored.has(entry.name) || entry.name === '.DS_Store') continue;
-    // Generated NSH manifests may contain machine-specific dependency paths.
-    if (member && entry.isDirectory() && (entry.name === '.nsh' || entry.name === '.workspace-assets')) continue;
     const relative = path.posix.join(prefix, entry.name);
-    if (entry.isDirectory()) yield* sourceFiles(path.join(directory, entry.name), relative, member);
+    if (entry.isDirectory()) yield* sourceFiles(path.join(directory, entry.name), relative);
     else if (entry.isFile() || entry.isSymbolicLink()) yield [relative, entry];
   }
 }
@@ -81,20 +81,22 @@ function declarationReferences(name, source, out) {
       : source;
     nodeReferences(JSON.parse(json.replace(/^\uFEFF/u, '')), name, out);
   } else if (name === 'Cargo.toml') {
-    for (const section of source.split(/^\s*(?=\[\S)/mu)) {
-      const header = /^\[([^\]\r\n]+)\]/u.exec(section)?.[1] ?? '';
-      const body = section.replace(/("(?:\\.|[^"\\])*"|'[^'\r\n]*')|#[^\r\n]*/gu, (match, literal) => literal ?? '');
+    for (const { header, entries } of cargoTables(source)) {
+      if (header === null) continue;
       if (/(?:^|\.)(?:(?:dev-|build-)?dependencies|patch|replace)(?:\.|$)/u.test(header)) {
-        for (const match of body.matchAll(/\bpath\s*=\s*("(?:\\.|[^"\\])*"|'[^'\r\n]*')/gu)) {
-          out(quoted(match[1]), '[' + header + '].path');
+        for (const entry of entries) {
+          const location = entry.path.at(-1) === 'path' ? entry.value : entry.value?.path;
+          if (typeof location === 'string') out(location, '[' + header + '].path');
         }
       } else if (header === 'workspace') {
-        for (const [, field, array] of body.matchAll(/^\s*(members|default-members|exclude)\s*=\s*\[([^\]]*)\]/gmu)) {
-          for (const [token] of array.matchAll(/"(?:\\.|[^"\\])*"|'[^'\r\n]*'/gu)) out(quoted(token), field, { lock: true });
+        for (const { key, value } of entries) {
+          if (['members', 'default-members', 'exclude'].includes(key) && Array.isArray(value)) {
+            for (const item of value) if (typeof item === 'string') out(item, key, { lock: true });
+          }
         }
       } else if (header === 'package') {
-        const pointer = /^\s*workspace\s*=\s*("(?:\\.|[^"\\])*"|'[^'\r\n]*')/mu.exec(body)?.[1];
-        if (pointer) out(quoted(pointer), 'package.workspace', { workspaceMember: true });
+        const pointer = entries.find(entry => entry.path.length === 1 && entry.key === 'workspace')?.value;
+        if (typeof pointer === 'string') out(pointer, 'package.workspace', { workspaceMember: true });
       }
     }
   } else if (name === 'go.mod' || name === 'go.work') {
@@ -130,9 +132,11 @@ export function isDependencyDeclaration(relative) {
   return configNames.test(path.posix.basename(relative)) && !relative.split('/').some(part => ignored.has(part));
 }
 
-export function dependencyReferences(root, edits = new Map()) {
+export function dependencyReferences(root, edits = new Map(), workspace) {
   const references = [];
+  const cargoManifests = new Map();
   const add = (file, content) => {
+    if (path.posix.basename(file) === 'Cargo.toml') cargoManifests.set(file, content);
     try {
       declarationReferences(path.posix.basename(file), content, (reference, field, settings) =>
         references.push({ file, field, reference, ...settings }));
@@ -141,11 +145,7 @@ export function dependencyReferences(root, edits = new Map()) {
     }
   };
   const pending = new Map(edits);
-  const manifest = path.join(path.dirname(root), 'workspace.json');
-  const projects = fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile()
-    ? JSON.parse(fs.readFileSync(manifest, 'utf8')).projects : undefined;
-  const member = Array.isArray(projects) && projects.some(project => project?.directory === path.basename(root));
-  for (const [relative, stat] of sourceFiles(root, '', member)) {
+  for (const [relative, stat] of sourceFiles(root)) {
     if (!isDependencyDeclaration(relative)) continue;
     if (pending.has(relative)) {
       const content = pending.get(relative);
@@ -162,6 +162,7 @@ export function dependencyReferences(root, edits = new Map()) {
   for (const [relative, content] of pending) {
     if (content !== null && isDependencyDeclaration(relative)) add(relative, content);
   }
+  references.push(...cargoInheritedReferences(root, workspace, cargoManifests));
   return references;
 }
 
@@ -248,17 +249,18 @@ export function librarySnapshot(directory, { pathDependency = false, workspace, 
 
 const cargoDependencyHeader = /^(?:target\..+\.)?(?:dev-|build-)?dependencies$/u;
 
-/** Cargo 工作区清单中登记了 path 的 crate，值为解析后的绝对目录。 */
-function cargoRegistryPaths(file) {
-  if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return new Map();
+/** Crates registered with a path in a Cargo workspace manifest, resolved to absolute directories. */
+function cargoRegistryPaths(source, directory) {
   const paths = new Map();
-  let header = null;
-  for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/u)) {
-    const table = /^\s*\[([^\][]+)\]\s*(?:#.*)?$/u.exec(line);
-    if (table) header = table[1].trim();
-    else if (header === 'workspace.dependencies') {
-      const entry = /^\s*([A-Za-z0-9_-]+)\s*=\s*\{[^}]*\bpath\s*=\s*("(?:\\.|[^"\\])*"|'[^'\r\n]*')/u.exec(line);
-      if (entry) paths.set(entry[1], path.resolve(path.dirname(file), quoted(entry[2])));
+  for (const { header, entries } of source === undefined ? [] : cargoTables(source)) {
+    if (header === 'workspace.dependencies') {
+      for (const entry of entries) {
+        const location = entry.path.length === 2 && entry.path[1] === 'path' ? entry.value : entry.value?.path;
+        if (typeof location === 'string') paths.set(entry.key, path.resolve(directory, location));
+      }
+    } else if (header?.startsWith('workspace.dependencies.')) {
+      const location = entries.find(entry => entry.path.length === 1 && entry.key === 'path')?.value;
+      if (typeof location === 'string') paths.set(header.slice('workspace.dependencies.'.length), path.resolve(directory, location));
     }
   }
   return paths;
@@ -266,35 +268,38 @@ function cargoRegistryPaths(file) {
 
 /**
  * 成员只写 `<crate>.workspace = true`；按所属工作区（项目自身或 Workspace 根统一工作区）的登记
- * 还原为相对本清单的本地路径引用，使 framework 用量仍按成员清单追踪。
+ * 还原为相对本清单的本地路径引用，使 framework 用量仍按成员清单追踪。读取与其他声明使用同一文件视图。
  */
-function cargoRegistryReferences(root, workspace) {
+function cargoInheritedReferences(root, workspace, manifests) {
+  const workspaceFile = workspace && path.join(workspace, 'Cargo.toml');
   const registry = new Map([
-    ...(workspace ? cargoRegistryPaths(path.join(workspace, 'Cargo.toml')) : []),
-    ...cargoRegistryPaths(path.join(root, 'Cargo.toml')),
+    ...(workspaceFile && workspace !== root && fs.lstatSync(workspaceFile, { throwIfNoEntry: false })?.isFile()
+      ? cargoRegistryPaths(fs.readFileSync(workspaceFile, 'utf8'), workspace) : []),
+    ...cargoRegistryPaths(manifests.get('Cargo.toml'), root),
   ]);
   if (!registry.size) return [];
   const references = [];
-  for (const [relative] of sourceFiles(root)) {
-    if (path.posix.basename(relative) !== 'Cargo.toml') continue;
-    let header = null;
-    for (const line of fs.readFileSync(path.join(root, relative), 'utf8').split(/\r?\n/u)) {
-      const table = /^\s*\[([^\][]+)\]\s*(?:#.*)?$/u.exec(line);
-      if (table) {
-        header = table[1].trim();
-        continue;
+  for (const [relative, source] of manifests) {
+    for (const { header, entries } of cargoTables(source)) {
+      const sub = header && /^(.+)\.([A-Za-z0-9_-]+)$/u.exec(header);
+      const inherited = header && cargoDependencyHeader.test(header)
+        ? entries.filter(entry => entry.path.length === 2 && entry.path[1] === 'workspace' ? entry.value === true
+          : entry.path.length === 1 && entry.value?.workspace === true).map(entry => [header, entry.key])
+        : sub && cargoDependencyHeader.test(sub[1]) && entries.some(entry => entry.path.length === 1 && entry.key === 'workspace' && entry.value === true)
+          ? [[sub[1], sub[2]]] : [];
+      for (const [table, name] of inherited) {
+        if (!registry.has(name)) continue;
+        const reference = path.relative(path.dirname(path.join(root, relative)), registry.get(name)).split(path.sep).join('/') || '.';
+        references.push({ file: relative, field: '[' + table + '].workspace', reference });
       }
-      if (!header || !cargoDependencyHeader.test(header)) continue;
-      const name = /^\s*([A-Za-z0-9_-]+)\s*(?:\.\s*workspace\s*=\s*true|=\s*\{[^}]*\bworkspace\s*=\s*true\b)/u.exec(line)?.[1];
-      if (!name || !registry.has(name)) continue;
-      const reference = path.relative(path.dirname(path.join(root, relative)), registry.get(name)).split(path.sep).join('/') || '.';
-      references.push({ file: relative, field: '[' + header + '].workspace', reference });
     }
   }
   return references;
 }
 
-export function inspectFramework(project, workspace, { snapshot = false, readReferences = dependencyReferences, versionEdits } = {}) {
+export function inspectFramework(project, workspace, {
+  snapshot = false, readReferences = root => dependencyReferences(root, undefined, workspace), versionEdits,
+} = {}) {
   const framework = workspace && path.join(workspace, frameworkDirectory);
   if (framework) {
     const entry = fs.lstatSync(framework, { throwIfNoEntry: false });
@@ -304,7 +309,7 @@ export function inspectFramework(project, workspace, { snapshot = false, readRef
   const issues = [];
   const usages = [];
   function collect(root, owner) {
-    for (const entry of [...readReferences(root), ...cargoRegistryReferences(root, workspace)]) {
+    for (const entry of readReferences(root)) {
       const file = root === project ? entry.file : path.relative(workspace, path.join(root, entry.file)).split(path.sep).join('/');
       const local = localReference(entry.reference);
       const fail = reason => issues.push({ file, field: entry.field, reference: entry.reference, reason });

@@ -22,7 +22,7 @@ import { applyFrameworkChanges, frameworkChanges } from './framework-migration.m
 import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
 import { appendRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
-import { agentRulesReceipt, agentRulesReceiptName, legacyAgentReadmeEdit, memberAgentRuleFiles, memberAgentRulePaths,
+import { agentRulesReceipt, agentRulesReceiptName, memberAgentRuleFiles, memberAgentRulePaths,
   parseAgentRulesReceipt, workspaceAgentEntry } from './workspace-agent-rules.mjs';
 
 const creationPath = '.harness/creation.json';
@@ -58,7 +58,6 @@ function checkManagedProjectScripts(root, reports) {
     if (typeof member === 'string' && member) manifests.add(path.join(member, 'package.json'));
   }
   const managed = projectStatePath(root, 'bifang');
-  const oldManaged = path.join(root, '.harness/bifang');
   const verified = [];
   for (const relative of manifests) {
     const manifest = ordinaryPath(root, relative);
@@ -69,9 +68,6 @@ function checkManagedProjectScripts(root, reports) {
       const match = /^\s*node\s+(?:"([^"]+)"|'([^']+)'|([^\s;&|]+))/u.exec(command);
       if (!match) continue;
       const entry = path.resolve(path.dirname(manifest), match[1] ?? match[2] ?? match[3]);
-      if (managed !== oldManaged && relativeInside(oldManaged, entry)) {
-        throw new Error(relative + ' 的 ' + name + ' 仍引用旧成员受管层，请更新脚本：' + entry);
-      }
       if (!relativeInside(managed, entry)) continue;
       const file = ordinaryPath(managed, path.relative(managed, entry));
       if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
@@ -425,7 +421,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   }
   const before = current ? planSelection(catalog, current.selection.selected) : null;
   const selected = before?.selected ?? [];
-  const removeSet = new Set(deselected.map(id => catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id));
+  const removeSet = new Set(deselected);
   for (const id of removeSet) {
     if (!selected.includes(id)) throw new Error('无法移除未显式选择的能力：' + id);
     if (catalog.capabilities.get(id)?.projectEntry) throw new Error('不能通过 --deselect 移除项目的核心适配器：' + id);
@@ -470,14 +466,14 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const currentFramework = inspectFramework(root, parent?.root, { snapshot: true });
   const bindingsEdit = rustAdapterBindingEdit(rustAdoptionBindings);
   const changes = frameworkChanges(root, parent?.root, values['framework-plan'], {
-    edits: [...(bindingsEdit ? [bindingsEdit] : []), ...stageEdits(root, scan, verified, core, currentFramework), ...legacyAgentReadmeEdit(root),
+    edits: [...(bindingsEdit ? [bindingsEdit] : []), ...stageEdits(root, scan, verified, core, currentFramework),
       ...memberFiles.map(rule => ({ path: rule.relative, content: null }))],
   });
   const moves = core ? [...changes.libraries, core] : changes.libraries;
   const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified, { rustInstructions, memberFiles, moves });
   const migratedRoot = migration.summary.projectRoot;
   const patchedPaths = new Map(changes.files.map(edit => [edit.path, edit.content]));
-  const references = patchedPaths.size ? dependencyReferences(root, patchedPaths)
+  const references = patchedPaths.size ? dependencyReferences(root, patchedPaths, parent?.root)
     .filter(entry => patchedPaths.has(entry.file)) : [];
   const invalid = [...currentFramework.issues.filter(issue => !patchedPaths.has(issue.file)),
     ...references.filter(entry => localReference(entry.reference).absolute)

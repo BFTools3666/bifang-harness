@@ -1,9 +1,9 @@
 import { assertIds } from './catalog.mjs';
-import { canonicalCapabilityId, orderCapabilities, planSelection, projectDefaultsFor } from './selection.mjs';
+import { orderCapabilities, planSelection, projectDefaultsFor } from './selection.mjs';
 
 export function planWorkspaceMembers(catalog, chosen = []) {
   assertIds(chosen, '能力选择');
-  const selected = [...new Set(chosen.map(id => canonicalCapabilityId(catalog, id)))];
+  const selected = [...new Set(chosen)];
   const choices = selected.map(id => {
     const capability = catalog.capabilities.get(id);
     if (!capability) throw new Error(`未知能力 ${id}，请查看能力地图`);

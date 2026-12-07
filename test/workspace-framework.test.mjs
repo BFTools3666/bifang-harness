@@ -397,7 +397,7 @@ test('an external Rust member snapshots the version inherited from its Cargo wor
   }
 });
 
-test('registered members skip generated NSH manifests and still check release sources', t => {
+test('generated NSH manifests are skipped while release sources are still checked', t => {
   const workspace = fixture(t);
   const member = path.join(workspace, 'product');
   const manifests = ['.nsh/rust/Cargo.toml', '.workspace-assets/package.json',
@@ -407,8 +407,5 @@ test('registered members skip generated NSH manifests and still check release so
       ? '[dependencies]\nlocal = { path = "/old-checkout/crate" }\n'
       : { dependencies: { local: 'file:/old-checkout/crate' } });
   }
-  write(workspace, 'workspace.json', { projects: [{ directory: 'product' }] });
   assert.deepEqual(inspectFramework(member, workspace).issues.map(issue => issue.file), ['src/release/Cargo.toml']);
-  write(workspace, 'workspace.json', { projects: [] });
-  assert.deepEqual(inspectFramework(member, workspace).issues.map(issue => issue.file).sort(), manifests.sort());
 });

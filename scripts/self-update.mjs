@@ -9,10 +9,18 @@ import { currentSources, gitOptions, openPackCatalog, packCache, packStatus, rem
 import { auditTargetCompliance } from './project-compliance.mjs';
 import { upgradeProject, verifyProject } from './project-lifecycle.mjs';
 import { scanProject } from './project-scan.mjs';
-import { findCargoTargetOverrides, officialCargoGatePaths } from './script-policy.mjs';
+import { scanSourcePolicy } from './script-policy.mjs';
 import { orderCapabilities } from './selection.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt, workspaceFiles, workspaceLock, workspaceRuntimeFiles } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
+
+/** Updated Harness and pack sources must pass the same script policy as validate. */
+function assertSourcePolicy(harnessRoot, catalog) {
+  const { cargoOverrides, pythonUsage } = scanSourcePolicy([harnessRoot, ...catalog.packs.map(pack => pack.root)]);
+  const locations = [...cargoOverrides.map(item => `${item.file}:${item.line} (${item.reason})`),
+    ...pythonUsage.map(item => item.line ? item.file + ':' + item.line : item.file)];
+  if (locations.length) throw new Error('能力包或 Harness 存在不合规脚本（Rust 构建目录或 Python）：' + locations.join('；'));
+}
 
 const runGit = promisify(execFile);
 const oid = /^[a-f0-9]{40}$/u;
@@ -545,13 +553,7 @@ async function applyPostHarness({ harnessRoot, values }) {
     catalog = readCatalog(resolvedDir);
     validateCatalog(catalog);
     orderCapabilities(catalog, catalog.capabilities.keys());
-    const sources = [...new Set([harnessRoot, ...catalog.packs.map(pack => pack.root)])];
-    const cargoOverrides = sources.flatMap(source =>
-      [...findCargoTargetOverrides(source, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
-    if (cargoOverrides.length) {
-      throw new Error('能力包或 Harness 辅助脚本存在私自修改 Rust 构建目录的违规项：' +
-        cargoOverrides.map(item => `${item.file}:${item.line}`).join('；'));
-    }
+    assertSourcePolicy(harnessRoot, catalog);
     packsResult = { mode: 'packs-dir', packsDir: resolvedDir, validated: true, packs: updated };
   } else {
     const fullCurrent = currentSources(cache);
@@ -569,15 +571,7 @@ async function applyPostHarness({ harnessRoot, values }) {
         packsResult = { mode: 'cache', scope: 'none', cache, status: 'skipped', sources: [] };
       }
     }
-    if (catalog) {
-      const sources = [...new Set([harnessRoot, ...catalog.packs.map(pack => pack.root)])];
-      const cargoOverrides = sources.flatMap(source =>
-        [...findCargoTargetOverrides(source, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
-      if (cargoOverrides.length) {
-        throw new Error('能力包或 Harness 辅助脚本存在私自修改 Rust 构建目录的违规项：' +
-          cargoOverrides.map(item => `${item.file}:${item.line}`).join('；'));
-      }
-    }
+    if (catalog) assertSourcePolicy(harnessRoot, catalog);
   }
 
   // Adapter checks may query Cargo metadata with the project's existing toolchain.
@@ -725,10 +719,12 @@ async function runRecheck({ harnessRoot, values }) {
       }
     }
   }
-  const harnessCargoOverrides = [...new Set(sourceDirs)].flatMap(dir =>
-    [...findCargoTargetOverrides(dir, { skipTests: true, allowRelativePaths: officialCargoGatePaths })]);
-  for (const hit of harnessCargoOverrides) {
+  const policy = scanSourcePolicy(sourceDirs);
+  for (const hit of policy.cargoOverrides) {
     issues.push(`辅助脚本禁止私自修改 Rust 构建目录：${hit.file}:${hit.line} (${hit.reason})`);
+  }
+  for (const hit of policy.pythonUsage) {
+    issues.push(`Harness 或能力包仍有 Python 脚本、依赖清单或调用：${hit.line ? hit.file + ':' + hit.line : hit.file}`);
   }
 
   process.env.RUSTUP_AUTO_INSTALL = '0';
@@ -776,12 +772,13 @@ async function runRecheck({ harnessRoot, values }) {
     workflow: 'self-update',
     passed,
     upgradeComplete: passed,
-    compliancePassed: preview.compliancePassed && harnessCargoOverrides.length === 0,
+    compliancePassed: preview.compliancePassed && !policy.cargoOverrides.length && !policy.pythonUsage.length,
     skill,
     harness: preview.harness,
     packs: preview.packs,
     targets: verifiedTargets,
-    ...(harnessCargoOverrides.length ? { harnessCargoOverrides } : {}),
+    ...(policy.cargoOverrides.length ? { harnessCargoOverrides: policy.cargoOverrides } : {}),
+    ...(policy.pythonUsage.length ? { harnessPythonUsage: policy.pythonUsage } : {}),
     blockers: preview.blockers,
     issues,
   };

@@ -14,7 +14,7 @@ const governance = ['git', 'release', 'version'];
 const governanceRemotes = governance.map(id => ({ id, url: 'https://github.com/fixture/bifang-skills-for-' + id, branch: 'main' }));
 const harnessUpstreamUrl = 'https://github.com/fixture/bifang-harness';
 const fixtureRegistry = [...readPackRegistry().filter(source => !governance.includes(source.id)), ...governanceRemotes];
-const aliases = ['http-service', 'api-contract', 'api-documentation', 'i18n', 'auth-session',
+const reactEntries = ['http-service', 'api-contract', 'api-documentation', 'i18n', 'auth-session',
   'access-control', 'write-recovery', 'event-stream'];
 
 function write(root, relative, bytes) {
@@ -121,7 +121,7 @@ function createFixture(t, { realRustPack = false } = {}) {
       initialPacks.set(id, commit(directory));
       continue;
     }
-    const entries = id === 'react' ? aliases : [id === 'go-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
+    const entries = id === 'react' ? reactEntries : [id === 'go-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
     const capabilities = entries.map(name => {
       const slug = id + '-' + name;
       const skill = '.agents/skills/' + slug + '/SKILL.md';

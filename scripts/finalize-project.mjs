@@ -131,8 +131,8 @@ function checkLibraryScope(root, driver, head, unselected, libraries) {
       committedDeclarations.set(file.slice(scope.length + 1), committed.has(file) ? driver.readCommitted(head, file) : null);
     }
     // An unselected member can still depend on a library in HEAD after a local manifest edit.
-    const current = dependencyReferences(directory);
-    const all = committedDeclarations.size ? [...current, ...dependencyReferences(directory, committedDeclarations)] : current;
+    const current = dependencyReferences(directory, undefined, root);
+    const all = committedDeclarations.size ? [...current, ...dependencyReferences(directory, committedDeclarations, root)] : current;
     references.set(directory, all);
     return all;
   };

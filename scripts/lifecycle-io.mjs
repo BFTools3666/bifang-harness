@@ -79,11 +79,7 @@ export function projectStateDirectory(root) {
   const entry = fs.lstatSync(shared, { throwIfNoEntry: false });
   if (entry && !entry.isDirectory()) throw new Error('成员状态路径应为普通目录：' + shared);
   if (!entry && !member.stateDirectory) return local;
-  if (fs.existsSync(local)) {
-    // Checking out a legacy tag may leave an empty central directory or ignored cache files.
-    if (!member.stateDirectory && !hasMemberState(shared)) return local;
-    if (hasMemberState(local)) throw new Error('成员同时存在集中与本地状态目录：' + member.id);
-  }
+  if (fs.existsSync(local) && hasMemberState(local)) throw new Error('成员同时存在集中与本地状态目录：' + member.id);
   return shared;
 }
 

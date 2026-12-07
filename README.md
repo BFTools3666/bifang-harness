@@ -51,7 +51,7 @@ Git、版本和发布流程均已拆分并登记为独立远端能力包，属�
 node scripts/harness.mjs packs sync --pack git --pack version --pack release
 ```
 
-`react-web.http-service` 等已迁出的共享能力可按旧 ID 读取，能力计划与受管层使用对应的 `react.*` ID。`react-web.adapter`、`react-web.list-view`、`react-web.build` 是 Web 专用入口。需要真实 HTTP、会话或事件流时按能力地图选择对应的 `react.*` 能力。
+`react-web.adapter`、`react-web.list-view`、`react-web.build` 是 Web 专用入口。需要真实 HTTP、会话或事件流时按能力地图选择对应的 `react.*` 能力。
 
 ## 角色协作
 
@@ -96,7 +96,7 @@ node scripts/harness.mjs plan --select react-web.adapter
 node scripts/harness.mjs load --select tauri.single-instance --select tauri.deep-link
 ```
 
-`discover` 按能力 ID、旧 ID、Skill 名称、标题、描述和包登记的检索词搜索。用空格组合多个词，可用 `--pack` 和 `--phase` 筛选。未同步远端缓存前，`discover` 仍会检索内置能力与 `catalog.json` 中的外部包摘要，并返回对应的 `syncCommand` 供按需同步。用结果的 `id` 选择能力，计划会展开前置能力和固定随附项。
+`discover` 按能力 ID、Skill 名称、标题、描述和包登记的检索词搜索。用空格组合多个词，可用 `--pack` 和 `--phase` 筛选。未同步远端缓存前，`discover` 仍会检索内置能力与 `catalog.json` 中的外部包摘要，并返回对应的 `syncCommand` 供按需同步。用结果的 `id` 选择能力，计划会展开前置能力和固定随附项。
 
 `map` 展示可选项和依赖。`plan` 输出执行步骤，`load` 还返回正文和可从当前检出读取的 `resources`。JSON 输出的 `source.url` 是源文件链接，`skill` 和 `resources[].file` 是本机使用路径。
 
@@ -301,7 +301,7 @@ Workspace 初始化时在根目录生成唯一的 `Cargo.toml` 工作区，根 `
 - 成员清单只写 `<crate>.workspace = true`，可附加 `features` 或 `optional`。成员内声明 `version`、`path`、`git` 等来源时，适配器检查会拒绝。
 - 各子项目的 Harness 元数据位于 `[workspace.metadata.bifang-harness.projects.<目录>]`，产品版本写在各自 crate 的 `[package]`。
 
-同名 crate 在新成员中的写法与根清单登记不一致时，追加会在写入前停止。先统一根清单的登记，再重新追加。由旧版 Harness 创建、或经接入登记的既有 Rust 成员保留自己的 Cargo 工作区，Cargo 不把它们视为根工作区成员。
+同名 crate 在新成员中的写法与根清单登记不一致时，追加会在写入前停止。先统一根清单的登记，再重新追加。经接入登记的既有 Rust 成员保留自己的 Cargo 工作区，Cargo 不把它们视为根工作区成员。
 
 ### 共享资源与 key
 
@@ -383,15 +383,15 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `build --root <项目根> --tag <标签> --stage <阶段> --capability <能力 ID> --target <目标 ID> [--e2e]` | 用户明确要求打包时，从已发布标签构建所选制品。加 `--e2e` 执行已配置的制品 E2E |
 | `build --root <项目根> --local <能力 ID>` | 按已选开发能力构建当前工作树的本机制品 |
 | `build --root <项目根或 Workspace> --commit <SHA> --stage release ...` | 在本机从提交快照打包，逐成员选择已登记的能力与目标 |
-| `ship --root <项目根>` | 按历史标签中记录的交付动作预览和执行 |
+| `ship --root <项目根>` | 按发布标签中记录的交付动作预览和执行 |
 
 `branch start`、`branch clean`、`upgrade`、`release`、`build` 和 `ship` 默认预览，应用时传入 `--apply <sha256>`。普通工作分支 `push` 默认执行。创建表单沿用能力选择，加 `--phase review` 读取最终请求字段。`--workspace-members` 表单使用 `adapterPlatforms` 按包 ID 指定各成员平台，用 `adapterOptions` 记录各端适配参数。不带 `--workspace-members` 的 `create` 创建独立项目，请求用 `targetPlatforms` 填写平台，`--root` 末段须与项目 ID 一致。向 Workspace 追加成员只用 `add --workspace-members`。
 
 Workspace 根配合 `--project <ID>` 或直接指定子项目目录，均可运行成员命令。`plan`、`load`、`discover`、`test`、`verify` 及 Monorepo `finalize`、`push` 支持同时选择多个成员。初始化基线一起选择尚未提交登记的成员，包括通过 `upgrade --adopt` 接入的成员。基线包含共享库改动时，同时选择受影响的消费方。已有基线的消费方仅计入本轮范围，其成员文件和验证记录留在原处。有可比较的远端分支时，单成员工程记录按目录中的登记成员 ID 识别推送范围。首次推送分支，以及变更涉及 `_shared/` 记录、旧版平铺记录或其他无法归属成员的根级文件时，选择所有登记成员。发布和构建复用用户指定的成员。明确指定「全部」时选用全部登记成员。用户未指定范围时，发布或打包表单先列出 Workspace 登记成员，由用户一次多选。仅支持单选的界面可让用户在一条回复中给出多个编号、名称或 ID。对所选成员重复传入 `--project <ID>` 读取表单，按各成员的版本、适用目标分别执行 `release` 和后续交付。Monorepo 各成员共享 `test`、`beta`、`release` 三个渠道分支，每个成员有独立的默认标签，例如 `portal/v1.0.0-20261130`。从成员状态目录的 `bifang/SKILLS.md` 打开角色和适用能力。
 
-既有 Monorepo 可在 `workspace.json` 的成员条目声明 `"stateDirectory": ".harness/projects/<ID>"`，集中保存该成员的 `bifang/`、`stages.json`、`creation.json`、`verification.json` 和 `release-context.json`。目录里的 ID 取自成员登记，适用于成员目录名与 ID 不同的工程。现有集中目录也会自动识别。迁移时将原成员的整个 `.harness/` 移到对应位置，更新项目脚本及文档引用。每个成员只保留一份状态。独立项目以及采用旧布局的 Workspace 继续使用成员内 `.harness/`，检出旧标签时按该提交的布局读取。
+既有 Monorepo 可在 `workspace.json` 的成员条目声明 `"stateDirectory": ".harness/projects/<ID>"`，集中保存该成员的 `bifang/`、`stages.json`、`creation.json`、`verification.json` 和 `release-context.json`。目录里的 ID 取自成员登记，适用于成员目录名与 ID 不同的工程。现有集中目录也会自动识别。每个成员只保留一份状态。独立项目及未声明集中目录的成员使用成员内 `.harness/`。
 
-受管清单和发布快照按文件原始字节计算摘要。新 Monorepo 的根 `.gitattributes` 为受管层、发布上下文、成员更新说明和共享库源码禁用 Git 换行转换。迁移既有项目时，将适用规则合入已有属性文件，保留已有规则及历史标签。在 `core.autocrlf=true` 的全新检出中对迁移后的成员运行 `verify`。已登记交付动作的历史标签可用 `ship` 预览复核当时的发布上下文和共享库快照。若历史标签缺少保护规则，使用 `git clone -c core.autocrlf=false` 按标签原有布局检出。
+受管清单和发布快照按文件原始字节计算摘要。新 Monorepo 的根 `.gitattributes` 为受管层、发布上下文、成员更新说明和共享库源码禁用 Git 换行转换。接入既有项目时，将适用规则合入已有属性文件，并在 `core.autocrlf=true` 的全新检出中对接入的成员运行 `verify`。已登记交付动作的发布标签可用 `ship` 预览复核当时的发布上下文和共享库快照。
 
 ```gitattributes
 /*/.harness/bifang/** -text
@@ -435,7 +435,7 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 | Go/Gin 服务成员 | `go-server.adapter` |
 | Axum/Tokio 成员在项目根或 `server/` 的 Cargo 包中声明 `[package.metadata.bifang-harness]` 下的 `adapter = "rust-server"`，且唯一二进制通过检查 | `upgrade --adopt` 自动选择 `rust-server.adapter` |
 
-Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 工作区级元数据在独立项目中使用项目根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`，在 Monorepo Workspace 中使用 Workspace 根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness.projects.<目录>]`。锁定旧版能力包的成员先 `packs sync` 再预览 `upgrade`；`react-web.http-service` 等旧能力 ID 在已有选择中解析为对应的 `react.*` 能力。
+Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 工作区级元数据在独立项目中使用项目根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`，在 Monorepo Workspace 中使用 Workspace 根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness.projects.<目录>]`。成员需要新版能力包时先 `packs sync` 再预览 `upgrade`。
 
 `--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
 
@@ -521,7 +521,7 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
 
 React Web 选择「接入同一 Workspace 的后端」时，Harness 将实际后端适配器传给 Web。Go Server 使用 Go HTTP 适配，Rust Server 使用通用 HTTP 客户端。两者均自动生成 Vite 开发代理，以 Web 成员 `.env.dev` 中的 `VITE_API_BASE_URL` 为转发目标。浏览器访问开发站点的同源 API，发布站点读取所选阶段的 API 地址。产品页面继续按实际接口合同实现。
 
-Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。旧布局中登记为同一个成员的多个适配器须保持版本一致。本节涉及的交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
+Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。本节涉及的交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
 
 Go 能力包通过新建成员的 `node scripts/harness-release.mjs` 读取配置和版本。Harness `build` 调用该脚本或已有成员的原打包入口构建 ZIP，并归档本轮结果。
 
@@ -558,9 +558,9 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 用户要求清理时运行 `branch clean`。当前工作树或其他工作树检出的分支、主分支、发布渠道及存在未合入提交或本地与远端不一致的分支会保留。
 
-`version --next` 按成员可达的上一发布版本提供建议。同批变更最多推进一次，patch 和 minor 均在 99 后向上进位。若要采用建议版本，先在工作分支更新并通过 PR 合入。正式发布读取远端主分支中的实际版本。同一候选版本晋级到另一渠道时可沿用已验证的版本。锁定旧能力包的成员需先预览并应用 `upgrade`。
+`version --next` 按成员可达的上一发布版本提供建议。同批变更最多推进一次，patch 和 minor 均在 99 后向上进位。若要采用建议版本，先在工作分支更新并通过 PR 合入。正式发布读取远端主分支中的实际版本。同一候选版本晋级到另一渠道时可沿用已验证的版本。
 
-渠道分支通常按快进更新。旧流程生成且由已有标签保留的发布记录提交可随渠道切换到新流程，历史标签继续保留原提交。若渠道包含远端主分支尚未合入的代码改动，先通过保留提交历史的 PR 处理，再重新预览发布。
+渠道分支通常按快进更新。若渠道包含远端主分支尚未合入的代码改动，先通过保留提交历史的 PR 处理，再重新预览发布。
 
 阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
 
@@ -623,9 +623,9 @@ node scripts/harness.mjs build --root /path/to/workspace --project portal \
 
 CLI 与 MCP 的制品验收在归档副本上运行。产品用各自能力包声明的冒烟配置登记一条只读操作。MCP 同时检查本地 stdio 协议，客户端兼容性以目标客户端实测为准。历史项目沿用其能力包锁定版本。升级至支持冒烟配置的能力包后，制品清单会分别标记已执行和缺少项目配置的检查。
 
-NSH 的 `tui` 用于终端交互验证。若旧项目把上表的可构建目标锁定在 `workflow: "project"`，用 `upgrade` 预览该成员的能力变更，确认后应用并重新读取打包表单。历史标签沿用原有受管清单及交付配置。
+NSH 的 `tui` 用于终端交互验证。
 
-历史标签的 Rust 能力尚未包含构建门禁时，Harness 从已同步的 Rust 能力包加载宿主门禁。需要同步时运行 `packs sync --pack rust`，再按原标签打包。
+成员受管层缺少 Rust 构建门禁时，Harness 从已同步的 Rust 能力包加载宿主门禁。需要同步时运行 `packs sync --pack rust`。
 
 ### 从本地 Git 提交构建 Release 制品
 
@@ -656,7 +656,7 @@ node scripts/harness.mjs build --root /path/to/workspace \
 
 在相同命令加 `--apply <sha256>` 执行预览。依赖依据提交中的锁文件准备，单元测试通过后打包。选择 `--e2e` 时，在归档副本上执行成员登记的制品 E2E。用 `projects[].manifest` 读取每项构建的清单。已完成构建的制品会保留，后续目标失败时错误会列出已完成的清单。源码的发布渠道和标签由 `release` 管理。
 
-新版 React Web 能力核对归档站点实际使用的阶段 API 配置。新版 Go 能力校验归档中的目标平台二进制和生产 `config.yaml`，并在 `verification.artifacts.startup` 记录实际运行命令。新版 NSH 能力在编译前校验 `workspace.json` 等根级输入，自定义二次暂存入口应调用受管的复制和核对脚本。锁在旧能力包的成员可通过 `upgrade` 更新相关合同。
+React Web 能力核对归档站点实际使用的阶段 API 配置。Go 能力校验归档中的目标平台二进制和生产 `config.yaml`，并在 `verification.artifacts.startup` 记录实际运行命令。NSH 能力在编译前校验 `workspace.json` 等根级输入，自定义二次暂存入口应调用受管的复制和核对脚本。
 
 ### 构建本机服务开发制品
 

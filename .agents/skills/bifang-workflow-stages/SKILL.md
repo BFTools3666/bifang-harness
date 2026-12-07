@@ -5,7 +5,7 @@ description: 为毕方 Harness 源码或下游项目选择 dev、test、beta、r
 
 # 开发、测试与发布门禁
 
-先确认目标是 Harness 源码还是 Workspace 中的实际子项目。修改 Harness 源码时运行能力地图校验和影响范围内的自动化测试。实际子项目使用成员状态目录下的 `stages.json`。集中布局的位置为 Workspace 根的 `.harness/projects/<ID>/stages.json`，旧布局和独立项目在项目内的 `.harness/stages.json` 读取。
+先确认目标是 Harness 源码还是 Workspace 中的实际子项目。修改 Harness 源码时运行能力地图校验和影响范围内的自动化测试。实际子项目使用成员状态目录下的 `stages.json`。集中布局的位置为 Workspace 根的 `.harness/projects/<ID>/stages.json`，独立项目及未声明集中目录的成员在项目内的 `.harness/stages.json` 读取。
 
 编码与本轮变更复查使用随开发人员角色分发的 Ponytail 指引，按项目适用的测试和发布门禁记录实际证据。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md)
 

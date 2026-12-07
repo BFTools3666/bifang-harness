@@ -221,13 +221,6 @@ export function writeWorkspaceRecord({ root: input, kind, projects, request, tim
   const identity = baseId + '-' + sha256(Buffer.from(markdown)).slice(0, 16);
   const matched = latestMatchingRecord(root, directory, identity, markdown, pinnedTimestamp);
   const projectsInRequest = members.map(member => member.id);
-  // A retry of an existing flat-layout record should keep the path already linked in PRs.
-  if (!matched && !refs.length && !Object.hasOwn(model, 'author')) {
-    const legacyMarkdown = renderRecord(model, type, members, type.directory, []);
-    const legacy = latestMatchingRecord(root, type.directory, baseId, legacyMarkdown, pinnedTimestamp);
-    if (legacy) return { status: apply ? 'unchanged' : 'preview', root, kind, projects: projectsInRequest,
-      timestamp: legacy.timestamp, path: legacy.relative, markdown: legacyMarkdown };
-  }
   const timestamp = matched?.timestamp ?? pinnedTimestamp ?? formatTimestamp(now ?? new Date());
   const relative = matched?.relative ?? `${directory}/${identity}-${timestamp}.md`;
   const file = matched?.file ?? ordinaryPath(root, relative);

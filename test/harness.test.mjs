@@ -56,14 +56,11 @@ test('published map matches all discoverable capability entries', () => {
   assert.equal(map.packs.length, result.packs);
   assert.equal(map.roles.length, result.roles);
   assert.deepEqual(map.roles.map(role => role.id), roleIds);
-  assert.ok(map.capabilities.some(item => item.id === 'nsh.develop'));
-  assert.ok(map.capabilities.some(item => item.id === 'nsh.design'));
   assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['ui', 'workflow']);
   for (const id of ['git', 'release', 'version']) assert.equal(map.packs.find(pack => pack.id === id).builtIn, false);
   for (const id of ['cli.adapter', 'cli.package', 'mcp.adapter', 'mcp.package', 'rust-server.adapter', 'rust-server.package']) {
     assert.ok(map.capabilities.some(item => item.id === id), id);
   }
-  assert.ok(!map.packs.some(pack => pack.id === 'mantine'));
   const markdown = output(engine, ['map', '--format', 'markdown']);
   for (const { id, url, branch } of readPackRegistry()) {
     const pack = map.packs.find(pack => pack.id === id);
@@ -314,7 +311,7 @@ test('designer can find ECC and Taste Skill offline and combine them with native
   assert.ok(designer.steps.at(-1).resources.some(item => item.file === path.join(reference, 'SKILL.md')));
   assert.match(designer.steps.at(-1).content, /Leonxlnx\/taste-skill\/blob\/main\/skills\/taste-skill\/SKILL\.md/u);
   const native = ids(harness('plan', '--role', 'designer', '--select', 'nsh.desktop', '--select', 'ui.visual-design'));
-  assert.ok(native.includes('nsh.design') && native.includes('ui.visual-design'));
+  assert.ok(native.includes('nsh.desktop') && native.includes('ui.visual-design'));
   assert.ok(!native.some(id => id.startsWith('react.')));
   assert.ok(!ids(harness('plan', '--role', 'designer', '--select', 'go-server.adapter')).includes('ui.visual-design'));
 });
@@ -367,20 +364,6 @@ test('a created Web project can load its designer and run the installed ECC evid
   const incomplete = invoke(check, [reportFile], member);
   assert.equal(incomplete.status, 1);
   assert.match(incomplete.stderr, /missing target viewport 390x844/u);
-});
-
-test('existing React Web selections and focus resolve to shared React capabilities', t => {
-  const file = path.join(temporary(t), 'capabilities.json');
-  const selected = ['plasmo-extension.adapter', 'react-web.auth-session', 'react-web.i18n'];
-  const original = JSON.stringify({ schemaVersion: 1, selected });
-  fs.writeFileSync(file, original);
-  const args = ['load', '--selection', file, '--focus'];
-  const plan = harness(...args, 'react-web.auth-session');
-  assert.deepEqual(plan, harness(...args, 'react.auth-session'));
-  assert.deepEqual(plan.selected, ['plasmo-extension.adapter', 'react.auth-session', 'react.i18n']);
-  assert.deepEqual(ids(plan), ['ui.foundation', 'react.foundation', 'react.api-contract',
-    'react.browser-storage', 'react.auth-session']);
-  assert.equal(fs.readFileSync(file, 'utf8'), original);
 });
 
 test('roles load independently and can share the current capability plan', t => {
@@ -892,7 +875,7 @@ test('selected desktop, web and server capabilities can create one combined proj
 
 test('Git, version and release load from independent directories without an adapter', t => {
   const root = temporary(t);
-  for (const id of ['mantine', 'ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
+  for (const id of ['ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
   for (const id of ['git', 'release', 'version']) fs.cpSync(packRoot(id), path.join(root, 'bifang-skills-for-' + id), {
     recursive: true,
     filter: file => path.basename(file) !== '.git',
@@ -930,11 +913,8 @@ test('Mantine list skills load from their selected host pack', () => {
     assert.equal(list.pack, host);
     assert.ok(list.skill.startsWith(path.join(packRoot(host), '.agents', 'skills') + path.sep));
     assert.ok(steps.some(step => step.id === 'ui.foundation'));
-    assert.ok(!steps.some(step => step.pack === other || step.pack === 'mantine'));
+    assert.ok(!steps.some(step => step.pack === other));
   }
-  const retired = invoke(engine, ['plan', '--select', 'mantine.list-view']);
-  assert.notEqual(retired.status, 0);
-  assert.match(retired.stderr, /未知能力 mantine\.list-view/u);
 });
 
 test('Tauri expands its fixed baseline and leaves optional capabilities off', () => {
@@ -989,7 +969,7 @@ test('saved NSH selection works from a different cwd and focus preserves require
   assert.deepEqual(fs.readdirSync(root), ['capabilities.json']);
 
   const web = harness('load', '--selection', file, '--focus', 'nsh.web');
-  assert.ok(ids(web).includes('nsh.design') && ids(web).includes('nsh.web'));
+  assert.ok(ids(web).includes('ui.foundation') && ids(web).includes('nsh.web'));
   assert.ok(!ids(web).includes('nsh.desktop') && !ids(web).includes('nsh.deep-link') && !ids(web).includes('git.release'));
   assert.deepEqual(ids(harness('load', '--selection', file, '--focus', 'git.release')),
     ['git.commits', 'workflow.forms', 'workflow.stages', 'version.project', 'git.cleanup', 'git.release']);
@@ -1009,7 +989,7 @@ test('invalid NSH combinations fail with no inferred host or opt-in', () => {
   assert.notEqual(lacksDesktop.status, 0);
   assert.match(lacksDesktop.stderr, /显式同选 nsh\.desktop/u);
   const terminal = ids(harness('plan', '--select', 'nsh.tui'));
-  assert.ok(!terminal.includes('ui.foundation') && !terminal.includes('nsh.design'));
+  assert.ok(!terminal.includes('ui.foundation'));
 });
 
 test('a sibling pack loads by its manifest and reports a missing prerequisite', t => {
@@ -1085,17 +1065,17 @@ test('owned Skill references use materialized remote or local pack targets', () 
         const relative = path.relative(root, local);
         if (!path.isAbsolute(relativeLink) && relative !== '..' && !relative.startsWith('..' + path.sep) &&
             !path.isAbsolute(relative) && fs.existsSync(local)) continue;
-        invalid.push(`${path.relative(workspace, file)} → ${link}`);
+        invalid.push(`${path.relative(root, file)} → ${link}`);
         continue;
       }
       const target = sourceReference(link, catalog);
-      if (target && !fs.existsSync(target)) invalid.push(`${path.relative(workspace, file)} → ${link}`);
+      if (target && !fs.existsSync(target)) invalid.push(`${path.relative(root, file)} → ${link}`);
     }
   }
   function inspect(directory, root) {
     for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
       const file = path.join(directory, entry.name);
-      if (entry.isDirectory() && !['vendor', 'assets'].includes(entry.name)) inspect(file, root);
+      if (entry.isDirectory() && entry.name !== 'assets') inspect(file, root);
       if (entry.isFile() && entry.name.endsWith('.md')) check(file, root);
     }
   }
@@ -1107,12 +1087,10 @@ test('owned Skill references use materialized remote or local pack targets', () 
   assert.deepEqual(invalid, []);
 });
 
-test('search finds skill triggers and old IDs, then load resolves Git resources', () => {
+test('search finds skill triggers, then load resolves Git resources', () => {
   const found = harness('discover', '--query', '浏览器存储 IndexedDB', '--pack', 'react', '--phase', 'implement').matches;
   assert.deepEqual(found.map(item => item.id), ['react.browser-storage']);
   assert.match(found[0].description, /Web Storage/u);
-  const alias = harness('discover', '--query', 'REACT-WEB.AUTH-SESSION').matches;
-  assert.deepEqual(alias.map(item => item.id), ['react.auth-session']);
   const host = harness('load', '--select', 'nsh.rust-core').steps.find(item => item.id === 'nsh.rust-core');
   const crossPack = host.resources.find(item => item.url.includes('/bifang-skills-for-rust/'));
   assert.equal(crossPack.file, testCatalog().capabilities.get('rust.core').skill);

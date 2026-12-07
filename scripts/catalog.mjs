@@ -274,8 +274,8 @@ export function readHarnessRepository() {
 }
 
 export function readPackRegistry() {
-  const { externalPacks, disabledPacks, builtInPacks } = readBuiltInCatalog();
-  const reserved = new Set([...disabledPacks, ...builtInPacks.map(({ id }) => id)]);
+  const { externalPacks, builtInPacks } = readBuiltInCatalog();
+  const reserved = new Set(builtInPacks.map(({ id }) => id));
   const entries = Object.entries(externalPacks);
   const creationOrders = new Map();
   for (const [id, entry] of entries) {
@@ -349,12 +349,9 @@ export function sourceReference(target, catalog) {
 /** 能力包只提供数据和文件路径，读取地图时不执行包内代码。 */
 export function readCatalog(directory, packSources) {
   const root = directory === undefined ? undefined : fs.realpathSync(directory);
-  const { roles, builtInPacks, disabledPacks, capabilityAliases, harnessRepository } = readBuiltInCatalog();
+  const { roles, builtInPacks, harnessRepository } = readBuiltInCatalog();
   const ownRepository = readRepository(harnessRepository, catalogFile);
-  const aliases = new Map(Object.entries(capabilityAliases ?? {}));
-  assertIds([...aliases.keys()], '能力别名');
-  assertIds([...new Set(aliases.values())], '能力别名目标');
-  const managedIds = new Set([...disabledPacks, ...builtInPacks.map(pack => pack.id)]);
+  const managedIds = new Set(builtInPacks.map(pack => pack.id));
   const sources = builtInPacks.map(manifest => ({ id: manifest.id, packRoot: harnessRoot, file: catalogFile, manifest }));
   const localIds = root ? fs.readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory()).map(entry => packName.exec(entry.name)?.[1])
@@ -468,7 +465,7 @@ export function readCatalog(directory, packSources) {
       builtIn: file === catalogFile,
       ...(repository ? { repository } : {}), ...(revision ? { commit: revision.commit } : {}) });
   }
-  return { packs, capabilities, roles: readRoles(roles, ownRepository), aliases, packSources, repository: ownRepository };
+  return { packs, capabilities, roles: readRoles(roles, ownRepository), packSources, repository: ownRepository };
 }
 
 function skillMetadata(capability, content) {
@@ -519,15 +516,14 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
   for (const { id, title, ...entry } of catalog.capabilities.values()) {
     if ((pack !== undefined && entry.pack !== pack) || (phase !== undefined && entry.phase !== phase)) continue;
     const { name, description } = readSkill({ id, ...entry });
-    const aliases = [...catalog.aliases].filter(([, target]) => target === id).map(([alias]) => alias);
     const keywords = entry.keywords ?? [];
-    const fields = [id, title, name, ...keywords, ...aliases].map(value => value.normalize('NFKC').toLowerCase());
+    const fields = [id, title, name, ...keywords].map(value => value.normalize('NFKC').toLowerCase());
     const detail = description.normalize('NFKC').toLowerCase();
     if (!terms.every(term => fields.some(value => value.includes(term)) || detail.includes(term))) continue;
     const score = terms.reduce((sum, term) => sum + (fields.includes(term) ? 2 :
       fields.some(value => value.includes(term)) ? 1 : 0), 0);
     matches.push({ score, item: { id, title, pack: entry.pack, phase: entry.phase, name, description, keywords,
-      ...(aliases.length ? { aliases } : {}), ...Object.fromEntries(relationFields.map(field => [field, entry[field]])),
+      ...Object.fromEntries(relationFields.map(field => [field, entry[field]])),
       ...(entry.source ? { source: entry.source } : {}) } });
   }
   for (const entry of externalIndex) {
@@ -557,11 +553,6 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
 export function validateCatalog(catalog) {
   const installedPacks = new Set(catalog.packs.map(pack => pack.id));
   const optionalPacks = new Set(readPackRegistry().map(pack => pack.id).filter(id => !installedPacks.has(id)));
-  for (const [alias, target] of catalog.aliases) {
-    if (catalog.aliases.has(target) || (installedPacks.has(target.split('.')[0]) && !catalog.capabilities.has(target))) {
-      throw new Error(`无效的能力别名 ${alias} → ${target}`);
-    }
-  }
   const names = new Set();
   const registered = new Set();
   function checkReferences(owner, content) {

@@ -49,7 +49,7 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
     member: 'suite_server',
     baseUrls: { dev: 'http://127.0.0.1:8080' },
   });
-  assert.match(fs.readFileSync(path.join(root, 'suite_web/src/data/api/client/httpRuntime.ts'), 'utf8'), /requestGoTransport/u);
+  assert.ok(fs.existsSync(path.join(root, 'suite_web/src/data/api/system.ts')));
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 
   // 2. Reject insecure remote release URL.
@@ -167,7 +167,7 @@ test('React Web uses the selected Rust backend even when an additional Go backen
     '--select', 'rust-server.adapter', '--select', 'react-web.adapter', '--apply');
 
   const getRuntime = id => fs.readFileSync(path.join(root, id, 'src/data/api/client/httpRuntime.ts'), 'utf8');
-  assert.doesNotMatch(getRuntime('suite_web'), /requestGoTransport/u);
+  assert.doesNotMatch(getRuntime('suite_web'), /fetch:/u);
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
   const defaultServerCargo = fs.readFileSync(path.join(root, 'suite_server/server/Cargo.toml'), 'utf8');
   assert.match(defaultServerCargo, /^default = \["graphql"\]$/mu);
@@ -184,7 +184,7 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   harness('add', '--workspace-members', '--root', root, '--request', added, ...selection, '--apply');
   const saved = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
   assert.equal(saved.backend.member, 'suite_server');
-  assert.doesNotMatch(getRuntime('extra_web'), /requestGoTransport/u);
+  assert.doesNotMatch(getRuntime('extra_web'), /fetch:/u);
   assert.match(fs.readFileSync(path.join(root, 'extra_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 });
 
@@ -458,10 +458,10 @@ test('Plasmo Extension with Rust Server skips Go transport, dual Tauri members m
     '--select', 'tauri.adapter', '--select', 'nsh.desktop', '--select', 'nsh.web', '--apply');
   assert.equal(created.status, 'created');
 
-  // Plasmo Extension connected to Rust Server must NOT install requestGoTransport or goTransport.ts.
+  // Plasmo Extension connected to Rust Server uses the shared Bearer / X-Lang service transport.
   const extRuntime = fs.readFileSync(path.join(root, 'suite_extension/src/data/api/client/httpRuntime.ts'), 'utf8');
-  assert.doesNotMatch(extRuntime, /requestGoTransport/u);
-  assert.equal(fs.existsSync(path.join(root, 'suite_extension/src/data/api/client/goTransport.ts')), false);
+  assert.doesNotMatch(extRuntime, /fetch:/u);
+  assert.equal(fs.existsSync(path.join(root, 'suite_extension/src/data/api/system.ts')), true);
   // Plasmo Extension exposes unique dev entries regardless of extension-targets.json ordering.
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
   const extEntry = manifest.projects.find(p => p.id === 'suite_extension');

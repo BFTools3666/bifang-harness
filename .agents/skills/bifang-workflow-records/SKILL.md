@@ -13,7 +13,7 @@ description: 在毕方 Workspace 中为指定子项目生成实施 Plan、ADR �
 node scripts/harness.mjs record plan --root <Workspace> --project <项目ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>]
 ```
 
-每个独立需求或 Bug 使用稳定的事项 `id`，例如 `feat-218-export` 或 `fix-231-filter-reset`。同一事项的计划、决策和变更条目沿用该 ID。单成员记录写入该类型下的成员 ID 目录，多成员记录写入同类型的 `_shared/`，正文列出涉及的成员。旧记录保留原路径，可继续引用。
+每个独立需求或 Bug 使用稳定的事项 `id`，例如 `feat-218-export` 或 `fix-231-filter-reset`。同一事项的计划、决策和变更条目沿用该 ID。单成员记录写入该类型下的成员 ID 目录，多成员记录写入同类型的 `_shared/`，正文列出涉及的成员。
 
 | 类型 | Workspace 目录 | 字段 |
 | --- | --- | --- |
@@ -29,8 +29,8 @@ node scripts/harness.mjs record plan --root <Workspace> --project <项目ID> --r
 
 新文件名为 `<事项ID>-<正文SHA256前16位>-<YYYYMMDDHHmmss>.md`。同一事项、同一秒生成的不同正文会写入不同文件，相同内容重试可复用已有记录。两个分支都要补充同一份已确认 ADR 时，各自在自己的分支新增记录，用 `refs` 指向同一份原文。合并评审时，PR 可链接本次新增记录和验证证据。涉及相互排斥的方案时，由评审人核对两份意见，将最终决定另写一条 ADR 并关联两份意见。
 
-发布前将本次事项的记录随代码通过 PR 合入主分支。发布标签保留主分支源码提交中的工程记录。在历史标签中可通过当时的发布上下文 `recordsArchive` 定位已有归档。
+发布前将本次事项的记录随代码通过 PR 合入主分支。发布标签保留主分支源码提交中的工程记录。可通过发布上下文 `recordsArchive` 定位已有归档。
 
-Monorepo 从成员发布的源码提交读取记录。旧式 Workspace 中的成员若有独立 Git 仓库，可把成员专用记录提交在成员仓库内。存放在 Workspace 根的相关记录须提交到根仓库。旧平铺和共享记录依靠正文中的“项目范围”识别适用成员。
+Monorepo 从成员发布的源码提交读取记录。存放在 Workspace 根的相关记录须提交到根仓库。共享记录依靠正文中的“项目范围”识别适用成员。
 
 由实际评审、决策和验收触发对应记录。产品需要双语发布说明时，从已核对的用户可见变化编写条目并随代码一起评审合入。

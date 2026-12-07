@@ -8,10 +8,6 @@ export function projectDefaultsFor() {
   return projectDefaultCapabilities;
 }
 
-export function canonicalCapabilityId(catalog, id) {
-  return catalog.capabilities.has(id) ? id : catalog.aliases.get(id) ?? id;
-}
-
 export function readSelection(file) {
   const value = readJson(file);
   assertFields(value, ['schemaVersion', 'selected'], file);
@@ -89,9 +85,8 @@ function activate(catalog, roots, selected, includeProjectDefaults = false) {
 export function planSelection(catalog, selectedIds, focus = []) {
   assertIds(selectedIds, '能力选择');
   assertIds(focus, '本次关注能力');
-  const canonicalId = id => canonicalCapabilityId(catalog, id);
-  const selected = new Set(selectedIds.map(canonicalId));
-  const focused = [...new Set(focus.map(canonicalId))];
+  const selected = new Set(selectedIds);
+  const focused = [...new Set(focus)];
   const active = activate(catalog, selected, selected, true);
   for (const id of focused) {
     if (!active.has(id)) throw new Error(`${id} 未启用，请先在能力选择中确认`);
