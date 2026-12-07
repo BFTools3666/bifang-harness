@@ -19,10 +19,18 @@
 | Plasmo Extension | [bifang-skills-for-plasmo-extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension) |
 | React Web | [bifang-skills-for-react-web](https://github.com/BFTools3666/bifang-skills-for-react-web) |
 | Tauri | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) |
+| Rust CLI | [bifang-skills-for-cli](https://github.com/BFTools3666/bifang-skills-for-cli) |
+| Rust stdio MCP | [bifang-skills-for-mcp](https://github.com/BFTools3666/bifang-skills-for-mcp) |
 | 共用 Rust | [bifang-skills-for-rust](https://github.com/BFTools3666/bifang-skills-for-rust) |
 | 共用 React | [bifang-skills-for-react](https://github.com/BFTools3666/bifang-skills-for-react) |
 
-Tauri 需要 Rust 与 React 两个共用包。NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
+Tauri 需要 Rust 与 React 两个共用包。NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。Rust CLI 与 Rust stdio MCP 也复用共用 Rust 包。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
+
+```sh
+node scripts/harness.mjs packs sync --pack cli --pack mcp
+```
+
+将返回的 `cache` 路径传给后续命令的 `--cache-dir`，用 `--select cli.adapter` 或 `--select mcp.adapter` 加载或创建项目。也可同时选择两项，在同一 Workspace 中创建两个成员。已有的全量缓存可用 `packs sync` 刷新。
 
 Rust 共用 Core 带入 BeautifulRust 写法指引。专项审查与迁移可通过 `rust.review`、`rust.migration` 选择。React 共用包维护组件、状态、请求和验证等实现契约。
 
@@ -73,7 +81,6 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。Web 设计可结合随角色分发的 ECC `frontend-design-direction` 制定设计方向并核对渲染证据。 [ECC Skill 与版本来源](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/references/frontend-design-direction/README.md)
 - Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md)
 - Mantine 列表页模板、列表状态纯函数和契约测试统一由共用 React 包的 `react.list-page` 提供；React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 加载它，并补充各端的路由、数据接线与设计约束。交付时由 Harness 调用所选端的原生打包命令。
-- 独立 Rust CLI 和 stdio MCP 目前暂停加载，[deferred](https://github.com/BFTools3666/bifang-harness/blob/main/deferred/README.md) 保留其归档能力包（含清单、说明及已暂停的 Skill 源码），由 `scripts/catalog.json` 的 `disabledPacks` 排除在活动加载之外。
 
 ## 查看、选择和加载
 
@@ -122,15 +129,15 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 ## Workspace 创建与追加
 
-新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展和服务各有自己的子目录、依赖和版本，能力选择以成员状态目录中的 `bifang/capabilities.json` 为准。
+新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展、Go 服务、Rust CLI 与 Rust stdio MCP 各有自己的子目录、依赖和版本，能力选择以成员状态目录中的 `bifang/capabilities.json` 为准。
 
-创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri` 或 `_extension`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `bifang-demo`。
+创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli` 或 `_mcp`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `bifang-demo`。
 
 用户说「创建项目」时从 `form create --workspace-members` 开始，新建包含所选成员的 Workspace。用户指定已有下游 Workspace，或继续之前已为同一请求创建 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。仅在用户明确要求创建空 Workspace 时使用 `form workspace`。名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。再单独收集用户指定的保存位置。每轮只问一个适用且尚未确认的问题。
 
 三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 时，填写已有项目之外的最终目录。如果用户只给了上级目录，把建议的目录名接在该目录下。追加子项目时，填写用户指定的已有下游 Workspace 根目录。在最终汇总中展示 Workspace 和各端的实际目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
 
-创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展和 Go 后端服务，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
+创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展、Go 后端服务、Rust CLI 与 Rust stdio MCP，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
 
 选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，展示各端可用的起步能力并补齐适用配置。用途和需求只记录用户主动提供的内容，省略用途时用各端的开发能力名称登记。NSH 可选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建，并各自选择暂不接入后端、接入已有服务或接入同批新建的 Go 服务。已有服务填写可访问的 HTTP(S) 开发地址。React Web 默认生成空白页面，可选身份认证接入指导和列表与表格能力，支付暂无创建预设。
 
@@ -357,7 +364,7 @@ Rust 库移到根 `framework/` 后仍可属于原产品的 Cargo workspace。例
 
 ### 按需安装与升级
 
-对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Tauri、NSH，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原 Git 仓库、项目源码和本地改动移入同名子目录，Agent 规则迁入 Workspace 根文件。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)，Harness 源码维护走本仓 [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)。
+对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Tauri、NSH、Rust CLI 与 Rust stdio MCP，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原 Git 仓库、项目源码和本地改动移入同名子目录，Agent 规则迁入 Workspace 根文件。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#workspace-创建与追加)，Harness 源码维护走本仓 [入口](https://github.com/BFTools3666/bifang-harness/blob/main/AGENTS.md)。
 
 接入、升级和自更新会检查所选成员源码目录中的 `AGENTS.md` 及大小写变体，并把变更列入 Plan。应用时保留现有 Workspace 规则，将相同的成员规则合写一份并记录全部适用路径，将不同的规则按来源保留。按原文件所在目录理解规则内的相对路径，随库迁移的文件按 Plan 中的实际新位置读取。根文件保存并核对后才移除原文件，应用失败会回退本轮规则变更。扫描范围避开依赖、构建产物、缓存和嵌套独立 Git 仓库。独立项目接入或升级成为成员时，原规则也按此方式归入新 Workspace。
 
@@ -373,7 +380,8 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 
 | 项目事实 | 能力选择 |
 | --- | --- |
-| Cargo `interfaces` 包含 `cli` 或 `mcp` | 对应适配器已暂停加载 |
+| Cargo `interfaces` 包含 `cli`，具备对应的 CLI 二进制成员 | 接入时用 `--select cli.adapter` 显式选择 |
+| Cargo `interfaces` 包含 `mcp`，具备使用 `rmcp` 的 stdio MCP 成员 | 接入时用 `--select mcp.adapter` 显式选择 |
 | Cargo `interfaces` 包含 `gui`，框架为 Tauri 或未声明 | `tauri.adapter`，加已启用的桌面选项 |
 | Cargo `interfaces` 为顶层 `nsh` | 按 `nsh-targets` 选 `nsh.desktop`、`nsh.mobile`、`nsh.web`、`nsh.tui` |
 | 桌面 profile 中的 `single_instance`、`deep_link` | 选择对应宿主的 `.single-instance`、`.deep-link` |
@@ -536,7 +544,7 @@ node scripts/harness.mjs build --root /path/to/workspace --project portal \
   --apply '上一步返回的 sha256'
 ```
 
-五个产品端共声明 19 个发布构建目标。项目表单仅展示该成员适用的目标。
+各适配器声明自己的发布构建目标。项目表单仅展示该成员适用的目标。
 
 | 打包能力 | 项目可选目标与交付物 |
 | --- | --- |
@@ -545,6 +553,8 @@ node scripts/harness.mjs build --root /path/to/workspace --project portal \
 | `go-server.package` | `darwin`、`linux`、`windows` 分别搭配 `amd64` 或 `arm64` 的服务 ZIP |
 | `tauri.package` | `macos` 的 DMG、`windows` 的 NSIS 安装器、`linux` 的本地试装 deb 与 AppImage |
 | `nsh.package` | `macos`、`windows`、`linux`、`android`、`ios-simulator`、`ios`、`web`。具体原生包或静态目录由选定目标、SDK 和签名配置决定 |
+| `cli.package` | `cli-macos`、`cli-windows`、`cli-linux` 对应原生 CLI 可执行文件 |
+| `mcp.package` | `mcp-macos`、`mcp-windows`、`mcp-linux` 对应原生 stdio MCP 可执行文件 |
 
 NSH 的 `tui` 用于终端交互验证。若旧项目把上表的可构建目标锁定在 `workflow: "project"`，用 `upgrade` 预览该成员的能力变更，确认后应用并重新读取打包表单。历史标签沿用原有受管清单及交付配置。
 

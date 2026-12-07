@@ -19,6 +19,13 @@
 | `tester` | [测试人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-tester/SKILL.md) |
 | `operations` | [运维人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-operations/SKILL.md) |
 
+## [Rust CLI](https://github.com/BFTools3666/bifang-skills-for-cli)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `cli.adapter` | [Rust 命令行项目适配器](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/desktop-add-cli-adapter/SKILL.md) · [创建表单](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/desktop-add-cli-adapter/references/creation-form.json) | 实施 | `rust.core`、`rust.dependency-review` | `cli.package` | — | — |
+| `cli.package` | [Rust CLI 本机二进制打包](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/bifang-package-rust-cli/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/bifang-package-rust-cli/references/package-form.json) | 交付 | `cli.adapter` | — | — | — |
+
 ## [Git 工程流程](https://github.com/BFTools3666/bifang-skills-for-git)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
@@ -40,6 +47,13 @@
 | `go-server.external-command` | [Go 外部进程](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-external-command/SKILL.md) | 实施 | `go-server.adapter` | — | — | — |
 | `go-server.email-verification` | [Go 邮箱验证码与真实投递](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-implement-verification/SKILL.md) | 实施 | `go-server.adapter` | — | — | — |
 | `go-server.package` | [配置并打包 Go 服务](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-configure-release/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-go-server/blob/main/.agents/skills/go-configure-release/references/package-form.json) | 交付 | `go-server.adapter` | — | — | — |
+
+## [Rust MCP](https://github.com/BFTools3666/bifang-skills-for-mcp)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `mcp.adapter` | [Rust stdio MCP 项目适配器](https://github.com/BFTools3666/bifang-skills-for-mcp/blob/main/.agents/skills/desktop-add-mcp-adapter/SKILL.md) · [创建表单](https://github.com/BFTools3666/bifang-skills-for-mcp/blob/main/.agents/skills/desktop-add-mcp-adapter/references/creation-form.json) | 实施 | `rust.core`、`rust.dependency-review` | `mcp.package` | — | — |
+| `mcp.package` | [构建 Rust stdio MCP 原生制品](https://github.com/BFTools3666/bifang-skills-for-mcp/blob/main/.agents/skills/bifang-package-rust-mcp/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-mcp/blob/main/.agents/skills/bifang-package-rust-mcp/references/package-form.json) | 交付 | `mcp.adapter` | — | — | — |
 
 ## [NSH](https://github.com/BFTools3666/bifang-skills-for-nsh)
 

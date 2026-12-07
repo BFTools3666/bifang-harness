@@ -9,7 +9,7 @@ description: 引导创建项目、追加子项目或准备空 Workspace，确定
 
 用 `create --workspace-members` 或 `add --workspace-members` 核对请求和路径。以「创建项目」为标题展示完整信息、Workspace 根路径和各成员的实际目录。用户确认后，把命令返回的 Workspace 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。核对实际成员目录、所选框架入口及 `workspace.json` 登记后报告完成。
 
-每种所选适配器在 Workspace 根下生成一个直接子目录。Harness 将 `_nsh`、`_server`、`_web`、`_tauri` 或 `_extension` 加到基础标识末尾，目录名与成员 ID 一致。例如，Workspace 为 `bifang-demo`、基础标识为 `bifang_demo` 时，NSH、Go 服务和 React Web 分别位于 `bifang_demo_nsh/`、`bifang_demo_server/` 和 `bifang_demo_web/`，共享业务库在同一根的 `framework/`。
+每种所选适配器在 Workspace 根下生成一个直接子目录。Harness 将 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli` 或 `_mcp` 加到基础标识末尾，目录名与成员 ID 一致。例如，Workspace 为 `bifang-demo`、基础标识为 `bifang_demo` 时，NSH、Go 服务和 React Web 分别位于 `bifang_demo_nsh/`、`bifang_demo_server/` 和 `bifang_demo_web/`，共享业务库在同一根的 `framework/`。
 
 只在 Workspace 根生成 `AGENTS.md`。先读取该文件的共用规则及当前路径适用的规则，再从成员受管层加载相应能力 Skill。
 
