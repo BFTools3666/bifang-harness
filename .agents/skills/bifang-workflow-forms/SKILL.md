@@ -23,7 +23,9 @@ description: 读取毕方 Harness 的创建、发布或打包表单，复用已�
 
    `form add --workspace-members --root <Workspace> --phase details` 会识别已登记的 Workspace 后端和阶段地址（`workspaceBackend`）。同批新建后端时，按用户选择加入 `go-server.adapter` 或 `rust-server.adapter`，沿用其他已确认信息。使用远端缓存时，向原来的 `packs sync` 命令追加后端对应的 `--pack`，后续使用新返回的 `cache`。React Web 接入同一 Workspace 后端时，自动使用匹配的 HTTP 客户端和 Vite 开发代理。
 
-   Rust Server 表单按顺序收集数据库、协议、缓存、MQ、对象存储与日志选择。默认仅启用控制台日志。把已确认的值写入成员的 `adapterOptions["rust-server"]` 并纳入创建汇总，协议字段可多选。
+   Rust Server 依次确认数据库、推送方式、缓存、存储与高级选项。平台只有 `server`，直接填入。数据库默认 SQLite。推送方式可多选 WebSocket、SSE、GraphQL 订阅，默认不启用。REST API 和 GraphQL 查询随服务生成，日志同时输出到控制台和轮转文件。缓存默认使用进程内缓存，选择 Redis 后再逐项确认无凭据的连接地址和键前缀。存储默认使用本地目录。
+
+   高级选项默认关闭。开启后分别确认是否启用 gRPC 和使用哪种消息队列。启用 gRPC 后补充监听地址。选择消息队列后按表单条件补充连接地址、主题及适用的消费组、流、生产者组或 TLS 设置。辅助配置可留待部署。将已确认的非敏感值写入成员的 `adapterOptions["rust-server"]` 并纳入创建汇总。生成的 `server/server.env.example` 提供所选能力的配置示例，凭据在部署环境中配置。
 5. 详细表单给出 `requirePlatformsFor` 时，为其中每个已选目标填写至少一个适用平台。仅有一个适用平台时直接填入。Tauri 与 NSH 的品牌资料默认直接使用内置毕方预设，不单独询问。收齐后用 `--phase logo` 和 `load --select ui.identity` 进入 Logo 阶段。按已确认的双语项目身份和设计规划，结合用户主动提供的用途、需求和品牌视觉偏好，用图像生成能力分别生成三张正方形 PNG 候选。把图片保存在目标目录之外，在同一轮按原编号展示三张完整预览，请用户选一张或重新生成。单个服务端（Go Server / Rust Server）、CLI 或 MCP 成员也经过这一阶段。同批成员共用选中的母版。图像生成不可用时，说明阻塞并等待。
 6. 收到用户的 Logo 选择后，沿用同一能力选择和缓存路径读取 `--phase review`，汇总双语名称、身份、框架、平台、能力、适配设置、Logo 及用户已主动提供的用途或需求。按 `request.fields` 在 Workspace 目标目录之外写入一份供 `--request` 使用的创建 JSON。`projectId` 填基础标识。所选适配器由 `--select` 决定，请求中不再重复填写；用 `adapterPlatforms` 以各所选适配器的包 ID 为键填写对应的平台数组。按包 ID 把适配参数写入 `adapterOptions`。能力选择通过 `--select` 或 `--selection` 传入。`purpose` 和 `requirements` 均可省略，省略用途时 Harness 以各端所选开发能力名称登记。用 `logoCandidates` 按 `candidate-1`、`candidate-2`、`candidate-3` 记录三张图片的路径，把选中的同一路径填入 `logoMaster`。Workspace 目录通过 `--root` 传入。
 7. 运行 `create --workspace-members` 或 `add --workspace-members` 核对请求，以「创建项目」为标题向用户展示完整汇总、Workspace 路径和各成员的实际路径。用户确认后，把命令返回的 Workspace 绝对路径用作 `--root`，沿用其余参数并加 `--apply`。执行后核对根层成员目录、各端实际入口及 `workspace.json` 的登记，并在 `dev` 阶段交由开发人员执行 `verify` 与 `finalize` 建立初始化基线。

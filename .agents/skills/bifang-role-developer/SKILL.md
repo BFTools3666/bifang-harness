@@ -16,6 +16,7 @@ description: 以开发人员角色按已确认的 Plan、原型和接口合同�
 - **核心职责**：
   1. 从 Workspace 的 `workspace.json` 核对本轮成员范围；跨项目变更重复传入 `--project`，共享库 `framework/` 变更同时纳入受影响的消费方。
   2. 按需加载对应成员的 Skill 和前置标准（跨宿主 Rust 与 React 使用对应共用包，专项能力见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)）。
+     Rust Server 工作按本轮 Plan 的业务事实传入 `load --task`，读取匹配的参考，范围变化时重新加载。 [按业务加载知识](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#按业务加载知识)
      编码时按 Ponytail 选用能完整完成本轮需求的最小改动，优先复用项目已有实现，覆盖实际入口和需要验证的边界。复查按本轮变更范围核对调用方、失败路径与测试证据。任务涉及代码库审计时，按确认范围使用 Ponytail Audit。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md) · [ponytail-audit](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-audit/SKILL.md)
      涉及数据库迁移时，先查工程门禁及其条款和已有的授权资源，向测试人员交接实际待执行的迁移与 SQL、目标方言和库版本。自行选定的本机或远程演练方案标为可替换。生产执行使用目标项目的入口，并核对适用门禁及覆盖本次目标实例和迁移的授权。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移)
   3. 根据用户意图确定分支类别，新需求用 `feature`、Bug 修复用 `fixed`、重构用 `reconstructor`。需要建分支时先运行 `branch start`，已有对应分支时直接复用。每轮首次修改源码前须在相应仓库通过 `branch sync`，接手或续做时也要重新同步。远端不可达、非空远端缺少主线或无法安全合并时，先处理同步问题，再继续编码。尚未配置远端或确认远端为空时，仅可继续首次初始化。新建或 `upgrade --adopt` 后核对 `verification`、运行 `verify` 并在 `dev` 阶段通过 `finalize` 建立初始化基线。

@@ -27,6 +27,7 @@ import { writeWorkspaceRecord } from './workspace-records.mjs';
 import { inspectWorkspaceBackend, syncWorkspaceBackend } from './workspace-backend.mjs';
 import { renderSelfUpdateReport, runSelfUpdate } from './self-update.mjs';
 import { inspectDatabaseMigration } from './database-migration.mjs';
+import { loadTaskGuides, validateTaskGuides } from './task-guides.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
@@ -46,7 +47,7 @@ const commands = {
   discover: { ...workspaceScope, query: string, pack: string, phase: string },
   select: { select: multiple, out: string },
   plan: rolePlan,
-  load: rolePlan,
+  load: { ...rolePlan, task: string },
   form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string, commit: string, stage: string },
   version: { ...workspaceScope, expect: string, stage: string, next: { type: 'boolean' } },
   branch: { ...branchSource, type: string, summary: string, date: string, apply: string },
@@ -78,7 +79,7 @@ const help = `用法
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
-  node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
+  node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...] [--task <业务描述>]
   node scripts/harness.mjs form workspace
   node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
   node scripts/harness.mjs form create [--phase <base|capabilities|details|logo|review>] [--select <id> ...]  # 独立项目
@@ -448,6 +449,10 @@ async function runSingle(command, values, stage, backend) {
     ? projectRoot(expandCreationPath(values.root), stage === 'create') : undefined;
   const installed = creationFormRoot === undefined ? installedLayer(command, values)
     : stage === 'create' ? readLayer(creationFormRoot) : undefined;
+  if (command === 'load' && values.task !== undefined && installed && values.root !== undefined &&
+      (values.select !== undefined || values.selection !== undefined)) {
+    throw new Error('--task 根据已登记成员的能力读取知识，请沿用该成员的受管选择');
+  }
   if ((command === 'version' || command === 'branch' || projectForm) && !installed) {
     throw new Error('该项目缺少受管选择');
   }
@@ -482,6 +487,7 @@ async function runSingle(command, values, stage, backend) {
   }
   if (command === 'validate') {
     validateCatalog(catalog);
+    validateTaskGuides(catalog);
     orderCapabilities(catalog, catalog.capabilities.keys());
     if (values['check-map']) {
       const currentMap = fs.readFileSync(path.join(root, 'CAPABILITIES.md'), 'utf8').replaceAll('\r\n', '\n');
@@ -569,6 +575,11 @@ async function runSingle(command, values, stage, backend) {
   }
   if (command === 'load') {
     plan.steps = plan.steps.map(item => ({ ...item, ...readSkill(item, catalog) }));
+    if (values.task !== undefined) {
+      if (!values.task.trim() || !plan.selected.length) throw new Error('--task 需要业务描述及已选项目能力');
+      const project = values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root);
+      plan.taskGuides = loadTaskGuides(catalog, plan, values.task, project, installed);
+    }
   }
   return json(plan);
 }

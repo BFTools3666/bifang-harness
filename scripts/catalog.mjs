@@ -111,11 +111,30 @@ function readPackageForm(skill, relative, id, omitted) {
   return { ...form, file };
 }
 
-function validateCreationCondition(condition, label) {
+function validateCreationCondition(condition, label, earlierFields) {
   if (condition === undefined) return;
-  assertFields(condition, ['capabilities'], label + ' when');
-  assertIds(condition.capabilities, label + ' when.capabilities');
-  if (!condition.capabilities.length) throw new Error(label + ' when.capabilities 不能为空');
+  const context = label + ' when';
+  assertFields(condition, earlierFields ? ['capabilities', 'answers'] : ['capabilities'], context);
+  if (condition.capabilities !== undefined) {
+    assertIds(condition.capabilities, context + '.capabilities');
+    if (!condition.capabilities.length) throw new Error(context + '.capabilities 不能为空');
+  }
+  if (condition.answers === undefined) {
+    if (condition.capabilities === undefined) throw new Error(context + ' 须包含至少一个条件');
+    return;
+  }
+  assertFields(condition.answers, [...earlierFields.keys()], context + '.answers');
+  const answers = Object.entries(condition.answers);
+  if (!answers.length) throw new Error(context + '.answers 不能为空');
+  for (const [id, values] of answers) {
+    const field = earlierFields.get(id);
+    const allowed = field.type === 'choice' ? field.options.map(option => option.value) : null;
+    if (!Array.isArray(values) || !values.length || values.length !== new Set(values).size ||
+        values.some(value => allowed ? !allowed.includes(value) :
+          !['string', 'boolean'].includes(field.type) || typeof value !== field.type)) {
+      throw new Error(context + '.answers.' + id + ' 须使用前置字段的有效值，且不能重复');
+    }
+  }
 }
 
 function readCreationOptions(options, label) {
@@ -190,6 +209,7 @@ function readCreationForm(skill, relative, id, omitted) {
     if (!/^[a-z][a-z0-9-]*$/u.test(value)) throw new Error(label + ' 无效的目标平台 ' + value);
   }
   const ids = new Set();
+  const earlierFields = new Map();
   function validatePrompt(prompt, allowed) {
     assertFields(prompt, ['id', 'label', 'when', ...allowed], label);
     if (typeof prompt.id !== 'string' || !/^[a-z][a-zA-Z0-9]*$/u.test(prompt.id) || ids.has(prompt.id)) {
@@ -197,12 +217,13 @@ function readCreationForm(skill, relative, id, omitted) {
     }
     ids.add(prompt.id);
     assertTitle(prompt.label, label + ' ' + prompt.id);
-    validateCreationCondition(prompt.when, label + ' ' + prompt.id);
+    validateCreationCondition(prompt.when, label + ' ' + prompt.id, earlierFields);
   }
   for (const field of form.fields) {
     validatePrompt(field, ['type', 'options', 'required', 'default', 'help']);
     if (field.help !== undefined) assertTitle(field.help, label + ' ' + field.id + ' help');
     validateCreationField(field, label + ' ' + field.id);
+    earlierFields.set(field.id, field);
   }
   for (const question of form.questions ?? []) validatePrompt(question, []);
   for (const note of form.notes ?? []) assertTitle(note, label + '说明');

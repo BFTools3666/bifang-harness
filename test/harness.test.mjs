@@ -102,7 +102,7 @@ test('downstream documentation uses installed references and keeps upstream link
     /https:\/\/github\.com\/BFTools3666\/bifang-skills-for-react\/blob\/[^/]+\/\.agents\/skills\/web-review-api-contract\/references\/data-access\.md#/u);
 });
 
-test('Rust Server infrastructure skills are discoverable and load through the adapter', () => {
+test('Rust Server infrastructure and business skills are discoverable and load through the adapter', () => {
   const cases = [
     ['PostgreSQL', 'persistence'],
     ['MongoDB', 'mongodb'],
@@ -112,15 +112,76 @@ test('Rust Server infrastructure skills are discoverable and load through the ad
     ['Tonic', 'grpc'],
     ['JSON 日志', 'logging'],
     ['CORS', 'http-middleware'],
+    ['客户端兼容', 'adapter', 'http-protocols.md'],
+    ['上游超时', 'http-middleware', 'request-resilience.md'],
+    ['幂等性', 'persistence', 'write-consistency.md'],
+    ['权限撤销', 'http-middleware', 'authentication-and-authorization.md'],
+    ['在线迁移', 'persistence', 'query-and-migration.md'],
+    ['事务发件箱', 'message-queue', 'reliable-delivery.md'],
+    ['可观测性', 'logging', 'service-observability.md'],
+    ['备份还原', 'persistence', 'data-recovery.md'],
+    ['金额精度', 'persistence', 'business-data.md'],
+    ['Webhook', 'http-middleware', 'webhook-ingress.md'],
+    ['企业 SSO', 'http-middleware', 'identity-provider.md'],
+    ['租户配额', 'http-middleware', 'tenant-quotas.md'],
+    ['断点续传', 'object-storage', 'multipart-transfer.md'],
+    ['批量 API', 'adapter', 'batch-api.md'],
+    ['生产密钥轮换', 'adapter', 'runtime-configuration.md'],
   ];
   const { steps } = harness('load', '--select', 'rust-server.adapter');
-  for (const [query, name] of cases) {
+  for (const [query, name, guide] of cases) {
     const id = 'rust-server.' + name;
     const { matches } = harness('discover', '--pack', 'rust-server', '--query', query);
     assert.ok(matches.some(match => match.id === id), id + ' should match ' + query);
     const step = steps.find(item => item.id === id);
     assert.ok(step?.content.includes('name: rust-server-' + name + '\n'), id + ' should load its own skill');
+    if (guide) assert.ok(step.content.includes(guide), id + ' should link to ' + guide);
   }
+});
+
+test('Rust Server task guides follow business changes without activating runtime capabilities', () => {
+  const args = ['load', '--select', 'rust-server.adapter'];
+  const baseline = harness(...args);
+  const profiles = [
+    ['模块化单体要定时对账并在订单过期后自动取消', ['architecture-boundaries.md', 'task-scheduling.md'],
+      ['service-topology.md', 'service-workflows.md', 'telemetry-export.md']],
+    ['微服务独立部署，库存预留失败需要跨服务补偿，网关走服务发现并导出 OTLP',
+      ['architecture-boundaries.md', 'service-contracts.md', 'service-workflows.md', 'service-topology.md', 'telemetry-export.md'],
+      ['task-scheduling.md', 'cache-resilience.md']],
+    ['员工调离部门后不能再看客户档案，定期任务继续处理已授权的数据',
+      ['authentication-and-authorization.md', 'task-scheduling.md'], ['telemetry-export.md']],
+    ['物流接口挂了，普通下单被拖慢，把失败通知重新发送',
+      ['traffic-protection.md', 'write-consistency.md', 'reliable-delivery.md'], ['identity-provider.md']],
+    ['支付成功回调要验签，重复通知不重复记账，同时补发漏单',
+      ['webhook-ingress.md', 'write-consistency.md', 'reliable-delivery.md'], ['multipart-transfer.md']],
+    ['数据库备份还原，误删除后恢复到昨天，给已上线订单表新增字段并分批导入历史数据',
+      ['data-recovery.md', 'query-and-migration.md'], ['webhook-ingress.md']],
+    ['大文件直传和断点续传，后台批量导出报表，部分失败后续跑',
+      ['multipart-transfer.md', 'batch-file-workflows.md', 'reliable-delivery.md'], ['data-recovery.md']],
+    ['跨时区结算，退款和金额舍入，账号注销后清理业务数据',
+      ['business-data.md'], ['tenant-quotas.md']],
+    ['企业单点登录接入 OIDC，租户配额用尽，套餐按月重置',
+      ['identity-provider.md', 'tenant-quotas.md'], ['task-scheduling.md']],
+    ['一次查询多个订单编号，只重试失败项，轮换生产密钥且旧连接可以平滑退出',
+      ['batch-api.md', 'runtime-configuration.md'], ['multipart-transfer.md']],
+    ['扣款成功后客户端没收到响应，刷新后继续付款，数据库连接池耗尽和 SQL 慢查询定位',
+      ['write-consistency.md', 'request-resilience.md'], ['feature-rollout.md']],
+    ['frontend assets and cost assessment', [], ['http-protocols.md', 'SKILL.md']],
+  ];
+  for (const [task, expected, excluded] of profiles) {
+    const result = harness(...args, '--task', task);
+    assert.deepEqual(ids(result), ids(baseline));
+    assert.deepEqual(result.selected, baseline.selected);
+    const files = result.taskGuides.map(guide => path.basename(guide.file));
+    if (!expected.length) assert.deepEqual(files, []);
+    for (const file of expected) assert.ok(files.includes(file), task + ' 应加载 ' + file);
+    for (const file of excluded) assert.ok(!files.includes(file), task + ' 无需读取 ' + file);
+    assert.ok(result.taskGuides.every(guide => guide.matched.length && guide.content.includes('# ')));
+  }
+  const email = harness(...args, '--task', '发送邮箱验证码');
+  assert.ok(email.taskGuides.some(guide => guide.capability === 'rust-server.email-verification'));
+  assert.ok(!ids(email).includes('rust-server.email-verification'));
+  assert.ok(!ids(baseline).includes('rust-server.file-operations'));
 });
 
 test('map validation accepts CRLF and rejects outdated content', t => {

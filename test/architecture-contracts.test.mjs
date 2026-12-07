@@ -47,6 +47,12 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(rustPack.pack, 'rust-server');
   assert.equal(rustPack.synced, false);
   assert.equal(rustPack.syncCommand, 'node scripts/harness.mjs packs sync --pack rust-server');
+  const rustTopics = runRaw(['discover', '--pack', 'rust-server', '--query', '事务发件箱 上游超时', '--cache-dir', cache]);
+  assert.equal(rustTopics.status, 0, rustTopics.stderr);
+  assert.ok(JSON.parse(rustTopics.stdout).matches.some(item => item.id === 'rust-server.adapter' && item.synced === false));
+  const rustRecovery = runRaw(['discover', '--pack', 'rust-server', '--query', 'Webhook 备份还原', '--cache-dir', cache]);
+  assert.equal(rustRecovery.status, 0, rustRecovery.stderr);
+  assert.ok(JSON.parse(rustRecovery.stdout).matches.some(item => item.pack === 'rust-server' && item.synced === false));
 
   const tauri = runRaw(['discover', '--query', 'Tauri', '--cache-dir', cache]);
   assert.equal(tauri.status, 0, tauri.stderr);

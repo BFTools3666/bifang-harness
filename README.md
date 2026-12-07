@@ -213,9 +213,19 @@ node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --r
 
 在开发能力表单中选择 Rust 后端服务。Go Server 与 Rust Server 共用 `_server` 成员后缀，同一批创建时选择其中一个。Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
 
-详细表单可选 SQLite、PostgreSQL、MySQL、MongoDB，内存或 Redis 缓存，RabbitMQ、Kafka、NATS JetStream、RocketMQ，S3 兼容存储、阿里云 OSS、腾讯云 COS，以及 GraphQL、WebSocket、SSE、gRPC 和日志输出。默认仅启用控制台日志。通过 `adapterOptions["rust-server"]` 传递这些配置，生成代码中的 `server/INFRASTRUCTURE.md` 说明环境变量与启动方式。React Web 接入同一 Workspace 时使用通用 HTTP 客户端及 Vite 开发代理。
+REST API 和 GraphQL 查询随服务生成，日志同时输出到控制台和轮转文件。详细表单按下列顺序收集适用设置，每轮确认一项。
+
+1. 数据库默认使用 SQLite。也可选择 PostgreSQL、MySQL、MongoDB 或关闭数据库。
+2. 推送方式可多选 WebSocket、SSE 和 GraphQL 订阅，默认不启用推送。
+3. 缓存默认使用进程内缓存。选择 Redis 后，继续确认无凭据的连接地址和键前缀。
+4. 存储默认使用本地目录。也可选择 S3 兼容存储、阿里云 OSS 或腾讯云 COS。
+5. 高级选项默认关闭。开启后分别确认 gRPC 和消息队列。启用 gRPC 后可填写监听地址。选择 RabbitMQ、Kafka、NATS JetStream 或 RocketMQ 4.x 后，按所选驱动确认连接地址、主题及适用的消费组、流、生产者组或 TLS 设置。
+
+通过 `adapterOptions["rust-server"]` 传递已确认的值。辅助配置可以留待部署，创建时填写的非敏感值写入 `server/server.env.example`，凭据由部署环境提供。运行方式见生成项目中的 `server/INFRASTRUCTURE.md`。React Web 接入同一 Workspace 时使用通用 HTTP 客户端及 Vite 开发代理。
 
 Rust Server 适配器随项目安装关系型持久化、MongoDB、缓存、消息队列、对象存储、gRPC、日志和 HTTP 中间件 Skill。可在 [能力地图的 Rust Server 部分](CAPABILITIES.md#rust-server) 查找各项入口。创建后从服务成员的 `.harness/bifang/SKILLS.md` 打开本地 Skill。
+
+规划、开发与验证时，Agent 会根据当前业务从已选能力包读取匹配的参考。例如需要取消未付款的订单时，`load --root <Workspace> --project <ID> --task '订单过期后自动取消'` 返回任务调度相关规则。运行依赖与部署选项仍由项目 Plan 和现有表单决定。 [按业务加载知识](WORKFLOWS.md#按业务加载知识)
 
 ```sh
 node scripts/harness.mjs packs sync --pack rust-server

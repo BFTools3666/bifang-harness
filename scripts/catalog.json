@@ -114,8 +114,8 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust-server",
       "branch": "main",
       "title": "Rust Server",
-      "summary": "Axum + Tokio 后端服务、REST/GraphQL/实时协议，以及可选关系型数据库、MongoDB、Redis、消息队列、对象存储和结构化日志。",
-      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "S3", "MinIO", "OSS", "COS", "日志"],
+      "summary": "Axum + Tokio 后端服务、REST/GraphQL/实时协议、可选基础设施，以及接口兼容、请求治理、幂等与迁移、资源授权和可靠投递的业务规则。",
+      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换"],
       "creation": {
         "order": 6,
         "adapter": "rust-server.adapter",

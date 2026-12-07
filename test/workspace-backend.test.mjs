@@ -159,7 +159,10 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
 
 test('React Web uses the selected Rust backend even when an additional Go backend is created later', t => {
   const { root, harness, writeRequest } = fixture(t);
-  const created = writeRequest({ adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] } });
+  const created = writeRequest({
+    adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] },
+    adapterOptions: { 'rust-server': { serverDatabase: 'none', serverCache: 'none', serverStorage: 'none', serverLog: 'console' } },
+  });
   harness('create', '--workspace-members', '--root', root, '--request', created,
     '--select', 'rust-server.adapter', '--select', 'react-web.adapter', '--apply');
 
@@ -167,7 +170,7 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   assert.doesNotMatch(getRuntime('suite_web'), /requestGoTransport/u);
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
   const defaultServerCargo = fs.readFileSync(path.join(root, 'suite_server/server/Cargo.toml'), 'utf8');
-  assert.match(defaultServerCargo, /^default = \[\]$/mu);
+  assert.match(defaultServerCargo, /^default = \["graphql"\]$/mu);
   assert.doesNotMatch(defaultServerCargo, /^sea-orm\b/mu);
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^(?:sea-orm|rdkafka|rocketmq-|opendal|mongodb|redis)\b/mu);
   assert.equal(fs.existsSync(path.join(root, 'suite_server/server/src/sqlite.rs')), false);
@@ -185,19 +188,19 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   assert.match(fs.readFileSync(path.join(root, 'extra_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 });
 
-test('optional Rust Server SQLite keeps default React Web blank and connects its development proxy', t => {
-  const { root, harness, writeRequest } = fixture(t);
+test('default Rust Server SQLite keeps React Web blank and connects its development proxy', t => {
+  const { root, run, harness, writeRequest } = fixture(t);
   const selection = ['--select', 'rust-server.adapter', '--select', 'react-web.adapter'];
   const details = harness('form', 'create', '--workspace-members', '--phase', 'details', ...selection);
   const database = details.forms.find(form => form.pack === 'rust-server').fields.find(field => field.id === 'serverDatabase');
-  assert.equal(database.default, 'none');
-  assert.deepEqual(database.options.map(option => option.value), ['none', 'sqlite', 'postgres', 'mysql', 'mongo']);
+  assert.equal(database.default, 'sqlite');
+  assert.deepEqual(database.options.map(option => option.value).sort(), ['mongo', 'mysql', 'none', 'postgres', 'sqlite']);
   const webFeatures = details.forms.find(form => form.pack === 'react-web').fields.find(field => field.id === 'webFeatures');
   assert.deepEqual(webFeatures.default, []);
 
   const request = writeRequest({
     adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] },
-    adapterOptions: { 'rust-server': { serverDatabase: 'sqlite' }, 'react-web': { serverMode: 'create' } },
+    adapterOptions: { 'react-web': { serverMode: 'create' } },
   });
   const created = harness('create', '--workspace-members', '--root', root, '--request', request, ...selection, '--apply');
   assert.equal(created.status, 'created');
@@ -205,7 +208,14 @@ test('optional Rust Server SQLite keeps default React Web blank and connects its
   const read = file => fs.readFileSync(path.join(root, file), 'utf8');
   const cargo = read('Cargo.toml');
   assert.match(cargo, /^sea-orm-migration = /mu);
-  assert.match(read('suite_server/server/Cargo.toml'), /^sea-orm-migration = .*"sqlx-sqlite"/mu);
+  const serverCargo = read('suite_server/server/Cargo.toml');
+  assert.match(serverCargo, /^sea-orm-migration = .*"sqlx-sqlite"/mu);
+  const defaultFeatures = JSON.parse(serverCargo.match(/^default = (\[.*\])$/mu)?.[1] ?? 'null');
+  assert.deepEqual(defaultFeatures?.sort(), ['cache-memory', 'graphql', 'log-file', 'storage-local']);
+  assert.match(read('suite_server/server/src/http_baseline.rs'), /const LOG_OUTPUT: &str = "both";/u);
+  const defaultExample = read('suite_server/server/server.env.example');
+  assert.match(defaultExample, /^BIFANG_STORAGE_LOCAL_DIR=data\/storage$/mu);
+  assert.doesNotMatch(defaultExample, /\bBIFANG_(?:REDIS_|GRPC_|MQ_|STORAGE_ENDPOINT|DATABASE_URL)/u);
   assert.match(read('suite_server/server/src/main.rs'), /^mod sqlite;$/mu);
   assert.match(read('suite_server/server/src/sqlite/migration.rs'), /impl MigratorTrait/u);
   assert.equal(fs.existsSync(path.join(root, 'suite_server/server/data')), false);
@@ -222,9 +232,129 @@ test('optional Rust Server SQLite keeps default React Web blank and connects its
     assert.ok(links.includes('../rust-server-adapter/' + guide), name + ' should link to the local guide');
   }
 
+  const adapter = state + 'skills/rust-server-adapter/';
+  const scenarioGuide = adapter + 'references/business-scenarios.md';
+  assert.ok(read(adapter + 'SKILL.md').includes('](./references/business-scenarios.md)'));
+  assert.ok(read(state + 'skills/rust-server-test/SKILL.md').includes('](../rust-server-adapter/references/business-scenarios.md)'));
+  const scenarioLinks = [...read(scenarioGuide).matchAll(/\]\(([^)\s]+)\)/gu)].map(([, link]) => link);
+  assert.ok(scenarioLinks.length > 8, 'the guide should include scenarios beyond the first batch');
+  assert.ok(scenarioLinks.includes('./http-protocols.md#api-契约与客户端兼容'));
+  for (const link of scenarioLinks) {
+    if (link.startsWith('https://')) {
+      assert.match(link, /^https:\/\/github\.com\/BFTools3666\/bifang-skills-for-rust-server\/blob\/[^/]+\/\.agents\/skills\/rust-server-file-operations\/references\/batch-file-workflows\.md$/u);
+      continue;
+    }
+    assert.match(link, /^\.\.?\//u);
+    const target = path.resolve(root, path.dirname(scenarioGuide), link.split('#')[0]);
+    assert.ok(fs.existsSync(target), link + ' should resolve within the managed skills');
+  }
+
+  const taskArgs = ['load', '--root', root, '--project', 'suite_server', '--role', 'tester'];
+  const ongoing = harness(...taskArgs, '--task', '单体服务定时对账');
+  const expanded = harness(...taskArgs, '--task', '微服务独立部署并接入 OTLP');
+  const incidents = harness(...taskArgs, '--task', '数据库备份还原，接收第三方 Webhook');
+  assert.equal(expanded.role.id, 'tester');
+  assert.deepEqual(ongoing.selected, expanded.selected);
+  assert.ok(ongoing.taskGuides.some(item => item.file.endsWith('/references/task-scheduling.md')));
+  assert.ok(!expanded.taskGuides.some(item => item.file.endsWith('/references/task-scheduling.md')));
+  assert.ok(expanded.taskGuides.some(item => item.file.endsWith('/references/telemetry-export.md')));
+  assert.ok(incidents.taskGuides.some(item => item.file.endsWith('/references/data-recovery.md')));
+  assert.ok(incidents.taskGuides.some(item => item.file.endsWith('/references/webhook-ingress.md')));
+  for (const item of [...ongoing.taskGuides, ...expanded.taskGuides, ...incidents.taskGuides]) {
+    assert.ok(item.file.startsWith(path.join(root, state, 'skills') + path.sep), item.file);
+  }
+  assert.deepEqual(JSON.parse(read(state + 'inventory.json')), inventory);
+  const wrongMember = run('load', '--root', path.join(root, 'suite_web'), '--select', 'rust-server.adapter', '--task', '定时对账');
+  assert.equal(wrongMember.status, 1);
+  assert.match(wrongMember.stderr, /请沿用该成员的受管选择/u);
+
   assert.equal(JSON.parse(read('workspace.json')).backend.member, 'suite_server');
   assert.match(read('suite_web/.env.dev'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
   assert.match(read('suite_web/src/routes/index.tsx'), /createFileRoute\("\/"\)\(\{\}\)/u);
+});
+
+test('Rust Server form gates push and infrastructure options and generates the selected configuration', t => {
+  const { root, run, harness, writeRequest } = fixture(t);
+  const selection = ['--select', 'rust-server.adapter'];
+  const details = harness('form', 'create', '--workspace-members', '--phase', 'details', ...selection);
+  const [form] = details.forms;
+  const fields = new Map(form.fields.map(field => [field.id, field]));
+  const fieldOptions = id => fields.get(id).options.map(option => option.value);
+  const when = id => fields.get(id).when.answers;
+  assert.deepEqual(form.targetPlatforms.options.map(option => option.value), ['server']);
+  assert.deepEqual(form.fields.filter(field => !field.when).map(field => field.id),
+    ['serverDatabase', 'serverProtocols', 'serverCache', 'serverStorage', 'serverAdvanced']);
+  assert.equal(fields.get('serverProtocols').type, 'list');
+  assert.deepEqual(fields.get('serverProtocols').default, []);
+  assert.deepEqual(fieldOptions('serverProtocols'), ['websocket', 'sse', 'graphql-subscription']);
+  assert.equal(fields.get('serverCache').default, 'memory');
+  assert.deepEqual(fieldOptions('serverCache'), ['memory', 'redis']);
+  assert.deepEqual(when('redisUrl').serverCache, ['redis']);
+  assert.deepEqual(when('redisKeyPrefix').serverCache, ['redis']);
+  assert.equal(fields.get('serverStorage').default, 'local');
+  assert.deepEqual(fieldOptions('serverStorage'), ['local', 's3', 'aliyun', 'cos']);
+  assert.equal(fields.get('serverAdvanced').default, false);
+  assert.equal(fields.get('serverGrpc').default, false);
+  assert.equal(fields.get('serverMq').default, 'none');
+  assert.deepEqual(when('serverGrpc').serverAdvanced, [true]);
+  assert.deepEqual(when('grpcListenAddr').serverGrpc, [true]);
+  assert.deepEqual(when('serverMq').serverAdvanced, [true]);
+  assert.deepEqual(when('mqAddress').serverMq, ['rabbitmq', 'kafka', 'nats', 'rocketmq']);
+  assert.deepEqual(when('mqTopic').serverMq, when('mqAddress').serverMq);
+  assert.deepEqual(when('mqGroup').serverMq, ['kafka', 'nats', 'rocketmq']);
+  assert.deepEqual(when('mqStream').serverMq, ['nats']);
+  assert.deepEqual(when('mqProducerGroup').serverMq, ['rocketmq']);
+  assert.deepEqual(when('mqTls').serverMq, ['kafka', 'rocketmq']);
+  assert.equal(fields.get('mqTls').type, 'boolean');
+
+  const create = (...args) => ['create', '--workspace-members', '--root', root, ...selection, ...args];
+  const request = settings => writeRequest({
+    adapterPlatforms: { 'rust-server': ['server'] },
+    adapterOptions: { 'rust-server': settings },
+  });
+  for (const [settings, error] of [
+    [{ serverProtocols: ['sse', 'sse'] }, /serverProtocols/u],
+    [{ serverCache: 'memory', redisUrl: 'redis://127.0.0.1:6379' }, /redisUrl/u],
+    [{ serverCache: 'redis', redisUrl: 'redis://user:fixture-secret@127.0.0.1:6379' }, /redisUrl/u],
+    [{ serverCache: 'redis', redisKeyPrefix: 'suite:' }, /redisKeyPrefix/u],
+    [{ serverAdvanced: false, serverGrpc: true }, /serverGrpc|serverAdvanced/u],
+    [{ serverAdvanced: true, serverMq: 'rabbitmq', mqGroup: 'orders_worker' }, /mqGroup/u],
+    [{ serverAdvanced: true, serverMq: 'rabbitmq', mqAddress: 'amqp://user:fixture-secret@127.0.0.1:5672' }, /mqAddress/u],
+    [{ serverAdvanced: true, serverMq: 'kafka', mqPassword: 'fixture-secret' }, /mqPassword/u],
+  ]) {
+    const rejected = run(...create('--request', request(settings), '--apply'));
+    assert.equal(rejected.status, 1, rejected.stdout);
+    assert.match(rejected.stderr, error);
+    assert.doesNotMatch(rejected.stderr + rejected.stdout, /fixture-secret/u);
+    assert.equal(fs.existsSync(root), false);
+  }
+
+  const configured = request({
+    serverProtocols: ['websocket', 'sse', 'graphql-subscription'],
+    serverCache: 'redis', redisUrl: 'redis://127.0.0.1:6379', redisKeyPrefix: 'suite-cache',
+    serverAdvanced: true, serverGrpc: true, grpcListenAddr: '127.0.0.1:51051',
+    serverMq: 'nats', mqAddress: 'nats://127.0.0.1:4222', mqTopic: 'orders.created',
+    mqGroup: 'orders_worker', mqStream: 'ORDERS',
+  });
+  assert.equal(harness(...create('--request', configured, '--apply')).status, 'created');
+  const readServer = file => fs.readFileSync(path.join(root, 'suite_server', 'server', file), 'utf8');
+  const features = JSON.parse(readServer('Cargo.toml').match(/^default = (\[.*\])$/mu)?.[1] ?? 'null');
+  assert.deepEqual(features?.sort(),
+    ['cache-redis', 'graphql', 'graphql-subscription', 'grpc', 'log-file', 'mq-nats', 'sse', 'storage-local', 'websocket']);
+  const example = readServer('server.env.example');
+  for (const [name, value] of Object.entries({
+    BIFANG_REDIS_URL: 'redis://127.0.0.1:6379',
+    BIFANG_REDIS_KEY_PREFIX: 'suite-cache',
+    BIFANG_GRPC_LISTEN_ADDR: '127.0.0.1:51051',
+    BIFANG_MQ_ADDRESS: 'nats://127.0.0.1:4222',
+    BIFANG_MQ_TOPIC: 'orders.created',
+    BIFANG_MQ_GROUP: 'orders_worker',
+    BIFANG_MQ_STREAM: 'ORDERS',
+  })) {
+    const line = example.split(/\r?\n/u).find(line => line.startsWith(name + '='));
+    assert.equal(line?.slice(name.length + 1).replace(/^(['"])(.*)\1$/u, '$2'), value, name);
+  }
+  assert.doesNotMatch(example, /\bBIFANG_MQ_(?:PRODUCER_GROUP|TLS|USERNAME|PASSWORD)\b/u);
 });
 
 test('same-batch existing backend shares URL across clients while respecting explicit overrides and offline members', t => {
@@ -345,12 +475,14 @@ test('Plasmo Extension with Rust Server skips Go transport, dual Tauri members m
   const reorderedVerify = harness('verify', '--root', root, '--project', 'suite_extension');
   const checkedExt = reorderedVerify.evidence.find(item => item.workspace?.development);
   assert.deepEqual(checkedExt.workspace.development.map(d => d.id), ['firefox-mv2', 'chrome-mv3']);
-  // Rust Server should include Tauri & NSH Web dev CORS origins and exclude unused heavy crates from root Cargo.toml.
+  // Rust Server should include Tauri & NSH Web dev CORS origins and only enable used integrations.
   const rustHttp = fs.readFileSync(path.join(root, 'suite_server/server/src/http_baseline.rs'), 'utf8');
   assert.match(rustHttp, /http:\/\/localhost:1420/u);
   assert.match(rustHttp, /http:\/\/127\.0\.0\.1:8790/u);
   const rootCargo = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
-  assert.doesNotMatch(rootCargo, /^(?:rdkafka|rocketmq-|opendal|mongodb|redis)\b/mu);
+  assert.doesNotMatch(rootCargo, /^(?:rdkafka|rocketmq-|mongodb|redis)\b/mu);
+  const serverCargo = fs.readFileSync(path.join(root, 'suite_server/server/Cargo.toml'), 'utf8');
+  assert.doesNotMatch(serverCargo, /opendal\/services-(?:s3|oss|cos)\b/u);
 
   // 2. Append a second Tauri member WITH single-instance + deep-link in the same Workspace (no Cargo conflict).
   const secondReq = writeRequest({
