@@ -7,6 +7,7 @@ import test from 'node:test';
 import { hook } from '../scripts/lifecycle-io.mjs';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
 import { planSelection } from '../scripts/selection.mjs';
+import { planWorkspaceAgentRules } from '../scripts/workspace-agent-rules.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
 
@@ -103,6 +104,7 @@ test('a mixed project is scanned before approval and evidence changes invalidate
   assert.equal(initial.lifecycle.find(item => item.capability === 'react-web.adapter').test, 'declared');
   const rendered = output('upgrade', root, '--adopt', '--format', 'markdown');
   assert.match(rendered, /既有项目接入 Plan/u);
+  assert.match(rendered, /^- 生成 AGENTS\.md$/mu);
   assert.ok(rendered.includes(initial.sha256));
   assert.ok(rendered.includes(frontend + '/package.json'));
   assert.equal(fs.existsSync(path.join(root, '.harness')), false);
@@ -469,3 +471,18 @@ test('finalize commits adopted member rules with their scoped deletion and rejec
 
 test('finalize commits a case-only rename of root Agent rules without staging unrelated changes',
   t => checkWorkspaceRuleBaseline(t, 'aGeNtS.md'));
+
+test('adding Rust instructions preserves CRLF and merges identical member rules into one group', t => {
+  const root = fixture(t, 'workspace_rules_crlf');
+  write(root, 'AGENTS.md', '<!-- bifang:workspace-agent-rules -->\r\n');
+  const bytes = Buffer.from('Keep the public API stable.\n');
+  const memberFiles = [{ relative: 'src/AGENTS.md', bytes }, { relative: 'tests/AGENTS.md', bytes }];
+  const { after } = planWorkspaceAgentRules(root, {
+    directory: 'legacy', memberFiles, moves: [], rustInstructions: '## Rust\n\nRun Cargo checks.\n',
+  });
+  const rules = after.toString('utf8');
+  assert.equal(rules.match(/<!-- bifang:project-agent-rules:/gu)?.length, 1);
+  assert.ok(rules.includes('legacy/src/AGENTS.md'));
+  assert.ok(rules.includes('legacy/tests/AGENTS.md'));
+  assert.doesNotMatch(rules, /(?<!\r)\n/u);
+});

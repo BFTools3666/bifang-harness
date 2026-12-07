@@ -65,12 +65,11 @@ export function frameworkChanges(root, workspace, filename, defaults = {}) {
     }
     const stat = afterMove ? undefined : fs.lstatSync(target, { throwIfNoEntry: false });
     if (stat && !stat.isFile()) throw new Error('只能修改普通文件：' + edit.path);
-    const { content } = edit;
-    if (!stat && content === null) throw new Error('删除目标不存在：' + edit.path);
+    if (!stat && edit.content === null) throw new Error('删除目标不存在：' + edit.path);
     const before = stat ? sha256(fs.readFileSync(target)) : null;
-    const after = content === null ? null : sha256(Buffer.from(content));
+    const after = edit.content === null ? null : sha256(Buffer.from(edit.content));
     if (before === after) continue;
-    files.set(key, { ...edit, content, before, after });
+    files.set(key, { ...edit, before, after });
   }
   const ordered = [...files.values()].sort((left, right) => Number(left.afterMove === true) - Number(right.afterMove === true));
   const summary = { moves: libraries,

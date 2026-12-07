@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { assertIds, readJson } from './catalog.mjs';
 import { planSelection } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, readLayer } from './managed-layer.mjs';
-import { digest, hook, importCapabilityScript, jsonBytes, ordinaryPath, projectRoot, projectStatePath, relativeInside, sha256, skillResourceFor,
+import { appendBlock, digest, hook, importCapabilityScript, jsonBytes, ordinaryPath, projectRoot, projectStatePath, relativeInside, sha256, skillResourceFor,
   writeTree } from './lifecycle-io.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
@@ -21,8 +21,8 @@ import { applyFrameworkChanges, frameworkChanges } from './framework-migration.m
 import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
 import { appendRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
-import { agentRulesReceipt, agentRulesReceiptName, legacyAgentReadmeEdit, memberAgentRuleFiles, parseAgentRulesReceipt,
-  verifyMemberAgentRules } from './workspace-agent-rules.mjs';
+import { agentRulesReceipt, agentRulesReceiptName, legacyAgentReadmeEdit, memberAgentRuleFiles, memberAgentRulePaths,
+  parseAgentRulesReceipt, workspaceAgentEntry } from './workspace-agent-rules.mjs';
 
 const creationPath = '.harness/creation.json';
 
@@ -88,8 +88,6 @@ async function verifyInstallation(root, layer, plan, roles, allowWorkflow = fals
   const managedScripts = checkManagedProjectScripts(root, adapters);
   return { inventorySha256: layer.sha256, skills, adapters, managedScripts };
 }
-
-const workspaceAgentEntry = '[Workspace 入口](../AGENTS.md)';
 
 function scaffoldFiles(identity, record, workspace, { creationCommand = workspace ? 'add' : 'create', rustInstructions }) {
   const files = new Map();
@@ -276,11 +274,7 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
   const readme = path.join(directory, 'README.md');
   if (adapterLayout?.flatAdapter && fs.lstatSync(readme, { throwIfNoEntry: false })?.isFile()) {
     const text = fs.readFileSync(readme, 'utf8');
-    if (!text.includes('](../AGENTS.md)')) {
-      const newline = text.match(/\r?\n/u)?.[0] ?? '\n';
-      fs.appendFileSync(readme, (text.endsWith(newline) ? newline : newline.repeat(2)) +
-        '开发入口见 ' + workspaceAgentEntry + '。' + newline);
-    }
+    if (!text.includes('](../AGENTS.md)')) fs.writeFileSync(readme, appendBlock(text, '开发入口见 ' + workspaceAgentEntry + '。'));
     files.delete('README.md');
   }
   files.set(resources.receipt.logo.master, { bytes: resources.icons.get('logo-master.png') });
@@ -510,7 +504,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     const report = requireFrameworkPaths(inspectFramework(project, workspaceRoot, { snapshot: true }));
     const stagedScan = digest(scanAt(project));
     const recheck = () => {
-      verifyMemberAgentRules(project, []);
+      if (memberAgentRulePaths(project).length) throw new Error('项目 Agent 规则文件已变化，请重新预览：' + project);
       if (digest(scanAt(project)) !== stagedScan ||
           digest(inspectFramework(project, workspaceRoot, { snapshot: true })) !== digest(report)) {
         throw new Error('项目或 framework 在应用时发生变化，请重新预览');

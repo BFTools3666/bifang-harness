@@ -1,8 +1,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields } from './catalog.mjs';
-import { byCodeUnit, sha256 } from './lifecycle-io.mjs';
-import { agentsPath, appendRustAgentInstructions } from './rust-project-agents.mjs';
+import { appendBlock, byCodeUnit, sha256 } from './lifecycle-io.mjs';
+import { appendRustAgentInstructions } from './rust-project-agents.mjs';
+
+export const agentsPath = 'AGENTS.md';
+export const workspaceAgentEntry = '[Workspace 入口](../AGENTS.md)';
 
 const ignored = new Set(['.git', '.harness', '.deja', '.nsh', '.next', '.gradle', 'node_modules', 'vendor']);
 const buildOutputs = new Set(['target', 'dist', 'build', 'out', 'coverage']);
@@ -48,9 +51,8 @@ export function parseAgentRulesReceipt(file, bytes) {
   return receipt;
 }
 
-function readRuleFile(root, relative, entry) {
+function readRuleFile(root, relative) {
   const file = path.join(root, relative);
-  if (!entry.isFile()) throw new Error('Agent 规则应为普通文件：' + file);
   const stat = fs.lstatSync(file);
   if (!stat.isFile()) throw new Error('Agent 规则应为普通文件：' + file);
   const bytes = fs.readFileSync(file);
@@ -63,8 +65,14 @@ function readRuleFile(root, relative, entry) {
   return { relative, file, bytes, mode: stat.mode };
 }
 
-/** Read source policies within the selected member. Dependency trees and other Git repositories have separate owners. */
-export function memberAgentRuleFiles(root) {
+/** Root-level rule files of a Workspace, canonical name or case variants. */
+export function rootAgentRuleEntries(root) {
+  return fs.readdirSync(root, { withFileTypes: true })
+    .filter(entry => isAgentRulePath(entry.name)).sort((left, right) => byCodeUnit(left.name, right.name));
+}
+
+/** Rule file paths within the selected member. Dependency trees and other Git repositories have separate owners. */
+export function memberAgentRulePaths(root) {
   const rules = [];
   function visit(directory) {
     const entries = fs.readdirSync(path.join(root, directory), { withFileTypes: true })
@@ -75,13 +83,17 @@ export function memberAgentRuleFiles(root) {
     for (const entry of entries) {
       const relative = path.posix.join(directory, entry.name);
       const name = entry.name.toLowerCase();
-      if (isAgentRulePath(relative)) rules.push(readRuleFile(root, relative, entry));
+      if (isAgentRulePath(relative)) rules.push(relative);
       else if (entry.isDirectory() && !ignored.has(name) && !(projectRoot && buildOutputs.has(name)) &&
           relative !== 'release/artifacts') visit(relative);
     }
   }
   visit('');
   return rules;
+}
+
+export function memberAgentRuleFiles(root) {
+  return memberAgentRulePaths(root).map(relative => readRuleFile(root, relative));
 }
 
 export function verifyMemberAgentRules(root, before) {
@@ -94,12 +106,6 @@ export function verifyMemberAgentRules(root, before) {
 function literal(value) {
   return /\x60/u.test(value) ? '<code>' + value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;') + '</code>'
     : '\x60' + value + '\x60';
-}
-
-function append(content, text, newline) {
-  const separator = !content || content.endsWith(newline.repeat(2)) ? '' :
-    content.endsWith(newline) ? newline : newline.repeat(2);
-  return content + separator + text + newline;
 }
 
 const normalized = text => text.replace(/^\uFEFF/u, '').replace(/\r\n/gu, '\n').trimEnd();
@@ -126,7 +132,7 @@ function mergeScopedRules(content, rules, rustInstructions) {
   const newline = content.match(/\r?\n/u)?.[0] ?? '\n';
   const start = content.indexOf(section);
   const shared = start < 0 ? content : content.slice(0, start);
-  content = appendRustAgentInstructions(shared, rustInstructions) + (start < 0 ? '' : content.slice(start));
+  content = appendRustAgentInstructions(shared, rustInstructions, newline) + (start < 0 ? '' : content.slice(start));
   const commonRust = normalized(rustInstructions ?? '');
   for (const { source, scope, text } of rules) {
     let body = text;
@@ -134,7 +140,7 @@ function mergeScopedRules(content, rules, rustInstructions) {
       body = body.slice(0, -commonRust.length).trimEnd();
     }
     if (!body || body === normalized(shared)) continue;
-    if (!content.includes(section)) content = append(content, (section + '\n' + heading).replaceAll('\n', newline), newline);
+    if (!content.includes(section)) content = appendBlock(content, section + '\n' + heading);
     const key = sha256(Buffer.from(body));
     const opener = '<!-- bifang:project-agent-rules:' + key + ' -->';
     const closer = '<!-- /bifang:project-agent-rules:' + key + ' -->';
@@ -148,17 +154,14 @@ function mergeScopedRules(content, rules, rustInstructions) {
         content = content.slice(0, group.separator) + newline + scopeLine + content.slice(group.separator);
       }
     } else {
-      const block = [opener, '### 适用目录', scopeLine, '', body, closer].join('\n').replaceAll('\n', newline);
-      content = append(content, block, newline);
+      content = appendBlock(content, [opener, '### 适用目录', scopeLine, '', body, closer].join('\n'));
     }
   }
   return Buffer.from(content);
 }
 
 export function planWorkspaceAgentRules(root, { initial, moving, directory, memberFiles, moves, rustInstructions }) {
-  const files = moving ? [] : fs.readdirSync(root, { withFileTypes: true })
-    .filter(entry => isAgentRulePath(entry.name)).sort((left, right) => byCodeUnit(left.name, right.name))
-    .map(entry => readRuleFile(root, entry.name, entry));
+  const files = moving ? [] : rootAgentRuleEntries(root).map(entry => readRuleFile(root, entry.name));
   const canonical = files.find(rule => rule.relative === agentsPath);
   const common = canonical ?? files[0];
   const variants = files.filter(rule => rule !== canonical);
@@ -171,11 +174,19 @@ export function planWorkspaceAgentRules(root, { initial, moving, directory, memb
   return { after, edits };
 }
 
+/** Preview records for planned Workspace file edits. */
+export function workspaceEditRecords(edits) {
+  return edits.map(({ relative, before, after }) => ({
+    path: relative, action: after === null ? 'remove' : before === null ? 'add' : 'update',
+    before: before === null ? null : sha256(before), sha256: after === null ? null : sha256(after),
+  }));
+}
+
 /** Refresh links previously generated by Harness when the member still had its own AGENTS.md. */
 export function legacyAgentReadmeEdit(root) {
   const file = path.join(root, 'README.md');
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return [];
   const before = fs.readFileSync(file, 'utf8');
-  const after = before.replace('开发入口见 [AGENTS.md](AGENTS.md)。', '开发入口见 [Workspace AGENTS.md](../AGENTS.md)。');
+  const after = before.replace('开发入口见 [AGENTS.md](AGENTS.md)。', '开发入口见 ' + workspaceAgentEntry + '。');
   return before === after ? [] : [{ path: 'README.md', content: after }];
 }

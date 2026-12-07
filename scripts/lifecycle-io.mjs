@@ -12,6 +12,13 @@ export const jsonBytes = value => Buffer.from(JSON.stringify(value, null, 2) + '
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 export const digest = value => sha256(jsonBytes(value));
 
+/** Append a Markdown block after one blank line, keeping the text's own line endings. */
+export function appendBlock(content, text, newline = content.match(/\r?\n/u)?.[0] ?? '\n') {
+  const separator = !content || content.endsWith(newline.repeat(2)) ? '' :
+    content.endsWith(newline) ? newline : newline.repeat(2);
+  return content + separator + text.trimEnd().replace(/\r?\n/gu, newline) + newline;
+}
+
 export function relativeInside(root, file) {
   const relative = path.relative(root, file);
   return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);

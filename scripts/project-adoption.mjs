@@ -142,7 +142,10 @@ export function renderUpgradePlan(plan) {
     lines.push('', '## Workspace', '', '入口 ' + workspaceRoot, '成员 ' + member.id + ' · ' + projectRoot);
     if (action === 'wrap') lines.push('- 整体下移 ' + sourceRoot + ' → ' + projectRoot);
     if (git) lines.push('- 项目 Git ' + (git.branch ?? '分离 HEAD') + ' · ' + (git.head ?? '尚无提交'));
-    for (const file of workspaceFiles ?? []) lines.push('- ' + (file.sha256 === null ? '清理 ' : file.before ? '更新 ' : '生成 ') + file.path);
+    for (const file of workspaceFiles ?? []) {
+      const label = { remove: '清理 ', update: '更新 ', add: '生成 ' }[file.action ?? 'add'];
+      lines.push('- ' + label + file.path);
+    }
     if (agentRules?.sources.length) {
       lines.push('- 合并 Agent 规则到 Workspace 根 ' + agentRules.path + '，核对后清理成员原文件。');
       for (const file of agentRules.sources) lines.push('  - ' + file);

@@ -6,8 +6,7 @@ import { findCargoTargetOverrides, findPythonUsage } from './script-policy.mjs';
 import { stageRunnerName } from './stage-runner.mjs';
 import { validateWorkspaceCargo, workspaceCargoIgnore } from './workspace-cargo.mjs';
 import { checkProjectFramework } from './workspace-layout.mjs';
-import { agentsPath } from './rust-project-agents.mjs';
-import { isAgentRulePath, memberAgentRuleFiles } from './workspace-agent-rules.mjs';
+import { agentsPath, memberAgentRulePaths, rootAgentRuleEntries } from './workspace-agent-rules.mjs';
 
 const requiredGitAttributes = [
   '/*/.harness/bifang/** -text',
@@ -195,7 +194,7 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
   const brokenReferences = [];
   const agentWorkspace = target.kind === 'workspace' ? root : target.parent?.member ? target.parent.root : undefined;
   if (agentWorkspace && target.members?.length) {
-    const rootRules = fs.readdirSync(agentWorkspace, { withFileTypes: true }).filter(entry => isAgentRulePath(entry.name));
+    const rootRules = rootAgentRuleEntries(agentWorkspace);
     if (rootRules.length !== 1 || rootRules[0].name !== agentsPath || !rootRules[0].isFile()) {
       const file = path.join(agentWorkspace, agentsPath);
       structureIssues.push({ file, relative: toPosix(path.relative(root, file)), category: 'structure',
@@ -316,8 +315,9 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
   for (const member of target.members ?? []) {
     if (agentWorkspace) {
       try {
-        for (const rule of memberAgentRuleFiles(member.root)) {
-          structureIssues.push({ file: rule.file, relative: toPosix(path.relative(root, rule.file)), category: 'structure',
+        for (const relative of memberAgentRulePaths(member.root)) {
+          const file = path.join(member.root, relative);
+          structureIssues.push({ file, relative: toPosix(path.relative(root, file)), category: 'structure',
             reason: '成员 Agent 规则尚未归入 Workspace 根 AGENTS.md',
             recommendation: '运行该成员的 upgrade 预览并应用规则合并' });
         }

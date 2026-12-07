@@ -1,9 +1,10 @@
-export const agentsPath = 'AGENTS.md';
+import { appendBlock } from './lifecycle-io.mjs';
 
 export function rustAgentInstructions(bundle) {
   return bundle.files.get('skills/bifang-rust-best-practices/references/agents-deslop-please.md')?.bytes.toString('utf8');
 }
-export function appendRustAgentInstructions(content, instructions) {
+
+export function appendRustAgentInstructions(content, instructions, newline) {
   if (!instructions) return content;
   const text = content ?? '';
   // Accept complete upstream or localized rules in existing projects.
@@ -12,8 +13,5 @@ export function appendRustAgentInstructions(content, instructions) {
       ['module-cycle', 'tangle', 'field-leak', 'shallow-module'].every(rule => text.includes(rule)) &&
       /\bdiagram\b|结构图|模块图|关系图|绘图|画图|用图/iu.test(text)) return content;
 
-  const newline = text.match(/\r?\n/u)?.[0] ?? '\n';
-  const separator = !text || text.endsWith(newline.repeat(2)) ? '' :
-    text.endsWith(newline) ? newline : newline.repeat(2);
-  return text + separator + instructions.trimEnd().replace(/\r?\n/gu, newline) + newline;
+  return appendBlock(text, instructions, newline);
 }

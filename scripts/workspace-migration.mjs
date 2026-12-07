@@ -4,8 +4,7 @@ import { digest, fileRecords, jsonBytes, ordinaryPath, sha256, writeTree } from 
 import { ensureFramework, workspaceFiles, workspaceLock, workspaceMemberId, workspaceRuntimeFiles, withFramework } from './workspace-layout.mjs';
 import { frameworkDirectory } from './workspace-framework.mjs';
 import { readWorkspace } from './workspace-runner.mjs';
-import { agentsPath } from './rust-project-agents.mjs';
-import { planWorkspaceAgentRules, verifyMemberAgentRules } from './workspace-agent-rules.mjs';
+import { agentsPath, planWorkspaceAgentRules, verifyMemberAgentRules, workspaceEditRecords } from './workspace-agent-rules.mjs';
 import { assertWindowsCanReplaceDirectory } from './project-creation-location.mjs';
 
 function developmentEntries(scan, verified) {
@@ -84,9 +83,7 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
     sourceRoot: root, workspaceRoot: workspace, projectRoot, member,
     framework: frameworkDirectory, createFramework: !entry,
     ...(moving ? { workspaceFiles: fileRecords(files) } : { updateWorkspaceManifest: manifestChanged,
-      workspaceFiles: workspaceEdits.map(({ relative, before, after }) => ({
-        path: relative, before: before ? sha256(before) : null, sha256: after ? sha256(after) : null,
-      })) }),
+      workspaceFiles: workspaceEditRecords(workspaceEdits) }),
     agentRules: { path: agentsPath, sha256: sha256(agents.after), sources: memberFiles.map(rule => rule.relative) },
     workspaceSha256: digest(manifest), git: beforeGit,
   };

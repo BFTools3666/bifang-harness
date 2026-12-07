@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
 import { initializeGitWorkspace, initializeGitWorkspaceFromCatalog } from './git-capability.mjs';
-import { jsonBytes, ordinaryPath, projectStatePath, sha256, writeTree } from './lifecycle-io.mjs';
+import { jsonBytes, ordinaryPath, projectStatePath, writeTree } from './lifecycle-io.mjs';
 import { layerSourceCache } from './managed-layer.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
 import { isBackendAdapter, workspaceBackendClients } from './shared-creation-fields.mjs';
@@ -14,8 +14,8 @@ import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspac
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { replaceWorkspaceFile } from './workspace-migration.mjs';
-import { agentsPath, rustAgentInstructions } from './rust-project-agents.mjs';
-import { agentRulesReceipt, agentRulesReceiptName, planWorkspaceAgentRules } from './workspace-agent-rules.mjs';
+import { rustAgentInstructions } from './rust-project-agents.mjs';
+import { agentRulesReceipt, agentRulesReceiptName, agentsPath, planWorkspaceAgentRules, workspaceEditRecords } from './workspace-agent-rules.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 import { cargoManifest, liftProjectWorkspace, validateWorkspaceCargo, workspaceCargoTemplate } from './workspace-cargo.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
@@ -182,10 +182,7 @@ export async function addWorkspaceProject(input) {
   const result = workspaceCreationSummary(workspace, entries, backend);
   const { edits } = planWorkspaceAgentRules(workspace, { initial: workspaceFiles(original.manifest).get(agentsPath).bytes,
     memberFiles: [], moves: [], rustInstructions: workspaceRustInstructions(entries) });
-  if (edits.length) result.workspaceFiles = edits.map(({ relative, before, after }) => ({
-    path: relative, action: after === null ? 'remove' : before === null ? 'add' : 'update',
-    before: before === null ? null : sha256(before), sha256: after === null ? null : sha256(after),
-  }));
+  if (edits.length) result.workspaceFiles = workspaceEditRecords(edits);
   if (!values.apply) return { status: 'preview', ...result };
   const staged = await appendMembers(workspace, values, entries, harnessRoot, backend, edits);
   return { status: 'added', ...result, projects: staged.map(({ member }) => member) };

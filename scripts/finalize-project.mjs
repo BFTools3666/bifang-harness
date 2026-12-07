@@ -217,8 +217,9 @@ function baselineAgentRules(root, initializing, committed, head, driver) {
       if (after === null) removals.add(name);
     }
   }
-  const caseRemovedPaths = process.platform === 'win32' ? paths.filter(name => removals.has(name) &&
-    names.some(entry => entry !== name && entry.toLowerCase() === name.toLowerCase())) : [];
+  const caseRemovedPaths = paths.filter(name => removals.has(name) &&
+    names.some(entry => entry !== name && entry.toLowerCase() === name.toLowerCase()) &&
+    fs.existsSync(ordinaryPath(root, name)));
   return { paths, removals, caseRemovedPaths };
 }
 
@@ -272,7 +273,7 @@ function workspaceBaselineState(root, { manifest, members }, driver) {
   const baselineScopes = [...scopes, ...libraries];
   const caseSensitive = agents.caseRemovedPaths.length > 0;
   if (caseSensitive && driver.supportsCaseSensitiveBaseline !== true) {
-    throw new Error('Windows 修改 Agent 规则文件名大小写需要新版 git 能力，请同步 git 能力并更新项目受管层');
+    throw new Error('在不区分大小写的文件系统上修改 Agent 规则文件名大小写需要新版 git 能力，请同步 git 能力并更新项目受管层');
   }
   driver.assertScopeUnstaged(baselineScopes, { caseSensitive });
   checkLibraryScope(root, driver, position.head, unselected, libraries);
