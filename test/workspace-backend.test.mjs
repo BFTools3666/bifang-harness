@@ -182,13 +182,15 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   assert.match(fs.readFileSync(path.join(root, 'extra_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 });
 
-test('Rust Server details opt into SeaORM and SQLite in a new React Web workspace', t => {
+test('optional Rust Server SQLite keeps default React Web blank and connects its development proxy', t => {
   const { root, harness, writeRequest } = fixture(t);
   const selection = ['--select', 'rust-server.adapter', '--select', 'react-web.adapter'];
   const details = harness('form', 'create', '--workspace-members', '--phase', 'details', ...selection);
   const database = details.forms.find(form => form.pack === 'rust-server').fields.find(field => field.id === 'serverDatabase');
   assert.equal(database.default, 'none');
   assert.deepEqual(database.options.map(option => option.value), ['none', 'sqlite']);
+  const webFeatures = details.forms.find(form => form.pack === 'react-web').fields.find(field => field.id === 'webFeatures');
+  assert.deepEqual(webFeatures.default, []);
 
   const request = writeRequest({
     adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] },
@@ -202,13 +204,13 @@ test('Rust Server details opt into SeaORM and SQLite in a new React Web workspac
   assert.match(cargo, /^sea-orm = .*"sqlx-sqlite"/mu);
   assert.match(cargo, /^sea-orm-migration = .*"sqlx-sqlite"/mu);
   assert.match(read('suite_server/server/Cargo.toml'), /^sea-orm-migration\.workspace = true$/mu);
-  assert.match(read('suite_server/server/src/main.rs'), /sqlite::routes\(\)\.await\?/u);
-  assert.match(read('suite_server/server/src/sqlite/migration.rs'), /create_notes/u);
-  assert.match(read('suite_server/server/src/sqlite/notes.rs'), /\/api\/v1\/notes/u);
-  assert.equal(fs.existsSync(path.join(root, 'suite_server/server/data/notes.sqlite3')), false);
+  assert.match(read('suite_server/server/src/main.rs'), /^mod sqlite;$/mu);
+  assert.match(read('suite_server/server/src/sqlite/migration.rs'), /impl MigratorTrait/u);
+  assert.equal(fs.existsSync(path.join(root, 'suite_server/server/data')), false);
 
   assert.equal(JSON.parse(read('workspace.json')).backend.member, 'suite_server');
   assert.match(read('suite_web/.env.dev'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
+  assert.match(read('suite_web/src/routes/index.tsx'), /createFileRoute\("\/"\)\(\{\}\)/u);
 });
 
 test('same-batch existing backend shares URL across clients while respecting explicit overrides and offline members', t => {
