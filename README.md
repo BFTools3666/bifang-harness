@@ -32,6 +32,8 @@ node scripts/harness.mjs packs sync --pack cli --pack mcp
 
 将返回的 `cache` 路径传给后续命令的 `--cache-dir`，用 `--select cli.adapter` 或 `--select mcp.adapter` 加载或创建项目。也可同时选择两项，在同一 Workspace 中创建两个成员。已有的全量缓存可用 `packs sync` 刷新。
 
+Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run -- scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 阶段测试保留各自的进程集成测试，并运行已迁入 `framework/` 的领域库测试。若两端属于同一产品，按 [CLI 与 MCP 共用领域库](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-workspace/references/cli-mcp-shared-core.md) 连接到同一个业务库。
+
 Rust 共用 Core 带入 BeautifulRust 写法指引。专项审查与迁移可通过 `rust.review`、`rust.migration` 选择。React 共用包维护组件、状态、请求和验证等实现契约。
 
 ## 共用治理能力包
@@ -382,6 +384,7 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 | --- | --- |
 | Cargo `interfaces` 包含 `cli`，且对应的 `<projectId>_cli` 二进制成员通过检查 | `upgrade --adopt` 自动选择 `cli.adapter` |
 | Cargo `interfaces` 包含 `mcp`，且使用 `rmcp` 的 `<projectId>_mcp` 成员通过检查 | `upgrade --adopt` 自动选择 `mcp.adapter` |
+| 既有 Cargo 项目有唯一的 Clap 二进制或通过源码和依赖识别出唯一的 `rmcp` stdio 二进制 | 接入 Plan 分别建议 `cli.adapter` 或 `mcp.adapter`，保留实际包名、二进制名和清单路径 |
 | Cargo `interfaces` 包含 `gui`，框架为 Tauri 或未声明 | `tauri.adapter`，加已启用的桌面选项 |
 | Cargo `interfaces` 为顶层 `nsh` | 按 `nsh-targets` 选 `nsh.desktop`、`nsh.mobile`、`nsh.web`、`nsh.tui` |
 | 桌面 profile 中的 `single_instance`、`deep_link` | 选择对应宿主的 `.single-instance`、`.deep-link` |
@@ -392,6 +395,22 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 元数据在独立项目中使用项目根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`，在 Monorepo Workspace 中使用 Workspace 根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness.projects.<目录>]`。锁定旧版能力包的成员先 `packs sync` 再预览 `upgrade`；`react-web.http-service` 等旧能力 ID 在已有选择中解析为对应的 `react.*` 能力。
 
 `--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
+
+既有 Rust 项目有多个候选或 MCP 的二进制入口将 stdio 启动委托给子模块时，用 `--adoption-bindings <映射.json>` 指定 Cargo 清单、包名、实际 `bin` 和目标平台。MCP 的 `rmcp` 依赖须启用 `transport-io`。预览只读取源码和 Cargo 元数据，应用后将映射随成员状态登记。版本更新以所选 Cargo 包为单位。选中包使用继承版本时，升版会把该包明确写为新版本，以便其他包保留自己的版本。
+
+```json
+{
+  "schemaVersion": 1,
+  "adapters": {
+    "cli.adapter": {
+      "manifestPath": "tools/command/Cargo.toml",
+      "package": "command-tools",
+      "binary": "examplectl",
+      "targetPlatforms": ["macos", "linux"]
+    }
+  }
+}
+```
 
 基础接入的成员可在各自的 `stages.json` 中登记 `test.unit` 命令，随已启用适配器的成员一起执行普通分支 `push`。推送前，Harness 核对每个已启用适配器的接线，并运行每个所选成员的单测。每个成员至少需要一个单测入口，每条命令都须报告实际通过的用例。
 
@@ -555,6 +574,8 @@ node scripts/harness.mjs build --root /path/to/workspace --project portal \
 | `nsh.package` | `macos`、`windows`、`linux`、`android`、`ios-simulator`、`ios`、`web`。具体原生包或静态目录由选定目标、SDK 和签名配置决定 |
 | `cli.package` | `cli-macos`、`cli-windows`、`cli-linux` 对应原生 CLI 可执行文件 |
 | `mcp.package` | `mcp-macos`、`mcp-windows`、`mcp-linux` 对应原生 stdio MCP 可执行文件 |
+
+CLI 与 MCP 的制品验收在归档副本上运行。产品用各自能力包声明的冒烟配置登记一条只读操作。MCP 同时检查本地 stdio 协议，客户端兼容性以目标客户端实测为准。历史项目沿用其能力包锁定版本。升级至支持冒烟配置的能力包后，制品清单会分别标记已执行和缺少项目配置的检查。
 
 NSH 的 `tui` 用于终端交互验证。若旧项目把上表的可构建目标锁定在 `workflow: "project"`，用 `upgrade` 预览该成员的能力变更，确认后应用并重新读取打包表单。历史标签沿用原有受管清单及交付配置。
 

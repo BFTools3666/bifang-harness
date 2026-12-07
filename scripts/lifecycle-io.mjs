@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 
@@ -11,6 +12,7 @@ export function byCodeUnit(left, right) {
 export const jsonBytes = value => Buffer.from(JSON.stringify(value, null, 2) + '\n');
 export const sha256 = value => createHash('sha256').update(value).digest('hex');
 export const digest = value => sha256(jsonBytes(value));
+export const rustAdapterBindingsName = 'rust-adapters.json';
 
 /** Append a Markdown block after one blank line, keeping the text's own line endings. */
 export function appendBlock(content, text, newline = content.match(/\r?\n/u)?.[0] ?? '\n') {
@@ -60,7 +62,7 @@ export function monorepoProjectWorkspace(project) {
 
 function hasMemberState(directory) {
   return ['bifang/inventory.json', 'bifang-source.json', 'stages.json', 'creation.json', 'verification.json',
-    'release-context.json', '.bifang-write-lock'].some(name => fs.existsSync(ordinaryPath(directory, name)));
+    'release-context.json', rustAdapterBindingsName, '.bifang-write-lock'].some(name => fs.existsSync(ordinaryPath(directory, name)));
 }
 
 export function projectStateDirectory(root) {
@@ -159,8 +161,95 @@ export async function importCapabilityScript(steps, id, relative, missing) {
   return import(skillResourceFor(step, { steps })(id, relative).href);
 }
 
+const rustAdoptionAdapters = ['cli.adapter', 'mcp.adapter'];
+const rustAdoptionPlatforms = ['macos', 'windows', 'linux'];
+const cargoName = /^[A-Za-z0-9_-]+$/u;
+
+export function validateRustAdapterBindings(document) {
+  const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
+  const invalid = () => new Error('Rust 适配器映射须包含 schemaVersion 1、adapters 和有效的清单、包名、二进制名、目标平台');
+  if (!object(document) || document.schemaVersion !== 1 || !object(document.adapters) ||
+      Object.keys(document).some(key => !['schemaVersion', 'adapters'].includes(key))) throw invalid();
+  for (const [id, entry] of Object.entries(document.adapters)) {
+    if (!rustAdoptionAdapters.includes(id) || !object(entry) ||
+        Object.keys(entry).some(key => !['manifestPath', 'package', 'binary', 'targetPlatforms'].includes(key)) ||
+        typeof entry.manifestPath !== 'string' || !validCargoManifestPath(entry.manifestPath) ||
+        typeof entry.package !== 'string' || !cargoName.test(entry.package) ||
+        typeof entry.binary !== 'string' || !cargoName.test(entry.binary) ||
+        !Array.isArray(entry.targetPlatforms) || !entry.targetPlatforms.length ||
+        new Set(entry.targetPlatforms).size !== entry.targetPlatforms.length ||
+        entry.targetPlatforms.some(platform => !rustAdoptionPlatforms.includes(platform))) throw invalid();
+  }
+  return document;
+}
+
+function validCargoManifestPath(relative) {
+  return path.posix.basename(relative) === 'Cargo.toml' && relative.split('/').every(segment =>
+    segment && segment !== '.' && segment !== '..' && segment !== '.git' && !/[\\:\u0000-\u001f]/u.test(segment));
+}
+
+export function readRustAdapterBindings(root) {
+  const file = projectStatePath(root, rustAdapterBindingsName);
+  const entry = fs.lstatSync(file, { throwIfNoEntry: false });
+  if (!entry) return undefined;
+  if (!entry.isFile()) throw new Error('Rust 适配器映射应为普通文件：' + file);
+  return validateRustAdapterBindings(JSON.parse(fs.readFileSync(file, 'utf8')));
+}
+
+export function readCargoPackageMetadata(root, manifestPath) {
+  if (!validCargoManifestPath(manifestPath)) throw new Error('无效的 Cargo 清单路径：' + manifestPath);
+  const manifest = ordinaryPath(root, manifestPath);
+  if (!fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) throw new Error('Cargo 清单不存在：' + manifestPath);
+  const result = spawnSync('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1', '--manifest-path', manifest], {
+    cwd: root, env: { ...process.env, RUSTUP_AUTO_INSTALL: '0' }, encoding: 'utf8', timeout: 30_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.status !== 0) throw new Error('Cargo 元数据读取失败：' + (result.error?.message ?? result.stderr).trim());
+  const data = JSON.parse(result.stdout);
+  const workspace = path.resolve(data.workspace_root);
+  if (!relativeInside(root, workspace) && workspace !== monorepoProjectWorkspace(root)) {
+    throw new Error('Cargo 工作区不在接入项目或登记的 Monorepo 内：' + manifestPath);
+  }
+  return data;
+}
+
+export function rustBinarySource(root, target) {
+  if (!path.isAbsolute(target.src_path) || !relativeInside(root, target.src_path)) return undefined;
+  const file = ordinaryPath(root, path.relative(root, target.src_path));
+  return fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ? file : undefined;
+}
+
+export function hasRustStdioDependency(member) {
+  return member.dependencies.some(dependency => dependency.name === 'rmcp' && dependency.kind === null &&
+    dependency.features.includes('transport-io'));
+}
+
+export function resolveRustAdapterBinding(root, capability, previewBindings) {
+  const adapter = capability === 'cli.package' ? 'cli.adapter' : capability === 'mcp.package' ? 'mcp.adapter' : capability;
+  if (!rustAdoptionAdapters.includes(adapter)) return undefined;
+  const selected = (previewBindings ?? readRustAdapterBindings(root))?.adapters[adapter];
+  if (!selected) return undefined;
+  const { manifestPath, binary, targetPlatforms } = selected;
+  const data = readCargoPackageMetadata(root, manifestPath);
+  const manifest = ordinaryPath(root, manifestPath);
+  const member = data.packages.find(pkg => pkg.name === selected.package && data.workspace_members.includes(pkg.id) &&
+    path.relative(manifest, pkg.manifest_path) === '');
+  const target = member?.targets.find(item => item.name === binary && item.kind.includes('bin'));
+  if (!target || !rustBinarySource(root, target) || target['required-features']?.length) {
+    throw new Error('Rust 适配器映射不再对应可直接构建的项目内二进制：' + adapter + ' ' + binary);
+  }
+  if (adapter === 'mcp.adapter' && !hasRustStdioDependency(member)) {
+    throw new Error('MCP 二进制的 rmcp 依赖必须声明 transport-io：' + manifestPath);
+  }
+  return { manifestPath, binary, member, data, workspaceRoot: data.workspace_root, targetPlatforms };
+}
+
 export async function hook(step, action) {
   const module = await import(pathToFileURL(step.hooks[action]).href);
   if (typeof module[action] !== 'function') throw new Error(step.id + ' 缺少 ' + action + ' hook');
-  return context => module[action]({ ...context, skillResource: skillResourceFor(step, context.plan) });
+  return context => {
+    const { rustAdoptionBindings, ...input } = context;
+    const rustAdapterBinding = context.root && ['check', 'version', 'renderVersion', 'ship', 'build'].includes(action)
+      ? resolveRustAdapterBinding(context.root, step.id, rustAdoptionBindings) : undefined;
+    return module[action]({ ...input, ...(rustAdapterBinding ? { rustAdapterBinding } : {}), skillResource: skillResourceFor(step, context.plan) });
+  };
 }

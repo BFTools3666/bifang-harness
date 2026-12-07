@@ -1,6 +1,6 @@
 import { pathToFileURL } from 'node:url';
 import { assertFields, readExternalPackIndex, readJson } from './catalog.mjs';
-import { byCodeUnit, skillResourceFor } from './lifecycle-io.mjs';
+import { byCodeUnit, resolveRustAdapterBinding, skillResourceFor } from './lifecycle-io.mjs';
 import { verifyReleaseVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
 import { readReleaseGates } from './project-gates.mjs';
@@ -104,7 +104,9 @@ async function projectPackageForm(step, plan, root) {
   if (packageTargets === undefined) return form;
   if (typeof packageTargets !== 'function') throw new Error(step.id + ' 的 packageTargets 应为函数');
 
-  const targets = await packageTargets({ root, skillResource: skillResourceFor(step, plan) });
+  const rustAdapterBinding = resolveRustAdapterBinding(root, step.id);
+  const targets = await packageTargets({ root, skillResource: skillResourceFor(step, plan),
+    ...(rustAdapterBinding ? { rustAdapterBinding } : {}) });
   const declared = new Set(step.packageForm.targets.map(target => target.value));
   if (!Array.isArray(targets) || targets.some(target => !declared.has(target))) {
     throw new Error(step.id + ' 返回了打包表单未登记的项目目标');

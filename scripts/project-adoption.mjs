@@ -132,6 +132,11 @@ export function renderUpgradePlan(plan) {
       (project.packageManager ? ' · ' + project.packageManager : '') +
       (project.targets.length ? ' · ' + project.targets.join('、') : ''));
     if (project.evidence.length) lines.push('  - 依据 ' + project.evidence.join('、'));
+    for (const candidate of project.candidates) {
+      for (const binding of candidate.bindings ?? []) {
+        lines.push('  - ' + candidate.id + ' · ' + binding.manifestPath + ' · ' + binding.package + ' → ' + binding.binary);
+      }
+    }
     if (project.scripts.length) lines.push('  - 脚本 ' + project.scripts.map(script => script.name).join('、'));
   }
   if (!plan.scan.projects.length) lines.push('- 技术栈待补充');

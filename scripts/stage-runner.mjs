@@ -15,15 +15,16 @@ export function defaultStageConfiguration(reports) {
   const unit = [];
   for (const { capability, frameworkCore, unit: offered } of reports) {
     if (!offered) throw new Error(capability + ' 的 check 未提供单元测试入口 unit');
-    const { cwd, command, args, reporter, cargo } = offered;
-    const entry = { capability, cwd, command, args, reporter };
+    const { cwd, command, args, reporter, cargo, includeFrameworkCore } = offered;
+    const entry = { capability, cwd, command, args, reporter, ...(cargo === undefined ? {} : { cargo }) };
     if (frameworkCore && command === 'cargo') {
-      entry.cwd = '.';
-      entry.args = ['test', '--manifest-path', frameworkCore, '--lib'];
-    } else if (cargo !== undefined) {
-      entry.cargo = cargo;
+      const core = { capability, cwd: '.', command, args: ['test', '--manifest-path', frameworkCore], reporter };
+      if (includeFrameworkCore) unit.push(entry);
+      else core.args.push('--lib');
+      unit.push(core);
+    } else {
+      unit.push(entry);
     }
-    unit.push(entry);
   }
   return { schemaVersion: 1, dev: {}, test: { unit, e2e: [] }, beta: { e2e: [] }, release: { e2e: [] } };
 }

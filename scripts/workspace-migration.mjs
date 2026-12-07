@@ -10,29 +10,47 @@ import { assertWindowsCanReplaceDirectory } from './project-creation-location.mj
 function developmentEntries(scan, verified) {
   const routes = [];
   const assigned = new Set();
-  function append(name, cwd, command, args, cargo) {
+  function append(name, route) {
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/gu, '-').replace(/^-+|-+$/gu, '');
     const base = /^[a-z]/u.test(slug) ? slug : 'dev-' + slug;
     let id = base;
     for (let index = 2; assigned.has(id); index += 1) id = base + '-' + index;
     assigned.add(id);
-    routes.push({ id, cwd, command, args, ...(cargo === undefined ? {} : { cargo }) });
+    routes.push({ ...route, id });
   }
   // 适配器 check 报告的开发入口优先；未被适配器覆盖的目录沿用其 dev 或 start 脚本。
   const covered = new Set();
   for (const report of verified) {
-    for (const { id, cwd, command, args, cargo } of report.workspace?.development ?? []) {
-      append(id, cwd, command, args, cargo);
-      covered.add(cwd);
+    for (const route of report.workspace?.development ?? []) {
+      append(route.id, route);
+      covered.add(route.cwd);
     }
   }
   for (const project of scan.projects) {
     if (covered.has(project.directory)) continue;
     const scripts = project.scripts.filter(script => script.command && /^dev(?:$|:)/u.test(script.name));
     if (!scripts.length) scripts.push(...project.scripts.filter(script => script.command && script.name === 'start'));
-    for (const { name, command, args } of scripts) append(name, project.directory, command, args);
+    for (const { name, command, args } of scripts) append(name, { cwd: project.directory, command, args });
+  }
+  if (routes.filter(route => route.default).length > 1) {
+    for (const route of routes) delete route.default;
   }
   return routes;
+}
+
+function refreshRustDevelopment(member, verified) {
+  const reports = verified.filter(report => report.capability === 'cli.adapter' || report.capability === 'mcp.adapter');
+  if (!reports.length) return member;
+  const offered = developmentEntries({ projects: [] }, reports);
+  const existing = new Set(member.development.map(entry => entry.id));
+  const nextDefault = !member.development.some(entry => entry.default) && member.development.length <= 1
+    ? offered.find(entry => entry.default && (!member.development.length || existing.has(entry.id))) : undefined;
+  const development = member.development.map(entry => entry.id === nextDefault?.id ? { ...entry, default: true } : entry);
+  for (const entry of offered) {
+    if (!existing.has(entry.id)) development.push(entry.default && entry !== nextDefault ? { ...entry, default: false } : entry);
+  }
+  const technologies = [...new Set([...member.technologies, ...reports.flatMap(report => report.workspace.technologies)])];
+  return { ...member, technologies, development };
 }
 
 /** repositoryIdentity 由 Git 能力包提供，用于在预览与应用之间复核仓库状态。 */
@@ -46,7 +64,7 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
   const moving = !parent;
   const workspace = parent?.root ?? root;
   const projects = parent?.manifest.projects ?? [];
-  const member = parent?.member ?? {
+  const member = parent?.member ? refreshRustDevelopment(parent.member, verified) : {
     id: workspaceMemberId(directory, projects),
     directory, name: directory, purpose: '既有项目',
     technologies: [...new Set(scan.projects.flatMap(project => project.technologies))],
@@ -54,7 +72,7 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
     development: developmentEntries(scan, verified),
   };
   const manifest = withFramework({ schemaVersion: 1, name: directory, ...parent?.manifest,
-    projects: parent?.member ? projects : [...projects, member] });
+    projects: parent?.member ? projects.map(project => project === parent.member ? member : project) : [...projects, member] });
   const files = workspaceFiles(manifest);
   const agents = planWorkspaceAgentRules(workspace, { initial: files.get(agentsPath).bytes,
     moving, directory: member.directory, memberFiles, moves, rustInstructions });
@@ -63,7 +81,7 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
   if (entry && !entry.isDirectory()) throw new Error('framework 必须为 Workspace 下的普通目录');
   const nextManifest = jsonBytes(manifest);
   const manifestChanged = !parent || !nextManifest.equals(parent.bytes) &&
-    (parent.manifest.framework !== manifest.framework || !parent.member);
+    (parent.manifest.framework !== manifest.framework || !parent.member || JSON.stringify(member) !== JSON.stringify(parent.member));
   const workspaceEdits = [];
   if (parent) {
     for (const relative of workspaceRuntimeFiles) {

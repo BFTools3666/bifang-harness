@@ -125,7 +125,8 @@ const sameSpec = (left, right) => JSON.stringify(canonical(left)) === JSON.strin
 export function splitSections(text) {
   const sections = [{ header: null, lines: [] }];
   for (const line of text.replace(/\r\n/gu, '\n').split('\n')) {
-    const header = /^\s*\[([^\][]+)\]\s*(?:#.*)?$/u.exec(line);
+    const header = /^\s*\[([^\][]+)\]\s*(?:#.*)?$/u.exec(line) ??
+      /^\s*\[(\[\s*(?:bin|example|test|bench)\s*\])\]\s*(?:#.*)?$/u.exec(line);
     if (header) sections.push({ header: header[1].trim(), lines: [line] });
     else if (/^\s*\[\[/u.test(line)) throw new Error('Cargo 清单不支持数组表：' + line.trim());
     else sections.at(-1).lines.push(line);

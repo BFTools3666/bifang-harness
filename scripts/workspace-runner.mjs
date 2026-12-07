@@ -75,13 +75,17 @@ export function validateWorkspace(manifest) {
     ids.add(project.id);
     directories.add(directory);
     const entries = new Set();
+    let hasDefault = false;
     for (const entry of project.development) {
       if (typeof entry?.id !== 'string' || !routeId.test(entry.id) || entries.has(entry.id) ||
           !routeDirectory(entry.cwd) || typeof entry.command !== 'string' || !executable.test(entry.command) ||
-          !Array.isArray(entry.args) || !entry.args.every(arg => typeof arg === 'string' && !arg.includes('\0'))) {
+          !Array.isArray(entry.args) || !entry.args.every(arg => typeof arg === 'string' && !arg.includes('\0')) ||
+          (entry.default !== undefined && typeof entry.default !== 'boolean') || (entry.default && hasDefault) ||
+          (entry.forwardArgs !== undefined && typeof entry.forwardArgs !== 'boolean')) {
         throw new Error(project.id + ' 的开发入口无效或重复：' + entry?.id);
       }
       entries.add(entry.id);
+      hasDefault ||= entry.default === true;
     }
   }
   validateWorkspaceBackend(manifest.backend, ids);
@@ -135,9 +139,9 @@ function launch(cwd, entry, stage, env, projectRoot = cwd) {
 }
 
 function run(root, [mode, id, route, ...extra]) {
-  if (!['list', 'dev', 'debug', 'test'].includes(mode) || extra.length ||
+  if (!['list', 'dev', 'debug', 'test'].includes(mode) || (extra.length && extra[0] !== '--') ||
       (mode === 'list' && id !== undefined) || (mode === 'test' && route !== undefined)) {
-    throw new Error('用法 pnpm run projects，pnpm run dev|debug <项目 ID> [开发入口]，或 pnpm run test <项目 ID>');
+    throw new Error('用法 pnpm run projects，pnpm run dev|debug <项目 ID> [开发入口 [-- 参数...]]，或 pnpm run test <项目 ID>');
   }
   const { manifest: { projects } } = readWorkspace(root);
   if (mode === 'list' || id === undefined && projects.length !== 1) {
@@ -158,13 +162,16 @@ function run(root, [mode, id, route, ...extra]) {
     }
     return launch(member, { command: process.execPath, args: [entry, member] }, 'test');
   }
-  const entry = route === undefined && project.development.length === 1
-    ? project.development[0] : project.development.find(item => item.id === route);
+  const entry = route === undefined
+    ? project.development.find(item => item.default) ?? (project.development.length === 1 ? project.development[0] : undefined)
+    : project.development.find(item => item.id === route);
   if (!project.development.length) throw new Error(project.id + ' 的开发入口待登记');
   if (!entry) throw new Error(project.id + ' 的可选开发入口：' + project.development.map(item => item.id).join('、'));
+  if (extra.length && !entry.forwardArgs) throw new Error(entry.id + ' 未启用开发参数透传');
   const env = mode === 'debug' ? { RUST_BACKTRACE: '1', GOTRACEBACK: 'all', ...process.env } : {};
   if (entry.command === 'go') env.APP_ENV = 'dev';
-  return launch(workingDirectory(root, project, entry), entry, 'dev', env, member);
+  const invocation = extra.length ? { ...entry, args: [...entry.args, ...extra.slice(1)] } : entry;
+  return launch(workingDirectory(root, project, entry), invocation, 'dev', env, member);
 }
 
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {

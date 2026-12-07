@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
-import { ordinaryPath, projectStatePath, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { ordinaryPath, projectStatePath, relativeInside, rustAdapterBindingsName, sha256 } from './lifecycle-io.mjs';
 import { frameworkDirectory, librarySnapshot } from './workspace-framework.mjs';
 import { isAgentRulePath } from './workspace-agent-rules.mjs';
 
@@ -12,7 +12,8 @@ function projectFile(root, relative) {
     /^\.harness\/(?:bifang(?:\/|$)|\.bifang|release-context\.json$)/u.test(relative)) {
     throw new Error('迁移文件应为项目内普通相对路径：' + relative);
   }
-  return relative === '.harness/stages.json' ? projectStatePath(root, 'stages.json') : ordinaryPath(root, relative);
+  return ['.harness/stages.json', '.harness/' + rustAdapterBindingsName].includes(relative)
+    ? projectStatePath(root, path.posix.basename(relative)) : ordinaryPath(root, relative);
 }
 
 export function frameworkChanges(root, workspace, filename, defaults = {}) {
@@ -25,6 +26,9 @@ export function frameworkChanges(root, workspace, filename, defaults = {}) {
   }
   if (edits.some(edit => isAgentRulePath(edit?.path))) {
     throw new Error('Agent 规则由 Workspace AGENTS.md 集中管理，请从 framework Plan 移除 AGENTS.md 编辑');
+  }
+  if (edits.some(edit => edit?.path === '.harness/' + rustAdapterBindingsName)) {
+    throw new Error('Rust 适配器映射由 --adoption-bindings 管理，请从 framework Plan 移除映射编辑');
   }
   const libraries = [];
   for (const move of moves) {

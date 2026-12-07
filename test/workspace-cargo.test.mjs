@@ -98,6 +98,35 @@ test('a crate registered with another spec, an unknown section or a lock policy 
   assert.throws(() => liftProjectWorkspace({ root, directory: 'delta', rootText: text }), /dependency-lock-policy/u);
 });
 
+test('lifting preserves package target arrays and still rejects other array tables', t => {
+  const root = scratch(t);
+  memberWorkspace(root, 'tools');
+  const crate = 'tools/tools_app';
+  const manifest = path.join(root, crate, 'Cargo.toml');
+  const targets = [
+    '[[bin]] # public name differs from package', 'name = "public-tool"', 'path = "src/entry.rs"', '',
+    '[[bin]]', 'name = "extra-tool"', 'path = "src/extra.rs"', '',
+    '[[example]]', 'name = "tool-example"', 'path = "examples/demo.rs"', '',
+    '[[test]]', 'name = "tool-contract"', 'path = "tests/contract.rs"', '',
+    '[[bench]]', 'name = "tool-bench"', 'path = "benches/bench.rs"', '',
+  ].join('\n');
+  const original = fs.readFileSync(manifest, 'utf8');
+  fs.writeFileSync(manifest, original + '\n' + targets);
+  for (const source of ['src/entry.rs', 'src/extra.rs', 'examples/demo.rs', 'tests/contract.rs', 'benches/bench.rs']) {
+    write(root, crate + '/' + source, 'fn main() {}\n');
+  }
+  const lifted = liftProjectWorkspace({ root, directory: 'tools', rootText: workspaceCargoTemplate(),
+    frameworkCrates: ['framework/tools_domain'] });
+  write(root, 'Cargo.toml', lifted);
+  assert.ok(fs.readFileSync(manifest, 'utf8').endsWith(targets));
+  validateWorkspaceCargo(root);
+
+  memberWorkspace(root, 'unknown');
+  const unknown = path.join(root, 'unknown/unknown_app/Cargo.toml');
+  fs.appendFileSync(unknown, '\n[[package.metadata.unknown]]\nvalue = true\n');
+  assert.throws(() => liftProjectWorkspace({ root, directory: 'unknown', rootText: lifted }), /不支持数组表/u);
+});
+
 test('a project without its own Cargo workspace is left as it is', t => {
   const root = scratch(t);
   write(root, 'web/package.json', '{}');

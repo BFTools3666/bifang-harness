@@ -59,7 +59,8 @@ const commands = {
   push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string,
     preview: { type: 'boolean' }, apply: string },
   finalize: { ...workspaceScope, evidence: string, 'fallback-username': string, apply: string },
-  upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string, 'framework-plan': string },
+  upgrade: { ...workspaceScope, ...choice, deselect: multiple, adopt: { type: 'boolean' }, apply: string, format: string,
+    'framework-plan': string, 'adoption-bindings': string },
   'self-update': { root: multiple, project: multiple, format: string, apply: string, continue: { type: 'boolean' }, recheck: { type: 'boolean' } },
   release: { ...workspaceScope, request: string, apply: string },
   build: { ...workspaceScope, ...packageSource, local: string, commit: string, request: string, apply: string },
@@ -97,7 +98,7 @@ const help = `用法
   node scripts/harness.mjs test --root <项目根>
   node scripts/harness.mjs push --root <项目根> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview | --apply <摘要>]
   node scripts/harness.mjs upgrade --root <下游项目根> [--select <能力 ID> ... | --selection <能力JSON>] [--deselect <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
-  node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
+  node scripts/harness.mjs upgrade --root <既有项目根> --adopt [--selection <能力JSON> | --select <能力 ID> ...] [--adoption-bindings <Rust映射JSON>] [--framework-plan <迁移JSON>] [--format json|markdown] [--apply <摘要>]
   node scripts/harness.mjs release --root <项目根> --request <发布JSON> [--apply <摘要>]
   node scripts/harness.mjs build --root <项目根或 Workspace> [--project <ID>] [--tag <标签> --stage <渠道> --capability <能力 ID> --target <目标> [--e2e] | --local <能力 ID>] [--apply <摘要>]
   node scripts/harness.mjs build --root <项目根或 Workspace> --commit <SHA> --stage release [--project <ID> --local <打包能力 ID> --target <目标> | --request <批量 JSON>] [--e2e] [--apply <摘要>]

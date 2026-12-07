@@ -15,6 +15,7 @@ import { testProjectUnits } from './project-gates.mjs';
 import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
 import { adoptionScopeIssues, describeUpgrade, recommendAdoption, workspaceWorkflow } from './project-adoption.mjs';
 import { loadProjectDetectors, scanProject } from './project-scan.mjs';
+import { inspectRustAdoption, rustAdapterBindingEdit } from './rust-adoption.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt } from './workspace-layout.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration, replaceWorkspaceFile } from './workspace-migration.mjs';
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
@@ -37,15 +38,15 @@ function projectEntries(plan, operation, allowWorkflow = false) {
   return entries;
 }
 
-async function checkProjectEntry(root, plan, step) {
+async function checkProjectEntry(root, plan, step, rustAdoptionBindings) {
   if (!step?.hooks.check) throw new Error('所选能力缺少项目接线检查入口');
-  return { capability: step.id, ...(await (await hook(step, 'check'))({ root, plan })) };
+  return { capability: step.id, ...(await (await hook(step, 'check'))({ root, plan, rustAdoptionBindings })) };
 }
 
-export async function checkProject(root, plan, allowWorkflow = false) {
+export async function checkProject(root, plan, allowWorkflow = false, rustAdoptionBindings) {
   const reports = [];
   for (const step of projectEntries(plan, 'check', allowWorkflow)) {
-    reports.push(await checkProjectEntry(root, plan, step));
+    reports.push(await checkProjectEntry(root, plan, step, rustAdoptionBindings));
   }
   return reports;
 }
@@ -206,7 +207,7 @@ export async function prepareProject({ catalog, chosen, values, harnessRoot }, w
 // The move is opportunistic: a rust.core without the script keeps the Core in the member, as an edited Core does.
 async function generatedRustCore(root, plan, id) {
   const selected = plan.steps.find(step => step.id === 'rust.core');
-  if (!selected || !id) return null;
+  if (!selected || !id || !fs.lstatSync(path.join(root, 'Cargo.toml'), { throwIfNoEntry: false })?.isFile()) return null;
   if (!fs.lstatSync(path.join(path.dirname(selected.skill), 'scripts/framework-core.mjs'), { throwIfNoEntry: false })?.isFile()) {
     return null;
   }
@@ -282,12 +283,15 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
   return record;
 }
 
-function stageEdits(root, scan, checks, core) {
-  const afterCore = defaultStageConfiguration(core
-    ? checks.map(report => ({ ...report, frameworkCore: '../' + core.to + '/Cargo.toml' })) : checks);
+function stageEdits(root, scan, checks, core, framework) {
+  const resolved = core ? checks.map(report => ({ ...report, frameworkCore: '../' + core.to + '/Cargo.toml' }))
+    : frameworkCoreReports(checks, framework);
+  const afterCore = defaultStageConfiguration(resolved);
   const file = projectStatePath(root, 'stages.json');
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
-    if (!core) return [];
+    const rustAdapters = resolved.filter(report => ['cli.adapter', 'mcp.adapter'].includes(report.capability));
+    const supplemental = resolved.filter(report => report.frameworkCore && report.unit.includeFrameworkCore);
+    if (!core && !rustAdapters.length) return [];
     const config = readJson(file);
     const old = defaultStageConfiguration(checks).test.unit;
     let changed = false;
@@ -295,10 +299,24 @@ function stageEdits(root, scan, checks, core) {
     config.test.unit = config.test.unit.map(route => {
       const previous = old.find(item => item.capability === route.capability);
       const next = afterCore.test.unit.find(item => item.capability === route.capability);
-      if (!previous || next?.command !== 'cargo' || digest(route) !== digest(previous)) return route;
+      if (!core || !previous || next?.command !== 'cargo' || digest(route) !== digest(previous) ||
+          digest(route) === digest(next)) return route;
       changed = true;
       return next;
     });
+    for (const { capability } of rustAdapters) {
+      if (config.test.unit.some(item => item.capability === capability)) continue;
+      config.test.unit.push(afterCore.test.unit.find(item => item.capability === capability));
+      changed = true;
+    }
+    for (const { capability, frameworkCore } of supplemental) {
+      const route = afterCore.test.unit.find(item => item.capability === capability && item.args.includes(frameworkCore));
+      if (!config.test.unit.some(item => item.capability === capability && item.command === 'cargo' &&
+          item.args?.includes(frameworkCore))) {
+        config.test.unit.push(route);
+        changed = true;
+      }
+    }
     return changed ? [{ path: stageConfigPath, content: jsonBytes(config).toString() }] : [];
   }
   if (scan.stages) return [];
@@ -378,10 +396,20 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   }
   const detectors = await loadProjectDetectors(catalog);
   const scanAt = target => scanProject(target, detectors);
-  const scan = scanAt(root);
+  const requestPath = values['adoption-bindings'];
+  if (current && requestPath !== undefined && !chosen?.length) {
+    throw new Error('为已有受管项目设置 Rust 适配器映射时，请用 --select 指定要接入的能力');
+  }
+  const inspectAdoption = () => {
+    const scan = scanAt(root);
+    return !current || chosen?.some(id => id === 'cli.adapter' || id === 'mcp.adapter') || requestPath !== undefined
+      ? inspectRustAdoption({ root, scan, detectors, selection: chosen, requestPath }) : { scan, issues: [] };
+  };
+  const adoption = inspectAdoption();
+  const { scan, bindings: rustAdoptionBindings } = adoption;
   if (!current && !scan.existing) throw new Error('需要既有项目。空目录请通过 create 或 add 创建');
   const automatic = !current && chosen === undefined;
-  const issues = adoptionScopeIssues(scan, automatic, catalog);
+  const issues = [...adoption.issues, ...adoptionScopeIssues(scan, automatic, catalog)];
   if (issues.length) {
     if (values.apply !== undefined) throw new Error(issues.join('\n'));
     return { status: 'needs-review', workflow: 'upgrade', action: current ? 'upgrade' : 'adopt', root, scan, issues };
@@ -395,7 +423,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   }
   const remaining = selected.filter(id => !removeSet.has(id));
   const recommended = automatic ? await recommendAdoption(scan, catalog,
-    (candidate, id) => checkProjectEntry(root, candidate, candidate.steps.find(step => step.id === id))) : null;
+    (candidate, id) => checkProjectEntry(root, candidate, candidate.steps.find(step => step.id === id), rustAdoptionBindings)) : null;
   const adoptionDefaults = current || automatic ? [] : [workspaceWorkflow, 'workflow.stages'];
   const additions = recommended?.selected ?? chosen ?? [];
   const nextSelection = [...new Set([...remaining, ...adoptionDefaults, ...additions,
@@ -417,7 +445,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
       throw new Error('新增适配器需要对应的项目接线，请通过 Workspace 添加子项目');
     }
   }
-  const verified = await checkProject(root, plan, true);
+  const verified = await checkProject(root, plan, true, rustAdoptionBindings);
   const { repositoryIdentity } = await importCapabilityScript([catalog.capabilities.get('git.release')], 'git.release',
     'scripts/repository.mjs', '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
   const bundle = buildLayer(plan, catalog, harnessRoot);
@@ -430,14 +458,15 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   if (core && parent && fs.lstatSync(ordinaryPath(parent.root, core.to), { throwIfNoEntry: false })) {
     throw new Error('framework 库目录已存在：' + core.to);
   }
+  const currentFramework = inspectFramework(root, parent?.root, { snapshot: true });
+  const bindingsEdit = rustAdapterBindingEdit(rustAdoptionBindings);
   const changes = frameworkChanges(root, parent?.root, values['framework-plan'], {
-    edits: [...stageEdits(root, scan, verified, core), ...legacyAgentReadmeEdit(root),
+    edits: [...(bindingsEdit ? [bindingsEdit] : []), ...stageEdits(root, scan, verified, core, currentFramework), ...legacyAgentReadmeEdit(root),
       ...memberFiles.map(rule => ({ path: rule.relative, content: null }))],
   });
   const moves = core ? [...changes.libraries, core] : changes.libraries;
   const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified, { rustInstructions, memberFiles, moves });
   const migratedRoot = migration.summary.projectRoot;
-  const currentFramework = inspectFramework(root, parent?.root, { snapshot: true });
   const patchedPaths = new Map(changes.files.map(edit => [edit.path, edit.content]));
   const references = patchedPaths.size ? dependencyReferences(root, patchedPaths)
     .filter(entry => patchedPaths.has(entry.file)) : [];
@@ -482,6 +511,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   }
   const preview = { workflow: 'upgrade', root, before: current?.sha256 ?? null, after: bundle.lock.sha256,
     action: current ? 'upgrade' : 'adopt', scan, ...describeUpgrade(scan, plan, verified, recommended?.decisions),
+    ...(rustAdoptionBindings ? { rustAdapterBindings: rustAdoptionBindings } : {}),
     migration: migration.summary, framework: plannedFramework,
     selection: plan.selected, addedCapabilities: plan.selected.filter(id => !selected.includes(id)),
     ...(removedCapabilities.length ? { removedCapabilities } : {}),
@@ -491,9 +521,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const expected = digest(preview);
   if (values.apply === undefined) return { status: 'preview', sha256: expected, ...preview };
   if (values.apply !== expected) throw new Error('预览摘要不匹配，请重新预览');
-  const scanSha256 = digest(scan);
+  const scanSha256 = digest(adoption);
   const recheckSource = () => {
-    if (digest(scanAt(root)) !== scanSha256 ||
+    if (digest(inspectAdoption()) !== scanSha256 ||
         digest(inspectFramework(root, parent?.root, { snapshot: true })) !== digest(currentFramework)) {
       throw new Error('项目扫描或共享库证据发生变化，请重新预览');
     }
