@@ -114,8 +114,8 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust-server",
       "branch": "main",
       "title": "Rust Server",
-      "summary": "Axum + Tokio 后端服务、REST/GraphQL、持久化、接口验证与原生打包。",
-      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "SQLx"],
+      "summary": "Axum + Tokio 后端服务、REST/GraphQL、SeaORM 持久化、接口验证与原生打包。",
+      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "SeaORM", "ORM", "SQLx"],
       "creation": {
         "order": 5,
         "adapter": "rust-server.adapter",
