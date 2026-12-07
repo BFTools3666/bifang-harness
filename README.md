@@ -503,6 +503,8 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
 
 前端服务模式为 `none`、`existing` 或 `create`。同一 Workspace 接入同一服务端时，无论 `dev`、`test`、`beta`、`release`，服务地址在 NSH、Tauri、Web、Extension 等各端只需配置一次，记录在 `workspace.json` 的 `backend.baseUrls`。同批其他端、后续新增端以及发布和打包流程默认沿用已有地址。同选或 Workspace 已有后端成员（`workspaceRole: "backend"`）且接入该后端时，开发地址默认沿用已有配置或 `http://127.0.0.1:8080`，仍可显式覆盖。独立前端默认纯本地。可在创建请求中通过顶层 `serviceUrls` 或 `testBaseUrl`、`betaBaseUrl`、`releaseBaseUrl` 预设阶段地址。后续需要新增或更换时，在工作分支用 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 同步到所有接入端，提交后经 PR 合入。发布检查发现需变更地址时，按修复 PR 流程处理。首次接入已有服务的创建请求须提供 `devBaseUrl`。Harness 统一校验地址，HTTP(S) 地址须省略凭据、查询参数或片段，`beta` 和 `release` 的远端须为 HTTPS。 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)
 
+React Web 选择「接入同一 Workspace 的后端」时，Harness 将实际后端适配器传给 Web。Go Server 使用 Go HTTP 适配，Rust Server 使用通用 HTTP 客户端。两者均自动生成 Vite 开发代理，以 Web 成员 `.env.dev` 中的 `VITE_API_BASE_URL` 为转发目标。浏览器访问开发站点的同源 API，发布站点读取所选阶段的 API 地址。产品页面继续按实际接口合同实现。
+
 Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。旧布局中登记为同一个成员的多个适配器须保持版本一致。本节涉及的交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
 
 Go 能力包通过新建成员的 `node scripts/harness-release.mjs` 读取配置和版本。Harness `build` 调用该脚本或已有成员的原打包入口构建 ZIP，并归档本轮结果。

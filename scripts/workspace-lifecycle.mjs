@@ -125,7 +125,8 @@ async function prepareWorkspaceMembers(input, workspace, command) {
       adapterOptions: option ? { [adapter.pack]: option } : {} };
     delete scoped.serviceUrls;
     if (!steps.some(step => step.id === 'ui.brand-support')) delete scoped.brandSupportRoot;
-    const layout = { projectId: adapter.memberProjectId ? projectId : identity.projectId, hasServer, backendClients, logo, layerCache,
+    const layout = { projectId: adapter.memberProjectId ? projectId : identity.projectId, hasServer,
+      backendAdapterId: resolvedBackend.backendAdapterId, backendClients, logo, layerCache,
       command: command + ' --workspace-members',
       flatAdapter: adapter.workspaceLayout === 'flat' ? adapter.id : undefined };
     const prepared = await prepareProject({ ...input, chosen: selected }, workspace, scoped, layout);

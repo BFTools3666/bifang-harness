@@ -158,12 +158,13 @@ function initializerContext(step, { identity, platformScopes, plan }, layout) {
   if (Object.keys(backend).length && !plan.steps.some(item => item.pack === step.pack && acceptsWorkspaceBackend(item))) {
     throw new Error(step.pack + ' 不接受后端参数：' + Object.keys(backend).join('、'));
   }
-  const hasServer = layout ? layout.hasServer : plan.steps.some(isBackendAdapter);
+  const backendAdapterId = layout ? layout.backendAdapterId : plan.steps.find(isBackendAdapter)?.id;
+  const hasServer = layout ? layout.hasServer : Boolean(backendAdapterId);
   return {
     identity: { ...identity, targetPlatforms: platformScopes.get(step.pack) ?? identity.targetPlatforms,
       projectId: layout?.projectId ?? identity.projectId },
     options: own,
-    ...(accepts ? { backend: normalizeBackendOptions(step, backend, hasServer) } : {}),
+    ...(accepts ? { backend: normalizeBackendOptions(step, backend, hasServer, backendAdapterId) } : {}),
     plan,
   };
 }
