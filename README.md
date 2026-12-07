@@ -211,6 +211,8 @@ node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --r
 
 在开发能力表单中选择 Rust 后端服务。Go Server 与 Rust Server 共用 `_server` 成员后缀，同一批创建时选择其中一个。Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
 
+详细表单中的数据库默认不启用。选择「SQLite（SeaORM）」时，在创建请求中填写 `"adapterOptions": {"rust-server": {"serverDatabase": "sqlite"}}`。Harness 会生成 SeaORM 依赖、SQLite 迁移和笔记示例。服务启动时迁移 `server/data/notes.sqlite3`，通过 `POST /api/v1/notes` 新增笔记，通过 `GET /api/v1/notes/{id}` 按编号查询。同批创建并接入该后端的 React Web 可通过开发代理调用这两个接口。
+
 ```sh
 node scripts/harness.mjs packs sync --pack rust-server
 ```
