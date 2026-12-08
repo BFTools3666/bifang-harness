@@ -1,13 +1,18 @@
 #!/usr/bin/env node
 // Each request has a file so concurrent clients can open requests independently.
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 
 const [pr, action, ...args] = process.argv.slice(2);
 assert.equal(pr, 'pr');
-const option = name => args[args.indexOf(name) + 1];
+const option = name => {
+  const index = args.indexOf(name);
+  return index >= 0 ? args[index + 1] : undefined;
+};
 const directory = process.env.BIFANG_TEST_PR_DIRECTORY;
 const files = fs.readdirSync(directory).filter(name => name.endsWith('.json'));
 const read = file => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
@@ -32,6 +37,63 @@ if (action === 'create') {
   fs.writeFileSync(path.join(directory, record.number + '.json'),
     JSON.stringify({ ...record, title: option('--title'), body: option('--body') }));
   console.log(record.url);
+} else if (action === 'merge') {
+  const record = records.find(item => String(item.number) === args[0] || item.url === args[0]);
+  assert.ok(record && record.state === 'open', 'PR must be open before merge');
+  const denied = process.env.BIFANG_TEST_PR_MERGE_DENIED;
+  const remote = process.env.BIFANG_TEST_PR_AUTO_MERGE_REMOTE;
+  if (denied || !remote) {
+    process.stderr.write((denied && denied !== '1' ? denied : 'GraphQL: Viewer does not have permission to merge this pull request (403 Forbidden)') + '\n');
+    process.exit(1);
+  }
+  const disallowed = process.env.BIFANG_TEST_PR_DISALLOW_MERGE_COMMIT === '1';
+  if (disallowed && args.includes('--merge')) {
+    process.stderr.write('GraphQL: Merge commits are not allowed on this repository.\n');
+    process.exit(1);
+  }
+  const matchHead = option('--match-head-commit');
+  const git = (cwd, ...gitArgs) => execFileSync('git', ['-C', cwd, ...gitArgs], {
+    env: process.env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'],
+  }).trim();
+  const baseHead = git(remote, 'rev-parse', 'refs/heads/' + record.base);
+  const headOid = git(remote, 'rev-parse', 'refs/heads/' + record.head);
+  if (matchHead && matchHead !== headOid) {
+    process.stderr.write(`Head commit mismatch: expected ${matchHead}, got ${headOid}\n`);
+    process.exit(1);
+  }
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'bifang-pr-merge-'));
+  try {
+    git(scratch, 'clone', '--no-local', '--template=', remote, 'work');
+    const work = path.join(scratch, 'work');
+    git(work, 'config', 'user.name', 'Hosting Merger');
+    git(work, 'config', 'user.email', 'merger@example.invalid');
+    git(work, 'config', 'commit.gpgsign', 'false');
+    git(work, 'switch', '--detach', baseHead);
+    if (args.includes('--squash')) {
+      git(work, 'merge', '--squash', headOid);
+      git(work, 'commit', '-m', record.title, '-m', record.body);
+    } else {
+      git(work, 'merge', '--no-ff', headOid, '-m', 'Merge pull request #' + record.number + ' from ' + record.head);
+    }
+    const merged = git(work, 'rev-parse', 'HEAD');
+    git(remote, 'fetch', '--no-tags', '--no-write-fetch-head', work, merged);
+    execFileSync('git', ['-C', remote, 'update-ref', '--stdin'], {
+      env: process.env,
+      input: `verify refs/heads/${record.head} ${headOid}\nupdate refs/heads/${record.base} ${merged} ${baseHead}\n`,
+    });
+    fs.writeFileSync(path.join(directory, record.number + '.json'), JSON.stringify({
+      ...record,
+      state: 'merged',
+      isCrossRepository: false,
+      headRefName: record.head,
+      baseRefName: record.base,
+      headRefOid: headOid,
+      mergeCommit: { oid: merged },
+    }));
+    console.log('Merged pull request #' + record.number);
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
 } else {
   throw new Error('Unexpected PR command ' + action);
 }

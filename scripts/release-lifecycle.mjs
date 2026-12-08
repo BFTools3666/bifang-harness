@@ -343,6 +343,29 @@ export async function buildCommitProjects({ values, catalogFor, cargoConfigFile 
     ...(completed.length === 1 ? { manifest: completed[0].manifest, verification: completed[0].verification } : {}) };
 }
 
+function syncBeforePush(driver, remote, base) {
+  if (driver.isRemoteEmpty(remote) || typeof driver.syncPrimary !== 'function') return undefined;
+  const targetBase = base !== undefined && ['main', 'master'].includes(base) ? base : undefined;
+  return driver.syncPrimary({ remote, base: targetBase });
+}
+
+function finalizePushDelivery(driver, remote, position, pullRequest) {
+  const refs = driver.pushBranch(remote, position, pullRequest);
+  const pr = driver.createPullRequest(remote, pullRequest);
+  const merge = typeof driver.mergePullRequest === 'function'
+    ? driver.mergePullRequest(remote, pr, { head: position.head })
+    : { status: 'skipped', reason: '当前加载的 git.release 版本尚未支持自动合并 PR，请更新 git 能力包或升级受管层' };
+  const cleanup = typeof driver.finishPushCleanup === 'function'
+    ? driver.finishPushCleanup(remote, {
+      branch: position.branch,
+      head: position.head,
+      base: pullRequest?.base,
+      merged: merge?.status === 'merged',
+    })
+    : { status: 'skipped', reason: '当前加载的 git.release 版本尚未支持自动切回主分支与清理业务分支，请更新 git 能力包或升级受管层' };
+  return { refs, pr, merge, cleanup };
+}
+
 export async function pushProject({ catalog, values, installed, cargoConfigFile }) {
   const root = projectRoot(values.root);
   const workspace = monorepoMember(root);
@@ -354,24 +377,33 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
   const driver = await releaseGit(state, root, 'test');
   const remote = driver.resolveRemote ? driver.resolveRemote(values.remote) : values.remote ?? 'origin';
   driver.remoteKnown(remote);
-  const position = driver.inspectBranch();
-  if (releaseStages.includes(position.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
-  driver.assertPushAllowed(remote, position.branch);
-  const pullRequest = driver.describePullRequest(remote, {
-    branch: position.branch,
-    head: position.head,
-    base: values.base,
-    title: values['pr-title'],
-    body: values['pr-body'],
-  });
-  const framework = projectFramework(root);
-  const checks = await projectChecks(root, plan, framework, true);
-  const preview = { root, stage: 'test', ...position, remote, inventorySha256: layer.sha256,
-    ...(pullRequest ? { pullRequest } : {}),
-    ...(framework.libraries.length ? { framework: framework.libraries } : {}) };
-  const proposed = pushPreview(values, preview);
-  if (proposed) return proposed;
-  return driver.withLock(() => {
+  const initialPosition = driver.inspectBranch();
+  if (releaseStages.includes(initialPosition.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
+  driver.assertPushAllowed(remote, initialPosition.branch);
+  async function inspectPushState(position) {
+    const pullRequest = driver.describePullRequest(remote, {
+      branch: position.branch,
+      head: position.head,
+      base: values.base,
+      title: values['pr-title'],
+      body: values['pr-body'],
+    });
+    const framework = projectFramework(root);
+    const checks = await projectChecks(root, plan, framework, true);
+    const preview = { root, stage: 'test', ...position, remote, inventorySha256: layer.sha256,
+      ...(pullRequest ? { pullRequest } : {}),
+      ...(framework.libraries.length ? { framework: framework.libraries } : {}) };
+    return { pullRequest, checks, preview };
+  }
+  if (values.preview || values.apply !== undefined) {
+    const { preview } = await inspectPushState(initialPosition);
+    const proposed = pushPreview(values, preview);
+    if (proposed) return proposed;
+  }
+  return driver.withLock(async () => {
+    const sync = syncBeforePush(driver, remote, values.base);
+    const position = driver.inspectBranch(initialPosition.branch);
+    const { pullRequest, checks, preview } = await inspectPushState(position);
     const verifySource = () => {
       if (driver.inspectBranch(position.branch).head !== position.head) throw new Error('源码提交发生变化');
       driver.assertPushAllowed(remote, position.branch);
@@ -381,9 +413,10 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
     const verification = testProjectUnits(root, checks, undefined, cargoConfigFile);
     const structure = checkRustStructure({ gateRoot: root, members: [{ root, plan }], cargoConfigFile });
     verifySource();
-    const refs = driver.pushBranch(remote, position, pullRequest);
-    const pr = driver.createPullRequest(remote, pullRequest);
-    return { status: 'refs-verified', ...preview, verification, ...(structure.length ? { structure } : {}), refs, pullRequest: pr };
+    const { refs, pr, merge, cleanup } = finalizePushDelivery(driver, remote, position, pullRequest);
+    return { status: 'refs-verified', ...preview, ...(sync ? { sync } : {}), verification,
+      ...(structure.length ? { structure } : {}), refs, pullRequest: pr,
+      ...(merge ? { merge } : {}), ...(cleanup ? { cleanup } : {}) };
   });
 }
 
@@ -405,44 +438,56 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     return { ...releaseProject(await catalogFor(member.root, layer), member.root, layer), member };
   }));
   const driver = await workspaceGitDriver(states.map(({ plan }) => plan), { root, env: stageEnvironment('test') });
-  const position = driver.inspectBranch();
+  const initialPosition = driver.inspectBranch();
   const channels = [...releaseStages, ...workspaceChannels(manifest)];
-  if (channels.includes(position.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
+  if (channels.includes(initialPosition.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
   const remote = driver.resolveRemote ? driver.resolveRemote(values.remote) : values.remote ?? 'origin';
-  driver.assertPushAllowed(remote, position.branch);
-  const remoteHead = driver.remoteBranch(remote, position.branch);
-  const pullRequest = driver.describePullRequest(remote, {
-    branch: position.branch,
-    head: position.head,
-    base: values.base,
-    title: values['pr-title'],
-    body: values['pr-body'],
-  });
-  const changes = driver.branchChanges(remoteHead ?? pullRequest?.baseHead, position.head, { fromMergeBase: !remoteHead });
-  const affected = new Set();
-  for (const file of changes ?? []) {
-    const recordOwner = /^docs\/(?:work_plan|adr|changelog)\/([^/]+)\/[^/]+\.md$/u.exec(file)?.[1];
-    const member = manifest.projects.find(project => project.id === recordOwner || file.startsWith(project.directory + '/') ||
-      file.startsWith('.harness/projects/' + project.id + '/'));
-    if (member) affected.add(member.id);
-    else for (const project of manifest.projects) affected.add(project.id);
+  driver.assertPushAllowed(remote, initialPosition.branch);
+  async function inspectWorkspacePush(position, sync) {
+    const remoteHead = driver.remoteBranch(remote, position.branch);
+    const pullRequest = driver.describePullRequest(remote, {
+      branch: position.branch,
+      head: position.head,
+      base: values.base,
+      title: values['pr-title'],
+      body: values['pr-body'],
+    });
+    const compareToBase = sync?.status === 'synchronized' && pullRequest?.baseHead;
+    const changes = compareToBase
+      ? driver.branchChanges(pullRequest.baseHead, position.head, { fromMergeBase: true })
+      : driver.branchChanges(remoteHead ?? pullRequest?.baseHead, position.head, { fromMergeBase: !remoteHead });
+    const affected = new Set();
+    for (const file of changes ?? []) {
+      const recordOwner = /^docs\/(?:work_plan|adr|changelog)\/([^/]+)\/[^/]+\.md$/u.exec(file)?.[1];
+      const member = manifest.projects.find(project => project.id === recordOwner || file.startsWith(project.directory + '/') ||
+        file.startsWith('.harness/projects/' + project.id + '/'));
+      if (member) affected.add(member.id);
+      else for (const project of manifest.projects) affected.add(project.id);
+    }
+    if (!changes) for (const project of manifest.projects) affected.add(project.id);
+    const selected = new Set(members.map(member => member.id));
+    const omitted = [...affected].filter(id => !selected.has(id));
+    if (omitted.length) throw new Error('推送会影响其他子项目，请同时选择：' + omitted.join('、'));
+    const tests = [];
+    for (const { member, layer, plan } of states) {
+      const framework = projectFramework(member.root);
+      const checks = await projectChecks(member.root, plan, framework, true);
+      tests.push({ member, checks, identity: { id: member.id, inventorySha256: layer.sha256,
+        ...(framework.libraries.length ? { framework: framework.libraries } : {}) } });
+    }
+    const preview = { root, stage: 'test', ...position, remote, remoteHead,
+      ...(pullRequest ? { pullRequest } : {}), projects: tests.map(test => test.identity) };
+    return { remoteHead, pullRequest, tests, preview };
   }
-  if (!changes) for (const project of manifest.projects) affected.add(project.id);
-  const selected = new Set(members.map(member => member.id));
-  const omitted = [...affected].filter(id => !selected.has(id));
-  if (omitted.length) throw new Error('推送会影响其他子项目，请同时选择：' + omitted.join('、'));
-  const tests = [];
-  for (const { member, layer, plan } of states) {
-    const framework = projectFramework(member.root);
-    const checks = await projectChecks(member.root, plan, framework, true);
-    tests.push({ member, checks, identity: { id: member.id, inventorySha256: layer.sha256,
-      ...(framework.libraries.length ? { framework: framework.libraries } : {}) } });
+  if (values.preview || values.apply !== undefined) {
+    const { preview } = await inspectWorkspacePush(initialPosition);
+    const proposed = pushPreview(values, preview);
+    if (proposed) return proposed;
   }
-  const preview = { root, stage: 'test', ...position, remote, remoteHead,
-    ...(pullRequest ? { pullRequest } : {}), projects: tests.map(test => test.identity) };
-  const proposed = pushPreview(values, preview);
-  if (proposed) return proposed;
-  return driver.withLock(() => {
+  return driver.withLock(async () => {
+    const sync = syncBeforePush(driver, remote, values.base);
+    const position = driver.inspectBranch(initialPosition.branch);
+    const { remoteHead, pullRequest, tests, preview } = await inspectWorkspacePush(position, sync);
     const verifySource = () => {
       if (driver.inspectBranch(position.branch).head !== position.head) throw new Error('源码提交发生变化');
       driver.assertPushAllowed(remote, position.branch);
@@ -456,8 +501,9 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
       members: states.map(({ member, plan }) => ({ root: member.root, plan })), cargoConfigFile });
     verifySource();
     if (driver.remoteBranch(remote, position.branch) !== remoteHead) throw new Error('远端分支已改变，请重新预览');
-    const refs = driver.pushBranch(remote, position, pullRequest);
-    const pr = driver.createPullRequest(remote, pullRequest);
-    return { status: 'refs-verified', ...preview, verification, ...(structure.length ? { structure } : {}), refs, pullRequest: pr };
+    const { refs, pr, merge, cleanup } = finalizePushDelivery(driver, remote, position, pullRequest);
+    return { status: 'refs-verified', ...preview, ...(sync ? { sync } : {}), verification,
+      ...(structure.length ? { structure } : {}), refs, pullRequest: pr,
+      ...(merge ? { merge } : {}), ...(cleanup ? { cleanup } : {}) };
   });
 }
