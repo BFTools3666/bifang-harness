@@ -376,7 +376,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `branch start --root <项目根> --type <类别> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main\|master>]` | 预览分类分支，应用后从所选远端主分支建立工作分支 |
 | `branch sync --root <Git 项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main\|master>]` | 编码前直接获取最新远端主线并合入当前分支 |
 | `branch clean --root <项目根> [--remote <远端名>]` | 列出已合入主分支的清理候选和保留原因，按预览摘要删除符合条件的本地与远端引用 |
-| `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` | 运行单元测试；选择了 `rust.best-practices` 的成员再在 Cargo 工作区根运行 `deslop-please` 结构检查（有 `deslop-allow.txt` 时只拦新增问题），通过后直接推送工作分支并创建或更新 PR。加 `--preview` 可仅核对计划 |
+| `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` | 先拉取并同步远端主分支最新代码，运行单元测试；选择了 `rust.best-practices` 的成员再在 Cargo 工作区根运行 `deslop-please` 结构检查（有 `deslop-allow.txt` 时只拦新增问题），通过后直接推送工作分支、创建或更新 PR 并尝试自动合并（不具备相应权限时略过合并），完成后切回主分支并清理业务分支（已合并 PR 时同时清理远端业务分支）。加 `--preview` 可仅核对计划 |
 | `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
 | `self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json\|markdown] [--apply <摘要> \| --recheck]` | 检查上游 Harness 与全部 Skills 更新，安全替换并执行合规审计与二次复检，全部通过方算升级完成 |
 | `release --root <项目根> --request <发布.json>` | 读取并复核最新远端主分支以预览发布。应用时运行检查，同步目标渠道分支和标签至本地及远端 |
@@ -548,13 +548,13 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 | 修复 Bug | `fixed-20261201-空订单表头` | 只有修复，或修复与重构并存，升到 1.2.6 |
 | 重构 | `reconstructor-20261201` | 只有重构时建议保持 1.2.5 |
 
-例如，运行 `branch start --root <Workspace> --project <ID> --type feature --summary 订单导出` 取得摘要，再加 `--apply <摘要>` 创建分支。默认远端为 `origin`。首次使用空仓库时先推送主分支基线；随后每次建分支都会从选定远端的主分支起步，并在新分支执行快进拉取。同一天同名分支已有工作时应先查看并复用，或为另一项需求提供准确简述。
+例如，运行 `branch start --root <Workspace> --project <ID> --type feature --summary 订单导出` 取得摘要，再加 `--apply <摘要>` 创建分支。默认远端为 `origin`。首次使用空仓库时先推送主分支基线；随后每次建分支都会从选定远端的主分支起步，在新分支执行快进拉取，并同时将本地主分支（`main` 或 `master`）与远端对齐（若本地主分支包含未合入远端的提交则拒绝并提示先处理）。同一天同名分支已有工作时应先查看并复用，或为另一项需求提供准确简述。
 
 每轮改动源码前，运行 `node scripts/harness.mjs branch sync --root <Git 项目根或 Workspace>`。新建工作分支后、续做已有分支和发布修复都要执行。Monorepo 可直接指定 Git 根，也可重复传入 `--project <ID>`，同一仓库只同步一次。分仓 Workspace 每次传入一个 `--project <ID>`。默认选择 `origin` 或唯一的远端，并识别其 `main` 或 `master`，需要时通过 `--remote` 和 `--base` 指定。
 
 `branch sync` 使用当前 Git 能力包。先用 `packs sync --pack git` 更新缓存；本地联调时跳过 `packs sync`，给 `branch sync` 传 `--packs-dir ..`。项目继续使用原有版本锁。命令在本地 `main` 或 `master` 仅执行快进，工作分支通过合并保留已有提交。如果远端提交已经包含在当前分支，保留现有工作区改动。远端不可达、非空远端缺少主线、工作区有改动且需要合并，或合并冲突时，先处理阻断原因再重新同步。无远端或已确认远端为空时仅可继续首次初始化。
 
-用户说「提交」时，在工作分支提交本轮变更，已有本轮提交时直接沿用，随后运行 `push`。检查通过即推送该分支并向远端主分支创建或更新 PR，交付提交 SHA 和 PR 链接。明确要求「仅本地提交」时，完成本地提交后结束。默认使用 `origin` 或唯一已配置的远端。空远端先建立主分支基线，有了目标主分支后即可创建 PR。
+用户说「提交」时，在工作分支提交本轮变更，已有本轮提交时直接沿用，随后运行 `push`。命令先拉取并合入远端主分支最新代码，检查通过即推送该分支、向远端主分支创建或更新 PR 并尝试自动合并（不具备合并权限或受分支保护策略限制时略过合并），推送并创建/合并 PR 完成后自动切回本地主分支并与远端对齐、清理业务分支（PR 已自动合并时同时清理本地与远端业务分支；PR 尚未合并时仅清理本地业务分支、保留远端业务分支），交付提交 SHA、PR 链接及合并与清理结果。明确要求「仅本地提交」时，完成本地提交后结束。默认使用 `origin` 或唯一已配置的远端。空远端先建立主分支基线，有了目标主分支后即可创建 PR。
 
 用户要求清理时运行 `branch clean`。当前工作树或其他工作树检出的分支、主分支、发布渠道及存在未合入提交或本地与远端不一致的分支会保留。
 
@@ -564,7 +564,7 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
 
-在 `test.e2e`、`beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。源码发布只执行源码 E2E，`BIFANG_ARTIFACTS` 为 JSON 空数组。依赖制品的检查通过独立的 `build --e2e` 执行。源码检查通过后才更新渠道和标签。若检查发现需修改源码，从最新远端主分支建立 `fixed` 分支，修复、复测并提交，再直接推送和创建 PR。本次发布结束，用户合并后重新运行发布。网络、凭据或环境问题按其实际原因处理。
+在 `test.e2e`、`beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。源码发布只执行源码 E2E，`BIFANG_ARTIFACTS` 为 JSON 空数组。依赖制品的检查通过独立的 `build --e2e` 执行。源码检查通过后才更新渠道和标签。若检查发现需修改源码，从最新远端主分支建立 `fixed` 分支（同时对齐本地主分支），修复、复测并提交，再直接运行 `push` 拉取主分支、推送、创建 PR 并尝试自动合并，随后切回主分支并清理业务分支。PR 已自动合并时可直接重新运行发布；未自动合并时本次发布结束，用户合并后重新运行发布。网络、凭据或环境问题按其实际原因处理。
 
 ### 验证证据与发布请求
 
@@ -576,7 +576,7 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 {"channel":"beta","remote":"origin"}
 ```
 
-对已明确请求的发布，直接核对预览中的源提交、目标渠道和标签，再用 `release --apply <摘要>` 执行。如果命令以非零状态退出并返回 `needs-fix`，使用返回的 `fixed` 分支。若通过人工审查发现需改代码，用 `branch start --type fixed --remote <远端> --base <主分支>` 创建修复分支。修改前用 `branch sync` 指定同一仓库、远端和主分支。提 PR 时将该主分支传给 `push --base`。用户合并修复 PR 后，重新预览并执行发布。
+对已明确请求的发布，直接核对预览中的源提交、目标渠道和标签，再用 `release --apply <摘要>` 执行。如果命令以非零状态退出并返回 `needs-fix`，使用返回的 `fixed` 分支。若通过人工审查发现需改代码，用 `branch start --type fixed --remote <远端> --base <主分支>` 创建修复分支（同时对齐本地主分支）。修改前用 `branch sync` 指定同一仓库、远端和主分支。提 PR 时将该主分支传给 `push --base`，完成后会自动尝试合并、切回主分支并清理业务分支。修复 PR 合入后（自动或人工合并），重新预览并执行发布。
 
 表单用一个问题收齐 E2E 和语义审查选择，复用本轮已明确的答案。用户可启用两项、只启用一项，或明确跳过两项。将这次回答分别写入所有所选成员的 `gates.e2e.enabled` 和 `gates.semanticReview.enabled`。每个成员执行已选检查并提供自己的证据。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，从发布回执的 `verification` 查看结果。
 

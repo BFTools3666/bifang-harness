@@ -103,7 +103,8 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '按 [能力地图](../.harness/bifang/SKILLS.md) 读取角色和适用能力。' +
     '项目的四阶段入口见 [阶段配置](../.harness/stages.json)，流程见 [阶段 Skill](../.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n\n' +
     '项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
-    '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再运行 `push` 检查、推送工作分支并创建或更新 PR。' +
+    '创建新需求、修复或重构分支用 `branch start`，同时将本地主分支与远端对齐。' +
+    '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再运行 `push` 先拉取主分支最新代码、检查并推送工作分支、创建或更新 PR 并尝试自动合并（无合并权限时略过），完成后切回主分支并清理业务分支（`push` 默认一次直接执行，无需 `--apply`，返回 `status: "refs-verified"` 即已完成）。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。\n\n' +
     '涉及 [应用更新与整包升级](../.harness/bifang/WORKFLOWS.md#应用更新与整包升级) 或 ' +
     '[数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' +

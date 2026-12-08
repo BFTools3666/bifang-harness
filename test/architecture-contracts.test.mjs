@@ -283,11 +283,13 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   const policy = fs.readFileSync(path.join(memberDir, 'docs/AGENT_POLICY.md'), 'utf8');
   assert.doesNotMatch(policy, /superpowers|task_worktrees|parallel_worktree_subagents/u);
   assert.match(policy, /完成 Git 同步后结束/u);
-  assert.match(policy, /提交本轮变更或沿用已有提交，再运行 `push` 检查、推送工作分支并创建或更新 PR/u);
+  assert.match(policy, /`branch start`，同时将本地主分支与远端对齐/u);
+  assert.match(policy, /提交本轮变更或沿用已有提交，再运行 `push` 先拉取主分支最新代码、检查并推送工作分支、创建或更新 PR 并尝试自动合并.*切回主分支并清理业务分支/u);
   const workspaceInstructions = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
-  assert.match(workspaceInstructions, /提交本轮变更或沿用已有提交，再直接用 `push`.*创建或更新 PR/u);
+  assert.match(workspaceInstructions, /`branch start` 从远端主分支创建对应分支，同时将本地主分支与远端对齐/u);
+  assert.match(workspaceInstructions, /提交本轮变更或沿用已有提交，再直接用 `push` 先拉取主分支最新代码.*创建或更新 PR 并尝试自动合并.*切回主分支并清理业务分支/u);
   assert.match(workspaceInstructions, /最新远端 `main` 或 `master`.*`test`、`beta` 或 `release`/u);
-  assert.match(workspaceInstructions, /建 `fixed` 分支.*创建 PR。交付 PR 后结束本次发布/u);
+  assert.match(workspaceInstructions, /建 `fixed` 分支.*推送、创建 PR 并尝试自动合并.*切回主分支并清理业务分支/u);
   assert.match(workspaceInstructions, /仅在用户明确要求打包时，从已发布标签/u);
 
   const unscoped = harness('form', 'release', '--root', ws);

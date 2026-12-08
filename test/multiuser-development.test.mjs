@@ -125,6 +125,7 @@ test('independent developers open and update PRs, release merged changes and cle
     const expected = type + '-20261201' + (type === 'reconstructor' ? '' : '-' + summary);
     assert.equal(git(root, 'branch', '--show-current'), expected);
     assert.equal(git(root, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'main'));
+    assert.equal(git(root, 'rev-parse', 'main'), git(remote, 'rev-parse', 'main'));
     return expected;
   };
   const merge = (branch, mode = '--no-ff') => {
@@ -152,7 +153,8 @@ test('independent developers open and update PRs, release merged changes and cle
     commit(maintainer, 'package.json', JSON.stringify({ ...manifest, version: expectedVersion }, null, 2) + '\n',
       'chore: prepare product version ' + expectedVersion);
     await push(maintainer);
-    git(maintainer, 'switch', 'main');
+    assert.equal(git(maintainer, 'branch', '--show-current'), 'main');
+    assert.equal(git(maintainer, 'branch', '--list', branch), '');
     merge(branch);
     const before = remoteSnapshot();
     const result = await release(expectedVersion);
@@ -169,7 +171,8 @@ test('independent developers open and update PRs, release merged changes and cle
   const baseChange = await start(maintainer, 'reconstructor');
   commit(maintainer, 'labels.txt', 'Orders\n', 'refactor: centralize order labels');
   await push(maintainer);
-  git(maintainer, 'switch', 'main');
+  assert.equal(git(maintainer, 'branch', '--show-current'), 'main');
+  assert.equal(git(maintainer, 'branch', '--list', baseChange), '');
   merge(baseChange);
   assert.notEqual(git(alice, 'rev-parse', 'HEAD'), git(remote, 'rev-parse', 'main'));
 
@@ -181,14 +184,23 @@ test('independent developers open and update PRs, release merged changes and cle
   assert.match(git(alice, 'log', '-1', '--format=%B'), /^Bifang-Change-Type: feature$/mu);
   assert.match(git(bob, 'log', '-1', '--format=%B'), /^Bifang-Change-Type: fixed$/mu);
   const [featurePr, fixPr] = await Promise.all([push(alice), push(bob)]);
-  for (const [report, head] of [[featurePr, feature], [fixPr, fixed]]) {
+  for (const [report, head, ownerRoot] of [[featurePr, feature, alice], [fixPr, fixed, bob]]) {
     assert.equal(report.pullRequest.status, 'created');
     assert.equal(report.pullRequest.base, 'main');
     assert.equal(report.pullRequest.head, head);
+    assert.equal(report.merge.status, 'skipped');
+    assert.equal(report.cleanup.status, 'completed');
+    assert.equal(report.cleanup.switchedTo, 'main');
+    assert.equal(report.cleanup.localDeleted, true);
+    assert.equal(report.cleanup.remoteDeleted, false);
+    assert.equal(git(ownerRoot, 'branch', '--show-current'), 'main');
+    assert.equal(git(ownerRoot, 'branch', '--list', head), '');
     assert.equal(git(remote, 'rev-parse', head), report.head);
   }
   assert.equal(pullRequests().length, 3);
   merge(fixed, '--ff-only'); // Bob's PR merges while Alice is still revising hers.
+  git(alice, 'fetch', 'origin', feature);
+  git(alice, 'switch', '-c', feature, 'FETCH_HEAD');
   const synced = await run(alice, 'branch', 'sync');
   assert.equal(synced.status, 'synchronized');
   assert.equal(synced.branch, feature);
@@ -199,6 +211,8 @@ test('independent developers open and update PRs, release merged changes and cle
   commit(alice, 'encoding.txt', 'UTF-8\n', 'feat: export UTF-8 rows');
   const updated = await push(alice);
   assert.equal(updated.pullRequest.status, 'updated');
+  assert.equal(git(alice, 'branch', '--show-current'), 'main');
+  assert.equal(git(alice, 'branch', '--list', feature), '');
   const record = pullRequests().find(item => item.head === feature);
   assert.equal(record.url, featurePr.pullRequest.url);
   assert.match(record.title, /export|CSV/iu);
@@ -212,21 +226,23 @@ test('independent developers open and update PRs, release merged changes and cle
   await assert.rejects(release('1.2.6'), /版本/u);
   assert.equal(productVersion(), '1.2.5');
   await publish('1.3.0');
-  git(bob, 'switch', 'main');
+  assert.equal(git(bob, 'branch', '--show-current'), 'main');
   const patch = await start(bob, 'fixed', 'cancel-order');
   commit(bob, 'cancel.txt', 'Restore cancelled orders\n', 'fix: restore cancelled orders');
   await push(bob);
+  assert.equal(git(bob, 'branch', '--show-current'), 'main');
   merge(patch);
   assert.equal((await next()).expectedVersion, '1.3.1');
   await publish('1.3.1');
 
   // A second day permits an independent refactor after the earlier refactor was merged.
-  git(bob, 'switch', 'main');
+  assert.equal(git(bob, 'branch', '--show-current'), 'main');
   await apply(bob, 'branch', 'start', '--type', 'reconstructor', '--date', '2026-12-02');
   const refactor = git(bob, 'branch', '--show-current');
   assert.equal(refactor, 'reconstructor-20261202');
   commit(bob, 'fields.txt', 'Shared field names\n', 'Share order field names');
   await push(bob);
+  assert.equal(git(bob, 'branch', '--show-current'), 'main');
   merge(refactor, '--squash');
   assert.equal((await next()).expectedVersion, '1.3.1');
   const before = git(maintainer, 'show-ref', '--head');
@@ -234,15 +250,18 @@ test('independent developers open and update PRs, release merged changes and cle
   assert.equal(git(maintainer, 'show-ref', '--head'), before);
 
   // A late remote commit invalidates the previously reviewed cleanup in Alice's clone.
-  git(alice, 'switch', 'main');
+  assert.equal(git(alice, 'branch', '--show-current'), 'main');
   git(alice, 'pull', '--ff-only', 'origin', 'main');
   const clean = ['branch', 'clean', '--remote', 'origin'];
   const preview = await run(alice, ...clean);
-  git(bob, 'switch', fixed);
+  git(bob, 'fetch', 'origin', fixed);
+  git(bob, 'switch', '-c', fixed, 'FETCH_HEAD');
   const late = commit(bob, 'unmerged.txt', 'New review pending\n', 'fix: handle refunded orders');
-  await push(bob);
+  const latePush = await push(bob);
   await assert.rejects(run(alice, ...clean, '--apply', preview.sha256));
-  assert.equal(git(remote, 'rev-parse', fixed), late);
+  assert.equal(git(remote, 'rev-parse', fixed), latePush.head);
+  assert.notEqual(latePush.head, late);
+  assert.equal(latePush.sync.status, 'synchronized');
   assert.ok(refs(remote).includes('refs/heads/' + feature));
 
   // A branch may be merged on the server while a local owner has new, unpushed work.
@@ -252,7 +271,7 @@ test('independent developers open and update PRs, release merged changes and cle
   git(alice, 'switch', 'main');
 
   // Keep a checked-out merged branch alive while a developer has uncommitted work on it.
-  git(alice, 'switch', feature);
+  git(alice, 'switch', '-c', feature, 'origin/' + feature);
   fs.appendFileSync(path.join(alice, member, 'export.txt'), 'uncommitted\n');
   try { await apply(alice, ...clean); }
   catch (error) { assert.match(error.stderr ?? error.message, /干净|未提交|工作区|变更/u); }
@@ -265,7 +284,7 @@ test('independent developers open and update PRs, release merged changes and cle
   await apply(alice, ...clean);
   assert.ok(!refs(alice).includes('refs/heads/' + feature));
   assert.ok(!refs(remote).includes('refs/heads/' + feature));
-  assert.equal(git(remote, 'rev-parse', fixed), late);
+  assert.equal(git(remote, 'rev-parse', fixed), latePush.head);
   assert.equal(git(alice, 'rev-parse', patch), localOnly);
   assert.ok(refs(remote).includes('refs/heads/' + patch));
   assert.ok(!refs(remote).includes('refs/heads/' + refactor));

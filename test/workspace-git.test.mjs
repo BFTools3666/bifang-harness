@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile } from './workspace.mjs';
 
-function fixture(t, { pullRequests = false } = {}) {
+  function fixture(t, { pullRequests = false, extraEnv = {} } = {}) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-workspace-git-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, 'workspace');
@@ -21,9 +21,9 @@ function fixture(t, { pullRequests = false } = {}) {
     fs.chmodSync(prCli, 0o755);
     fs.mkdirSync(prDirectory);
   }
-  function execute(command, args, cwd = scratch) {
+  function execute(command, args, cwd = scratch, envOverrides = {}) {
     return spawnSync(command, args, {
-      cwd, env: { ...process.env, BIFANG_PR_CLI: pullRequests ? prCli : '', BIFANG_TEST_PR_DIRECTORY: prDirectory },
+      cwd, env: { ...process.env, BIFANG_PR_CLI: pullRequests ? prCli : '', BIFANG_TEST_PR_DIRECTORY: prDirectory, ...extraEnv, ...envOverrides },
       encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
     });
   }
@@ -32,12 +32,16 @@ function fixture(t, { pullRequests = false } = {}) {
     return result.stdout.trim();
   }
   const cliAt = (directory, operation, ...args) => {
-    const command = operation === 'record' ? [operation, args.shift()] : [operation];
+    const command = ['record', 'branch'].includes(operation) ? [operation, args.shift()] : [operation];
     return execute(process.execPath, [engineFile, ...engineArgs([...command, '--root', directory, ...args])]);
   };
   const cli = (...args) => cliAt(root, ...args);
   const runAt = (...args) => JSON.parse(success(cliAt(...args)));
   const run = (...args) => JSON.parse(success(cli(...args)));
+  const runWithEnv = (envOverrides, operation, ...args) => {
+    const command = ['record', 'branch'].includes(operation) ? [operation, args.shift()] : [operation];
+    return JSON.parse(success(execute(process.execPath, [engineFile, ...engineArgs([...command, '--root', root, ...args])], scratch, envOverrides)));
+  };
   const git = (...args) => success(execute('git', args, root));
   const write = (relative, contents) => {
     const file = path.join(root, relative);
@@ -64,7 +68,7 @@ function fixture(t, { pullRequests = false } = {}) {
   git('config', '--local', 'commit.gpgsign', 'false');
   git('config', '--local', 'tag.gpgsign', 'false');
   git('config', '--local', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
-  return { scratch, root, cli, cliAt, run, runAt, git, add, write, request };
+  return { scratch, root, cli, cliAt, run, runAt, runWithEnv, git, add, write, request };
 }
 
 test('one Workspace baseline commits reviewed members and leaves unrelated staging intact', t => {
@@ -547,4 +551,91 @@ test('a failed release stops on a fixed branch until the correction is pushed an
   assert.equal(git('rev-parse', 'test'), fixed);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'test'), fixed);
   assert.equal(git('--git-dir', remote, 'rev-parse', released.release.tag + '^{commit}'), fixed);
+});
+
+test('Workspace push syncs remote primary before checks, auto-merges PR when permitted, switches back to main and cleans branches', t => {
+  const { scratch, root, run, runWithEnv, git, add, write } = fixture(t, { pullRequests: true });
+  add('billing_server');
+  add('audit_server');
+  const selected = ['--project', 'billing_server', '--project', 'audit_server'];
+  const baseline = run('finalize', ...selected);
+  run('finalize', ...selected, '--apply', baseline.sha256);
+  const remote = path.join(scratch, 'auto-merge.git');
+  git('init', '--bare', '--initial-branch=main', '--template=', remote);
+  git('remote', 'add', 'origin', remote);
+  run('push', ...selected);
+
+  // 另一个协作者向远端 main 推送新提交，模拟当前分支与主分支落后。
+  const peer = path.join(scratch, 'peer');
+  git('clone', '--no-local', '--template=', remote, peer);
+  git('-C', peer, 'config', 'user.name', 'Peer');
+  git('-C', peer, 'config', 'user.email', 'peer@example.invalid');
+  git('-C', peer, 'config', 'commit.gpgsign', 'false');
+
+  const startBranch = (type, summary) => {
+    const preview = run('branch', 'start', '--project', 'billing_server', '--type', type, '--summary', summary, '--date', '2026-12-08');
+    return run('branch', 'start', '--project', 'billing_server', '--type', type, '--summary', summary, '--date', '2026-12-08', '--apply', preview.sha256);
+  };
+
+  // 协作者推进远端 main 后，主工作区创建新需求分支，验证本地 main 自动对齐。
+  fs.writeFileSync(path.join(peer, 'audit_server', 'peer-1.txt'), 'Peer update 1\n');
+  git('-C', peer, 'add', '--', 'audit_server/peer-1.txt');
+  git('-C', peer, 'commit', '-m', 'chore: peer update 1');
+  git('-C', peer, 'push', 'origin', 'main');
+  const peerHead1 = git('-C', peer, 'rev-parse', 'HEAD');
+  assert.notEqual(git('rev-parse', 'main'), peerHead1);
+
+  const task1 = startBranch('feature', 'auto-merge-flow');
+  assert.equal(git('branch', '--show-current'), task1.branch);
+  assert.equal(git('rev-parse', 'main'), peerHead1);
+
+  // 业务分支开发期间，远端 main 再次推进。
+  write('billing_server/invoice.txt', 'Invoice v1\n');
+  git('add', '--', 'billing_server/invoice.txt');
+  git('commit', '-m', 'feat: add invoice');
+  const beforeSyncHead = git('rev-parse', 'HEAD');
+
+  fs.writeFileSync(path.join(peer, 'audit_server', 'peer-2.txt'), 'Peer update 2\n');
+  git('-C', peer, 'add', '--', 'audit_server/peer-2.txt');
+  git('-C', peer, 'commit', '-m', 'chore: peer update 2');
+  git('-C', peer, 'push', 'origin', 'main');
+  const peerHead2 = git('-C', peer, 'rev-parse', 'HEAD');
+
+  // 有权限自动合并时：push 先拉取主分支合并，跑单测、推分支、建 PR、自动合并、切回 main 并对齐、删除本地和远端业务分支。
+  const mergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote }, 'push', '--project', 'billing_server');
+  assert.equal(mergedPush.sync.status, 'synchronized');
+  assert.equal(mergedPush.sync.baseHead, peerHead2);
+  assert.notEqual(mergedPush.head, beforeSyncHead);
+  assert.equal(mergedPush.pullRequest.status, 'created');
+  assert.equal(mergedPush.merge.status, 'merged');
+  assert.equal(mergedPush.merge.strategy, 'merge');
+  assert.equal(mergedPush.cleanup.status, 'completed');
+  assert.equal(mergedPush.cleanup.switchedTo, 'main');
+  assert.equal(mergedPush.cleanup.primaryAligned, true);
+  assert.equal(mergedPush.cleanup.localDeleted, true);
+  assert.equal(mergedPush.cleanup.remoteDeleted, true);
+  assert.equal(git('branch', '--show-current'), 'main');
+  assert.equal(git('rev-parse', 'main'), git('--git-dir', remote, 'rev-parse', 'main'));
+  assert.equal(git('branch', '--list', task1.branch), '');
+  assert.equal(git('ls-remote', 'origin', 'refs/heads/' + task1.branch), '');
+  assert.ok(fs.existsSync(path.join(root, 'billing_server/invoice.txt')));
+  assert.ok(fs.existsSync(path.join(root, 'audit_server/peer-2.txt')));
+
+  // 无合并权限时：略过自动合并，切回 main，删除本地业务分支，保留远端业务分支支撑 open PR。
+  const task2 = startBranch('fixed', 'no-merge-perm');
+  write('billing_server/fix.txt', 'Fix v1\n');
+  git('add', '--', 'billing_server/fix.txt');
+  git('commit', '-m', 'fix: handle edge case');
+  const unmergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote, BIFANG_TEST_PR_MERGE_DENIED: '1' },
+    'push', '--project', 'billing_server');
+  assert.equal(unmergedPush.sync.status, 'up-to-date');
+  assert.equal(unmergedPush.pullRequest.status, 'created');
+  assert.equal(unmergedPush.merge.status, 'skipped');
+  assert.equal(unmergedPush.cleanup.status, 'completed');
+  assert.equal(unmergedPush.cleanup.switchedTo, 'main');
+  assert.equal(unmergedPush.cleanup.localDeleted, true);
+  assert.equal(unmergedPush.cleanup.remoteDeleted, false);
+  assert.equal(git('branch', '--show-current'), 'main');
+  assert.equal(git('branch', '--list', task2.branch), '');
+  assert.equal(git('--git-dir', remote, 'rev-parse', task2.branch), unmergedPush.head);
 });
