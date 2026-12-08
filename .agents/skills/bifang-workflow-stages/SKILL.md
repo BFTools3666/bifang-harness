@@ -17,7 +17,9 @@ description: 为毕方 Harness 源码或下游项目选择 dev、test、beta、r
 
 启动进程、测试命令、发布与打包共用 `BIFANG_STAGE`。源码检查通过后，所选 `test`、`beta` 或 `release` 分支及本次标签在本地与远端均指向这次检查通过的远端主分支提交。
 
-生产数据库迁移按项目既有规则和本次生产执行授权判断。在调用项目的生产入口前，以 `migration check` 核对适用门禁的出处、备份与演练证据以及本次授权。源码发布和制品 E2E 的结果按各自执行范围记录。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移) · [检查请求格式](references/database-migration-check.md)
+应用更新使用 `app-update check` 复核证据、强制条件的规则出处与正式发布授权。 [应用更新与整包升级](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#应用更新与整包升级) · [更新检查请求格式](references/app-update-check.md)
+
+数据库迁移使用 `migration check` 分开记录只读目标核对、备份、隔离演练、生产执行授权和切换证据。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移) · [检查请求格式](references/database-migration-check.md)
 
 凡受管阶段命令需要编译 Rust，先通过 `rust.core` 的共用 Cargo 配置门禁：严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置及所有宿主配置选项，按脚本指定的 Cargo 清单和执行目录核对共享输出路径，禁止任何辅助脚本、项目 `.cargo/config(.toml)`、环境变量或命令行 `--target-dir` 私自修改构建目录。需要隔离源码或产物暂存目录时，启动编译子进程前先完整继承宿主配置。宿主全局配置缺失或解析结果冲突时立即停止。
 

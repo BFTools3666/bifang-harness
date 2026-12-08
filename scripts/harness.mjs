@@ -27,6 +27,7 @@ import { writeWorkspaceRecord } from './workspace-records.mjs';
 import { inspectWorkspaceBackend, syncWorkspaceBackend } from './workspace-backend.mjs';
 import { renderSelfUpdateReport, runSelfUpdate } from './self-update.mjs';
 import { inspectDatabaseMigration } from './database-migration.mjs';
+import { inspectAppUpdate } from './app-update.mjs';
 import { loadTaskGuides, validateTaskGuides } from './task-guides.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -56,6 +57,7 @@ const commands = {
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
   verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
   migration: { ...project, request: string },
+  'app-update': { ...project, request: string },
   test: workspaceScope,
   push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string,
     preview: { type: 'boolean' }, apply: string },
@@ -95,6 +97,7 @@ const help = `用法
   node scripts/harness.mjs create --root <独立项目根> --request <项目 JSON> --select <能力 ID> ... [--apply]
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
   node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据 JSON 文件>
+  node scripts/harness.mjs app-update check --root <规则所在仓库根> --request <证据 JSON 文件>
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
   node scripts/harness.mjs push --root <项目根> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview | --apply <摘要>]
@@ -267,10 +270,11 @@ async function run([command, ...args]) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
-  const stage = ['form', 'record', 'branch', 'migration'].includes(command) ? args.shift() : undefined;
+  const stage = ['form', 'record', 'branch', 'migration', 'app-update'].includes(command) ? args.shift() : undefined;
   if (command === 'branch' && !['start', 'sync', 'clean'].includes(stage)) throw new Error('branch 请选择 start、sync 或 clean');
   if (command === 'form' && !formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
   if (command === 'migration' && stage !== 'check') throw new Error('migration 使用只读入口 migration check');
+  if (command === 'app-update' && stage !== 'check') throw new Error('app-update 使用只读入口 app-update check');
   const branchOptions = { sync: branchSource, clean: { ...workspaceScope, remote: string, apply: string } };
   const { values } = parseArgs({
     args,
@@ -282,6 +286,7 @@ async function run([command, ...args]) {
     throw new Error('--packs-dir 与 --cache-dir 请选择一种');
   }
   if (command === 'migration') return json(inspectDatabaseMigration(values.root, values.request));
+  if (command === 'app-update') return json(inspectAppUpdate(values.root, values.request));
   if (command === 'form' && (values.commit !== undefined || values.stage !== undefined)) {
     if (stage !== 'package' || values.commit === undefined || values.stage !== 'release' ||
         values.phase || values.select || values.selection || values['workspace-members']) {

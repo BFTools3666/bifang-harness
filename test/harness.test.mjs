@@ -896,7 +896,8 @@ test('Git, version and release load from independent directories without an adap
   const release = harness('load', '--packs-dir', root, '--select', 'release.workflow').steps.at(-1);
   assert.equal(release.id, 'release.workflow');
   assert.deepEqual(release.resources.map(item => item.url).sort(),
-    ['scripts/release-forms.mjs', 'scripts/release-notes.mjs', 'scripts/release-records.mjs', 'scripts/release-workflow.mjs']);
+    ['https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#应用更新与整包升级',
+      'scripts/release-forms.mjs', 'scripts/release-notes.mjs', 'scripts/release-records.mjs', 'scripts/release-workflow.mjs']);
   for (const id of ['workflow.version', 'cli.adapter', 'cli.package', 'mcp.adapter']) {
     const excluded = invoke(engine, ['plan', '--packs-dir', root, '--select', id]);
     assert.notEqual(excluded.status, 0);

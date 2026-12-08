@@ -1,0 +1,10 @@
+[
+  {
+    "file": "references/app-update-check.md",
+    "triggers": ["应用更新", "整包升级", "强制升级", "强更", "安装包签名", "OTA", "客户端更新", "首次上传", "上传目录", "app-update"]
+  },
+  {
+    "file": "references/database-migration-check.md",
+    "triggers": ["数据库迁移", "生产切换", "迁移台账", "database migration"]
+  }
+]
