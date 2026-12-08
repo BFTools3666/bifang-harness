@@ -64,6 +64,7 @@ test('older NSH packaging routes fall back to the host gate and keep artifact st
   const helper = write('host-gate.mjs', gate);
   const hook = write('ship.mjs', 'export function collectArtifacts({buildOutput}) { return [buildOutput + "/app.zip"]; }');
   write('nsh_app/nsh.json', '{}');
+  write('.harness/creation.json', JSON.stringify({ project: { nameEn: 'Demo' } }));
   const manifestPath = write('nsh_app/Cargo.toml');
   const runner = write('build.mjs', `import assert from 'node:assert/strict';
     import fs from 'node:fs';

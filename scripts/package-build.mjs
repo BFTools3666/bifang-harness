@@ -2,10 +2,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { artifactStamp, collectBuild, collectionDirectory } from './build-artifacts.mjs';
+import { artifactStamp, collectBuild, collectionDirectory, installerName } from './build-artifacts.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
 import { cargoBuildResource, spawnStage } from './stage-runner.mjs';
-import { ordinaryPath, relativeInside, sha256 } from './lifecycle-io.mjs';
+import { ordinaryPath, projectStatePath, relativeInside, sha256 } from './lifecycle-io.mjs';
 import { parentWorkspace } from './workspace-layout.mjs';
 
 export async function loadArtifactCollector(catalog, capability, action = 'ship') {
@@ -37,6 +37,22 @@ export function workspaceBuildInputs(root, route) {
   });
 }
 
+// The app's English name comes from the Workspace manifest, or from the creation record of a standalone project.
+export function applicationNameEn(root) {
+  const workspace = parentWorkspace(root);
+  if (workspace) {
+    if (workspace.manifest.nameEn === undefined) {
+      throw new Error('桌面安装包命名需要应用英文名，请在 Workspace 根 workspace.json 顶层登记 nameEn');
+    }
+    return workspace.manifest.nameEn;
+  }
+  const record = projectStatePath(root, 'creation.json');
+  const nameEn = fs.lstatSync(record, { throwIfNoEntry: false })?.isFile()
+    ? JSON.parse(fs.readFileSync(record, 'utf8')).project?.nameEn : undefined;
+  if (nameEn === undefined) throw new Error('桌面安装包命名需要应用英文名，独立项目的 creation.json 缺少 project.nameEn');
+  return nameEn;
+}
+
 function sourcePaths(paths, route) {
   if (!Array.isArray(paths) || paths.some(file => typeof file !== 'string' || !file.trim())) {
     throw new Error(route.capability + ' 返回了无效的制品路径');
@@ -53,6 +69,10 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
   if (verifyArtifacts !== undefined && typeof verifyArtifacts !== 'function') {
     throw new Error(capability + ' 的 verifyArtifacts 应为函数');
   }
+  // Desktop targets are built on their native host; validate the installer name before spending a build on it.
+  const installer = ['macos', 'windows'].includes(target)
+    ? { nameEn: applicationNameEn(root), version, arch: process.arch } : undefined;
+  if (installer) installerName({ ...installer, target });
   const artifact = route.artifact ?? route.output;
   const declared = sourcePaths(route.artifacts ?? (artifact === undefined ? [] : [artifact]), route);
   const before = new Map(declared.map(file => [file, artifactStamp(file)]));
@@ -125,7 +145,7 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
     const directory = collectionDirectory(root, capability, target, stage, identity.sourceHead ?? version ?? 'working-tree', destination);
     if (directory !== route.collectionDirectory) throw new Error('制品归档目录已改变，请重新预览');
     const { artifactPurpose, releaseCandidate, signingStatus } = route;
-    const delivery = await collectBuild({ directory, sources, async verify(artifacts) {
+    const delivery = await collectBuild({ directory, sources, installer, async verify(artifacts) {
       const verification = await verify(artifacts);
       const evidence = verifyArtifacts && await verifyArtifacts({ root, route, identity, artifacts });
       return { ...verification, ...(evidence ? { artifacts: evidence } : {}) };

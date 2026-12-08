@@ -674,8 +674,8 @@ node scripts/harness.mjs build --local rust-server.local-build --root /path/to/w
 
 Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目录位于项目根。每次成功构建分别保存到 `release/artifacts/<成员>/<阶段>/<版本>/<能力>/<目标>/build-<唯一标识>/`。例如，连续两次为同一版本构建 Web 站点，会得到两个独立目录。
 
-- `files/` 保存该轮交付的完整文件或目录，保留原生制品名称。
-- `manifest.json` 记录发布身份、验证结果，以及每项制品的原始路径、归档相对路径、类型、字节数与 SHA-256。单文件采用文件摘要，目录采用包含文件内容和相对路径的树摘要。
+- `files/` 保存该轮交付的完整文件或目录。macOS 的 `.dmg` 与 Windows 的 `.exe` 安装包一律命名为 `{应用英文名}_v{版本}_{arch} for {操作系统}.{dmg|exe}`，例如 `DDRank_v1.2.3_arm64 for macOS.dmg`、`DDRank_v1.2.3_x64 for Windows.exe`。应用英文名取 Workspace 根 `workspace.json` 顶层的 `nameEn`，独立项目取 `creation.json` 的 `project.nameEn`；`arch` 为构建宿主的 `arm64` 或 `x64`。规则由 Harness 收集时统一执行，能力包不能改写或跳过。缺少英文名、版本或架构不受支持时，构建在执行前停止；同一批次出现同名安装包时停止。其他制品保留原生名称。
+- `manifest.json` 记录发布身份、验证结果，以及每项制品的原始路径、改名前的原生文件名（`sourceName`）、归档相对路径、类型、字节数与 SHA-256。单文件采用文件摘要，目录采用包含文件内容和相对路径的树摘要。
 
 `build --apply` 在构建成功后收集制品。发布打包时，Harness 对副本执行已选制品 E2E。命令成功时返回 `artifacts`（最终制品的绝对路径数组）和 `manifest`（清单路径）。交付时使用这两个字段定位本轮结果。
 

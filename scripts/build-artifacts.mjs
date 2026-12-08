@@ -17,6 +17,30 @@ export function collectionDirectory(root, capability, target, stage, version, de
   return ordinaryPath(scope, path.join('release', 'artifacts', ...parts));
 }
 
+// Desktop installers always follow `{nameEn}_v{version}_{arch} for {OS}.{ext}`; packs cannot opt out.
+const installerKinds = { macos: { extension: '.dmg', system: 'macOS' }, windows: { extension: '.exe', system: 'Windows' } };
+const installerArchitectures = { arm64: 'arm64', x64: 'x64' };
+
+export function installerKind(target, file) {
+  const kind = installerKinds[target];
+  return kind && path.extname(file).toLowerCase() === kind.extension ? kind : undefined;
+}
+
+export function installerName({ nameEn, version, target, arch }) {
+  const kind = installerKinds[target];
+  if (!kind) throw new Error('安装包命名不支持目标：' + target);
+  if (typeof nameEn !== 'string' || !nameEn || nameEn !== nameEn.trim() || /[\\/:*?"<>|\u0000-\u001f\u007f]/u.test(nameEn) ||
+      /\p{Script=Han}/u.test(nameEn) || !/\p{Script=Latin}/u.test(nameEn) || nameEn.endsWith('.')) {
+    throw new Error('应用英文名无效，无法命名安装包：' + JSON.stringify(nameEn));
+  }
+  if (typeof version !== 'string' || !/^\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.+-]+)?$/u.test(version)) {
+    throw new Error('安装包命名需要产品版本，当前为：' + JSON.stringify(version));
+  }
+  const architecture = installerArchitectures[arch];
+  if (!architecture) throw new Error('安装包命名不支持架构：' + arch);
+  return `${nameEn}_v${version}_${architecture} for ${kind.system}${kind.extension}`;
+}
+
 function entries(root, visit) {
   function walk(file, relative) {
     const stat = fs.lstatSync(file, { bigint: true });
@@ -82,11 +106,12 @@ function copyArtifact(source, destination) {
   }
 }
 
-export async function collectBuild({ directory, sources, identity, verify }) {
+export async function collectBuild({ directory, sources, identity, verify, installer }) {
   if (!Array.isArray(sources) || !sources.length || sources.some(file => typeof file !== 'string' || !path.isAbsolute(file))) {
     throw new Error('构建必须报告本次生成的制品绝对路径');
   }
-  const names = sources.map(file => path.basename(file));
+  const names = sources.map(file => installerKind(identity.target, file)
+    ? installerName({ ...installer, target: identity.target }) : path.basename(file));
   if (new Set(names.map(name => name.toLowerCase())).size !== names.length) throw new Error('构建报告了同名制品');
   fs.mkdirSync(directory, { recursive: true });
   const pending = fs.mkdtempSync(path.join(directory, '.pending-'));
@@ -106,7 +131,8 @@ export async function collectBuild({ directory, sources, identity, verify }) {
       const copy = path.join(files, name);
       copyArtifact(source, copy);
       copies.push(copy);
-      records.push({ source, path: 'files/' + name, ...description });
+      records.push({ source, path: 'files/' + name, ...(name === path.basename(source) ? {} : { sourceName: path.basename(source) }),
+        ...description });
     }
     async function checkCopies() {
       for (const [index, copy] of copies.entries()) {

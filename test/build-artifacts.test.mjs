@@ -4,8 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { artifactStamp, collectBuild, collectionDirectory } from '../scripts/build-artifacts.mjs';
-import { buildPackage } from '../scripts/package-build.mjs';
+import { artifactStamp, collectBuild, collectionDirectory, installerName } from '../scripts/build-artifacts.mjs';
+import { applicationNameEn, buildPackage } from '../scripts/package-build.mjs';
 
 const identity = { project: 'store', tag: 'store/v1.0.0', stage: 'release', version: '1.0.0' };
 const passed = { e2e: { status: 'passed' } };
@@ -192,4 +192,59 @@ test('executes a route with private output and rejects stale declared products f
   write('stale.txt', 'old');
   await assert.rejects(run(fixedHook, { args: ['-e', ''], artifact: 'stale.txt' }), /未更新/u);
   assert.equal(fs.readdirSync(route.collectionDirectory).length, 1);
+});
+
+test('desktop installers always take the fixed name and other artifacts keep theirs', async t => {
+  const { directory, write } = fixture(t);
+  assert.equal(installerName({ nameEn: 'DDRank', version: '1.2.3', target: 'macos', arch: 'arm64' }),
+    'DDRank_v1.2.3_arm64 for macOS.dmg');
+  assert.equal(installerName({ nameEn: 'Bifang Test Project', version: '1.2.3', target: 'windows', arch: 'x64' }),
+    'Bifang Test Project_v1.2.3_x64 for Windows.exe');
+  for (const invalid of [{ nameEn: '毕方' }, { nameEn: 'A/B' }, { nameEn: undefined }, { version: undefined },
+    { version: 'working-tree' }, { arch: 'ia32' }, { target: 'linux' }]) {
+    assert.throws(() => installerName({ nameEn: 'DDRank', version: '1.2.3', target: 'macos', arch: 'arm64', ...invalid }));
+  }
+  const installer = { nameEn: 'DDRank', version: '1.2.3', arch: 'x64' };
+  const target = { ...identity, target: 'windows' };
+  const setup = write('out/DDRank_1.2.3_x64-setup.exe', 'setup');
+  const portable = write('out/DDRank.zip', 'zip');
+  const result = await collectBuild({ directory, identity: target, installer, sources: [setup, portable], verify: () => passed });
+  assert.deepEqual(result.artifacts.map(file => path.basename(file)), ['DDRank_v1.2.3_x64 for Windows.exe', 'DDRank.zip']);
+  assert.equal(manifest(result).artifacts[0].sourceName, 'DDRank_1.2.3_x64-setup.exe');
+  assert.equal(manifest(result).artifacts[1].sourceName, undefined);
+  const second = write('out/other-setup.EXE', 'other');
+  await assert.rejects(collectBuild({ directory, identity: target, installer, sources: [setup, second], verify: () => passed }),
+    /同名制品/u);
+  await assert.rejects(collectBuild({ directory, identity: target, installer: { ...installer, nameEn: undefined },
+    sources: [setup], verify: () => passed }), /应用英文名无效/u);
+});
+
+test('the application English name comes from the Workspace manifest or the standalone creation record', t => {
+  const { root, write } = fixture(t);
+  const member = path.join(root, 'store-gui');
+  fs.mkdirSync(member);
+  assert.throws(() => applicationNameEn(member), /project\.nameEn/u);
+  write('store-gui/.harness/creation.json', JSON.stringify({ project: { nameEn: 'Store' } }));
+  assert.equal(applicationNameEn(member), 'Store');
+  write('.harness/run-workspace.mjs', '');
+  const workspace = { schemaVersion: 1, name: 'Store', projects: [
+    { id: 'store_gui', directory: 'store-gui', name: 'Store GUI', purpose: 'Orders', technologies: ['Rust'], development: [] },
+  ] };
+  write('workspace.json', JSON.stringify(workspace));
+  fs.rmSync(path.join(member, '.harness'), { recursive: true });
+  assert.throws(() => applicationNameEn(member), /workspace\.json 顶层登记 nameEn/u);
+  write('workspace.json', JSON.stringify({ ...workspace, nameEn: 'Store App' }));
+  assert.equal(applicationNameEn(member), 'Store App');
+});
+
+test('a desktop build without an English name stops before running the build command', async t => {
+  const { root, write } = fixture(t);
+  const marker = path.join(root, 'ran');
+  const capability = 'fixture.package';
+  const catalog = { capabilities: new Map([[capability, { hooks: { ship: write('hook.mjs', 'export {};') } }]]) };
+  const route = { cwd: root, command: process.execPath, args: ['-e', `require("fs").writeFileSync(${JSON.stringify(marker)}, "")`],
+    capability, target: 'macos', artifact: 'app.dmg', collectionDirectory: collectionDirectory(root, capability, 'macos', 'release', '1.0.0') };
+  await assert.rejects(buildPackage({ catalog, root, route, identity: { stage: 'release', version: '1.0.0' }, verify: () => passed }),
+    /应用英文名/u);
+  assert.equal(fs.existsSync(marker), false);
 });
