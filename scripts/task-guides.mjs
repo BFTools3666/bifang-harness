@@ -48,6 +48,7 @@ export function validateTaskGuides(catalog) {
 export function loadTaskGuides(catalog, plan, task, project, installed) {
   const query = normalize(task);
   const packs = new Set(plan.selected.map(id => catalog.capabilities.get(id).pack));
+  for (const step of plan.steps) packs.add(step.pack);
   const files = new Set(installed?.files.map(record => record.path));
   const guides = [];
   for (const capability of catalog.capabilities.values()) {

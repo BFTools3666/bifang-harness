@@ -76,6 +76,10 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
   const artifact = route.artifact ?? route.output;
   const declared = sourcePaths(route.artifacts ?? (artifact === undefined ? [] : [artifact]), route);
   const before = new Map(declared.map(file => [file, artifactStamp(file)]));
+  function assertFresh(file) {
+    const previous = before.get(file);
+    if (previous != null && previous === artifactStamp(file)) throw new Error('构建未更新已存在的制品：' + file);
+  }
   if (snapshot && [...before.values()].some(stamp => stamp !== null)) {
     throw new Error('选定提交包含固定路径的已有产物，请使用本次独立输出目录：' + capability);
   }
@@ -129,6 +133,7 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
     if (result.error || result.status !== 0) {
       throw new Error('能力包打包失败：' + (result.error?.message ?? (result.stderr || result.stdout || '').slice(-6000)));
     }
+    if (collect && route.collectsDeclaredArtifact) declared.forEach(assertFresh);
     const { stdout, stderr } = result;
     const sources = collect ? sourcePaths(await collect({ route, stdout, stderr, buildOutput }), route) : declared;
     const buildRoots = [snapshot, scratch];
@@ -138,9 +143,7 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
       if (snapshot && !buildRoots.some(directory => relativeInside(directory, actual))) {
         throw new Error('本次制品位于构建源码和临时输出目录之外：' + file);
       }
-      if (before.has(file) && before.get(file) !== null && before.get(file) === artifactStamp(file)) {
-        throw new Error('构建未更新已存在的制品：' + file);
-      }
+      assertFresh(file);
     }
     const directory = collectionDirectory(root, capability, target, stage, identity.sourceHead ?? version ?? 'working-tree', destination);
     if (directory !== route.collectionDirectory) throw new Error('制品归档目录已改变，请重新预览');

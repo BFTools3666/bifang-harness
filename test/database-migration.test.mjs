@@ -44,6 +44,7 @@ function fixture(t) {
     '根据实际 SQL 验证目标版本与演练版本的兼容性。',
     '已有云端隔离副本时无需仅使用本机数据库。',
     '本项目要求在本机隔离副本上演练。',
+    '重复运行迁移器，确认台账不会重复写入。',
   ];
   fs.writeFileSync(path.join(root, file), lines.join('\r\n') + '\r\n');
   const rule = line => ({ file, line, text: lines[line - 1] });
@@ -202,13 +203,120 @@ test('migration check retains completed rehearsal evidence when the cited backup
     [{ condition: 'backup', source: rules.backup }]);
 });
 
+function productionEvidence() {
+  const migrator = 'deployed service @ build 24';
+  const mode = 'startup migration';
+  const identity = { instance: target.instance, migration: target.migration };
+  const scope = ['service:accounts', 'database:accounts'];
+  const pass = reference => ({ status: 'pass', reference });
+  const { historyRequired, ...targetIdentity } = target;
+  return {
+    schemaVersion: 2,
+    inspection: { ...targetIdentity, migrator, mode, reference: 'inspection-37',
+      configuration: 'runtime-config-37', schema: 'schema-digest-37', paths: 'path-diff-37',
+      ledger: { status: 'matched', reference: 'ledger-digest-37' } },
+    candidates: [
+      { ...cloud, rehearsal: { ...rehearsal, migrator, mode, cases: {
+        historical: pass('restore-and-migrate-37'),
+        repeat: pass('second-start-37'),
+        interruptedRetry: pass('resumed-start-37'),
+      } } },
+      { ...cloud, id: 'empty-copy', instance: 'staging/empty', rehearsal: {
+        ...rehearsal, migrator, mode, history: undefined, cases: { empty: pass('empty-start-37') },
+      } },
+    ],
+    cutover: { ...identity, scope, order: ['migrate with current build', 'switch traffic'],
+      applicationRollback: 'incompatible', recovery: 'recovery-plan-37', restoreWrites: 'replay-plan-37' },
+    authorization: { ...authorization, scope },
+    postCutover: { ...identity, scope, migrator, mode, status: 'pass', reference: 'deploy-log-37',
+      before: 'schema-and-deployed-build-36', after: 'schema-and-deployed-build-37',
+      assertions: ['ledger does not contain duplicates', 'new binary can read and write accounts'] },
+  };
+}
+
+test('production migration check combines scoped rehearsal evidence and tracks cutover separately', t => {
+  const { check } = fixture(t);
+  const evidence = productionEvidence();
+  const before = check({ ...evidence, postCutover: undefined });
+  assert.equal(before.production.status, 'ready');
+  assert.equal(before.inspection.status, 'verified');
+  assert.equal(before.rehearsal.status, 'verified');
+  assert.equal(before.rehearsal.cases.empty.candidate, 'empty-copy');
+  assert.equal(before.rehearsal.cases.historical.candidate, cloud.id);
+  assert.equal(before.postCutover.status, 'pending');
+  const after = check(evidence);
+  assert.equal(after.postCutover.status, 'verified');
+  assert.equal(after.postCutover.stage, 'after-production');
+  assert.equal(check({ ...evidence, postCutover: { ...evidence.postCutover, status: 'fail' } }).postCutover.status, 'failed');
+  const outOfScope = { ...evidence.postCutover, scope: [...evidence.postCutover.scope, 'gateway:another-route'] };
+  assert.equal(check({ ...evidence, postCutover: outOfScope }).postCutover.status, 'failed');
+});
+
+test('production migration check rejects replacement migrators and a cutover outside the authorization scope', t => {
+  const { check } = fixture(t);
+  const evidence = productionEvidence();
+  evidence.candidates[0].rehearsal.mode = 'raw SQL pasted into console';
+  evidence.cutover.scope = [...evidence.cutover.scope, 'gateway:another-route'];
+  const result = check(evidence);
+  assert.equal(result.rehearsal.status, 'pending');
+  assert.equal(result.rehearsal.cases.historical.status, 'pending');
+  assert.match(result.rehearsal.candidates[0].issues.join('\n'), /相同的迁移器和迁移模式/u);
+  assert.equal(result.authorization.status, 'missing');
+  assert.equal(result.production.status, 'hold');
+  assert.deepEqual(result.production.blocking.map(blocker => [blocker.condition, blocker.stage]),
+    [['rehearsal', 'before-production'], ['authorization', 'before-production']]);
+  assert.equal(result.postCutover.status, 'pending');
+});
+
+test('production migration check requires exact scoped provenance for historical differences', t => {
+  const { check } = fixture(t);
+  const evidence = productionEvidence();
+  const { inspection } = evidence;
+  const differences = [{
+    instance: target.instance,
+    recorded: { id: '19', name: 'old.sql', digest: 'digest-of-original-bytes' },
+    expected: { id: '19', name: 'current.sql', digest: 'digest-of-checked-in-file' },
+    reference: 'release-v1-migration-bytes',
+  }];
+  inspection.ledger = { ...inspection.ledger, status: 'known-difference', detail: 'verified original release', differences };
+  assert.equal(check(evidence).production.status, 'ready');
+  differences[0].instance = cloud.instance;
+  assert.equal(check(evidence).inspection.status, 'pending');
+  inspection.ledger.status = 'partially-applied';
+  const result = check(evidence);
+  assert.equal(result.inspection.status, 'failed');
+  assert.equal(result.production.status, 'hold');
+  assert.equal(result.production.blocking[0].condition, 'inspection');
+});
+
+test('a historical database without a ledger passes through the historical rehearsal, while an empty ledger conflicts', t => {
+  const { check } = fixture(t);
+  const evidence = productionEvidence();
+  evidence.inspection.ledger = { status: 'not-applicable', reference: 'schema-snapshot-12', detail: 'AutoMigrate without a ledger' };
+  assert.equal(check(evidence).inspection.status, 'verified');
+  evidence.inspection.ledger.status = 'empty';
+  assert.equal(check(evidence).inspection.status, 'failed');
+});
+
+test('production migration check enforces a cited rehearsal scenario after recording a skip', t => {
+  const { check, rule, rules } = fixture(t);
+  const evidence = productionEvidence();
+  const cases = evidence.candidates[0].rehearsal.cases;
+  cases.repeat = { status: 'authorized-skip', reference: 'approved skip CHG-294', detail: 'repeated execution covered by earlier rehearsal' };
+  assert.equal(check(evidence).rehearsal.cases.repeat.status, 'authorized-skip');
+  const covered = check({ ...evidence, rules: { ...rules, rehearsalCases: { repeat: rule(10) } } });
+  assert.equal(covered.production.status, 'hold');
+  assert.deepEqual(covered.production.blocking[0], { condition: 'rehearsal.repeat', source: rule(10),
+    stage: 'before-production', minimum: '按条款验证演练场景 repeat' });
+});
+
 test('a created Workspace member and its loaded tester role reach the managed migration SOP', t => {
   const scratch = temporary(t);
   const root = path.join(scratch, 'Migration Workspace');
   const request = path.join(scratch, 'create.json');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'migration_fixture', nameZh: '迁移流程', nameEn: 'Migration Fixture', owner: 'Tester',
-    adapterPlatforms: { 'react-web': ['web'] }, ...createLogoFixture(scratch),
+    adapterPlatforms: { 'go-server': ['server'], 'react-web': ['web'] }, ...createLogoFixture(scratch),
   }));
   function harness(...args) {
     const result = spawnSync(process.execPath, [engine, ...engineArgs(args)],
@@ -216,10 +324,10 @@ test('a created Workspace member and its loaded tester role reach the managed mi
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   }
-  const created = harness('create', '--root', root, '--workspace-members', '--select', 'react-web.adapter',
+  const created = harness('create', '--root', root, '--workspace-members', '--select', 'react-web.adapter', '--select', 'go-server.adapter',
     '--request', request, '--apply');
   assert.equal(created.status, 'created');
-  const [{ id, directory }] = created.projects;
+  const { id, directory } = created.projects.find(project => project.id === 'migration_fixture_web');
   const member = path.join(root, directory);
   const managed = path.join(projectStateDirectory(member), 'bifang');
   const sop = path.join(managed, 'WORKFLOWS.md');
@@ -234,8 +342,8 @@ test('a created Workspace member and its loaded tester role reach the managed mi
   const promptFile = path.join(member, 'docs/AGENT_POLICY.md');
   const prompt = fs.readFileSync(promptFile, 'utf8');
   assert.match(prompt, /\[Workspace 入口\]\(\.\.\/\.\.\/AGENTS\.md\)/u);
-  assert.match(prompt, /引用工程中适用的强制门禁/u);
-  assert.match(prompt, /可替换方案/u);
+  assert.match(prompt, /load --root <项目根> --role <角色> --task <业务描述>/u);
+  assert.match(workflow, /具体地点、工具或精确版本只有在规则明确指定或技术上确有必要时才成为门禁/u);
   const promptLink = /\[数据库迁移\]\(([^)#]+)#数据库迁移\)/u.exec(prompt);
   assert.ok(promptLink);
   assert.equal(path.resolve(path.dirname(promptFile), promptLink[1]), sop);
@@ -249,4 +357,11 @@ test('a created Workspace member and its loaded tester role reach the managed mi
   const link = /\[数据库迁移 SOP\]\(([^)#]+)#数据库迁移\)/u.exec(tester);
   assert.ok(link);
   assert.equal(path.resolve(path.dirname(testerFile), link[1]), sop);
+
+  const server = created.projects.find(project => project.id === 'migration_fixture_server');
+  const migration = harness('load', '--root', root, '--project', server.id, '--role', 'tester', '--task', '数据库迁移和生产切换');
+  const guidance = migration.taskGuides.find(guide => guide.capability === 'go-server.persistence');
+  const serverState = projectStateDirectory(path.join(root, server.directory));
+  assert.equal(guidance.file, path.join(serverState, 'bifang/skills/go-implement-persistence/references/migration.md'));
+  assert.match(guidance.content, /database\.auto_migrate/u);
 });

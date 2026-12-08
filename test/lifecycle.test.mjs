@@ -356,7 +356,7 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   assert.deepEqual(preview.initializers, ['tauri.rust-core', 'tauri.adapter']);
   assert.deepEqual(preview.selection, [...plugins, 'tauri.list-view', 'ui.visual-design']);
   for (const capability of ['git.release', 'ui.foundation', 'ui.visual-design', 'rust.best-practices',
-    'rust.core', 'rust.dependency-review', 'react.foundation']) {
+    'rust.core', 'rust.dependency-review', 'react.foundation', 'tauri.app-update']) {
     assert.ok(preview.retainedSkills.includes(capability));
   }
   assert.ok(!preview.retainedSkills.includes('rust.migration'));
@@ -378,6 +378,8 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   }
   assert.match(cargoManifest, /^rust-version = "1\.100\.0"$/mu);
   assert.match(cargoManifest, /^tauri = "~2\.13\.0"$/mu);
+  assert.doesNotMatch(cargoManifest, /tauri-plugin-updater/u);
+  assert.equal(tauriConfig.plugins?.updater, undefined);
   assert.match(cargoManifest, /^tauri-plugin-dialog = \{ version = "2\.9\.0", default-features = false, features = \["xdg-portal"\] \}$/mu);
   assert.equal(frontendManifest.dependencies['@tauri-apps/api'], '>=2.13.0 <2.14.0');
   assert.equal(frontendManifest.devDependencies['@tauri-apps/cli'], '>=2.13.0 <2.14.0');
@@ -390,6 +392,8 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/desktop-add-gui-adapter/assets/workspace')));
   const index = fs.readFileSync(path.join(root, managed, 'SKILLS.md'), 'utf8');
   assert.match(index, /`tauri\.list-view`[^\n]+skills\/desktop-implement-list-view\/SKILL\.md/u);
+  assert.match(index, /`tauri\.app-update`[^\n]+skills\/bifang-tauri-app-update\/SKILL\.md/u);
+  assert.ok(fs.existsSync(path.join(root, managed, 'skills/bifang-tauri-app-update/references/task-guides.json')));
   const tauriSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-gui-adapter/SKILL.md'), 'utf8');
   assert.match(tauriSkill, /\]\(\.\.\/bifang-react-foundation\/SKILL\.md\)/u);
   assert.match(tauriSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
@@ -417,6 +421,18 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   const { root, scratch, createArgs } = fixture(t, 'sample_nsh',
     'nsh.desktop', 'nsh.single-instance', 'nsh.deep-link', 'nsh.package', 'nsh.file-operations');
   const packs = standalonePacks(scratch, 'nsh', 'rust');
+  const nshPack = path.join(packs[1], 'bifang-skills-for-nsh');
+  const manifest = path.join(nshPack, 'pack.json');
+  const currentManifest = fs.readFileSync(manifest, 'utf8');
+  const oldManifest = JSON.parse(currentManifest);
+  oldManifest.capabilities = oldManifest.capabilities.filter(item => item.id !== 'nsh.app-update');
+  const oldAdapter = oldManifest.capabilities.find(item => item.id === 'nsh.adapter');
+  oldAdapter.includes = oldAdapter.includes.filter(id => id !== 'nsh.app-update');
+  fs.writeFileSync(manifest, JSON.stringify(oldManifest));
+  const appUpdateSkill = 'skills/bifang-nsh-app-update';
+  const packSkill = path.join(nshPack, '.agents', appUpdateSkill);
+  const skillBackup = path.join(scratch, 'backup-nsh-app-update');
+  fs.renameSync(packSkill, skillBackup);
   const created = engine(root, 'create', ...packs, ...createArgs, '--apply');
   assert.equal(created.status, 'created');
   assert.deepEqual(created.initialized.map(item => item.capability), ['nsh.rust-core', 'nsh.adapter']);
@@ -430,12 +446,16 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   const nshSkill = fs.readFileSync(path.join(root, managed, 'skills/desktop-add-nsh-adapter/SKILL.md'), 'utf8');
   assert.match(nshSkill, /\]\(\.\.\/bifang-rust-core\/SKILL\.md\)/u);
   assert.ok(!fs.existsSync(path.join(root, managed, 'skills/bifang-react-foundation')));
+  assert.ok(!fs.existsSync(path.join(root, managed, appUpdateSkill)));
+  fs.writeFileSync(manifest, currentManifest);
+  fs.renameSync(skillBackup, packSkill);
   let product = path.join(root, 'Cargo.toml');
   const original = fs.readFileSync(product);
   failed(root, 'upgrade', /选择与现有 NSH 设置不同/u, ...packs, '--select', 'nsh.tray');
   const args = [...packs, '--select', 'nsh.core-review'];
   const upgrade = engine(root, 'upgrade', ...args);
   assert.deepEqual(upgrade.addedCapabilities, ['nsh.core-review', 'workflow.records']);
+  assert.ok(upgrade.operations.some(item => item.path === appUpdateSkill + '/SKILL.md' && item.action === 'add'));
   assert.ok(upgrade.framework.files.some(item => item.path === 'AGENTS.md' && item.after === null));
   assert.ok(upgrade.operations.some(item => item.path.endsWith('/check_core_first.mjs') && item.action === 'add'));
   assert.ok(upgrade.operations.every(item => item.action !== 'remove'));
@@ -447,6 +467,7 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   assert.ok(assertRustAgents(root).includes(localRules));
   product = path.join(member, 'Cargo.toml');
   assert.equal(applied.verification.inventorySha256, upgrade.after);
+  assert.ok(applied.verification.skills.includes('nsh.app-update'));
   assert.ok(applied.verification.skills.includes('rust.core-review'));
   assert.ok(applied.verification.adapters.some(item => item.capability === 'nsh.adapter' && item.status === 'structure-verified'));
   assert.ok(applied.verification.managedScripts.some(item => item.script === 'dev:desktop' &&
@@ -455,6 +476,9 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
     'bifang-package-nsh/references/package-form.json', 'desktop-configure-git-commits/SKILL.md']) {
     assert.ok(fs.existsSync(path.join(member, managed, 'skills', filename)), filename);
   }
+  const updateMap = fs.readFileSync(path.join(member, managed, 'SKILLS.md'), 'utf8');
+  assert.match(updateMap, /`nsh\.app-update`[^\n]+skills\/bifang-nsh-app-update\/SKILL\.md/u);
+  assert.ok(fs.existsSync(path.join(member, managed, appUpdateSkill, 'references/task-guides.json')));
   assert.equal(engine(member, 'verify', ...packs).inventorySha256, upgrade.after);
   // 迁入 framework 的共享库登记在工作区依赖表，core 门面只以 `.workspace = true` 引用。
   const migratedProduct = original.toString().replace('[workspace.dependencies]\n',

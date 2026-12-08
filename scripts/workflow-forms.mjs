@@ -377,13 +377,20 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
   assertFields(adapterOptions, adapterPacks(plan), 'adapterOptions');
   for (const [name, input] of Object.entries(adapterOptions)) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error(name + ' 适配参数应为 JSON 对象');
+    const capabilityField = adapters.find(adapter => adapter.pack === name)?.creationForm?.fields
+      ?.find(field => field.type === 'capabilities' && Object.hasOwn(input, field.id));
+    if (capabilityField) {
+      throw new Error(name + '.' + capabilityField.id + ' 是能力型字段，请把所选能力 ID 逐个用 --select 传入，并从 adapterOptions 删除该字段');
+    }
   }
-  const { requirements, logoCandidates, logoMaster, brandSupportRoot, serviceUrls } = model;
+  const { logoCandidates, logoMaster, brandSupportRoot, serviceUrls } = model;
+  // 可选字段留空与省略等价。
+  const requirements = typeof model.requirements === 'string' && !model.requirements.trim() ? undefined : model.requirements;
   if (serviceUrls !== undefined) validateServiceUrls(serviceUrls);
   const resolvedBrandSupportRoot = brandSupportRoot !== undefined
     ? textField(brandSupportRoot, 'brandSupportRoot', 4096)
     : (active.has('ui.brand-support') ? 'bifang' : undefined);
-  if (requirements !== undefined && (typeof requirements !== 'string' || !requirements.trim() ||
+  if (requirements !== undefined && (typeof requirements !== 'string' ||
       /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(requirements))) {
     throw new Error('无效的 requirements');
   }

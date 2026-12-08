@@ -39,7 +39,7 @@ Rust 共用 Core 带入 BeautifulRust 写法指引。专项审查与迁移可通
 
 ## 共用治理能力包
 
-Git、版本和发布流程均已拆分并登记为独立远端能力包，属于所有项目的强制内置默认项（初始化表单不再询问），随所选适配器通过 `packs sync` 自动定向同步并锁定提交（本地联调时可传 `--packs-dir ..`）：
+Git、版本和发布流程均已拆分并登记为独立远端能力包，属于所有项目的强制内置默认项（初始化表单不再询问），随所选适配器通过 `packs sync` 自动定向同步并锁定提交（`packs sync` 只读远端；本地联调时跳过它，直接给其他命令传 `--packs-dir ..`）：
 
 | 能力包 | 职责 |
 | --- | --- |
@@ -552,7 +552,7 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 每轮改动源码前，运行 `node scripts/harness.mjs branch sync --root <Git 项目根或 Workspace>`。新建工作分支后、续做已有分支和发布修复都要执行。Monorepo 可直接指定 Git 根，也可重复传入 `--project <ID>`，同一仓库只同步一次。分仓 Workspace 每次传入一个 `--project <ID>`。默认选择 `origin` 或唯一的远端，并识别其 `main` 或 `master`，需要时通过 `--remote` 和 `--base` 指定。
 
-`branch sync` 使用当前 Git 能力包。先用 `packs sync --pack git` 更新缓存，本地联调可传 `--packs-dir ..`。项目继续使用原有版本锁。命令在本地 `main` 或 `master` 仅执行快进，工作分支通过合并保留已有提交。如果远端提交已经包含在当前分支，保留现有工作区改动。远端不可达、非空远端缺少主线、工作区有改动且需要合并，或合并冲突时，先处理阻断原因再重新同步。无远端或已确认远端为空时仅可继续首次初始化。
+`branch sync` 使用当前 Git 能力包。先用 `packs sync --pack git` 更新缓存；本地联调时跳过 `packs sync`，给 `branch sync` 传 `--packs-dir ..`。项目继续使用原有版本锁。命令在本地 `main` 或 `master` 仅执行快进，工作分支通过合并保留已有提交。如果远端提交已经包含在当前分支，保留现有工作区改动。远端不可达、非空远端缺少主线、工作区有改动且需要合并，或合并冲突时，先处理阻断原因再重新同步。无远端或已确认远端为空时仅可继续首次初始化。
 
 用户说「提交」时，在工作分支提交本轮变更，已有本轮提交时直接沿用，随后运行 `push`。检查通过即推送该分支并向远端主分支创建或更新 PR，交付提交 SHA 和 PR 链接。明确要求「仅本地提交」时，完成本地提交后结束。默认使用 `origin` 或唯一已配置的远端。空远端先建立主分支基线，有了目标主分支后即可创建 PR。
 
@@ -582,9 +582,13 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 Monorepo 发布使用 Workspace 根 Git 提交和所选成员的版本与门禁。同一提交包括该成员源码及其引用的共享库。换机器或在 CI 构建时，可直接检出发布标签。按提交 SHA 或发布渠道检出时，确保对应标签已取回且指向当前提交。存量独立仓库按原布局提供成员源码和共享库。
 
+### 应用更新与整包升级
+
+先按实际受影响的客户端、更新服务和管理端成员运行 `load --root <Workspace> --project <ID> --role <角色> --task <业务描述>`。已有项目沿用自身的上传、安装、更新和部署入口。用 `app-update check --root <规则所在仓库根> --request <证据JSON文件>` 复核规则出处、实际证据和正式发布授权。服务端公开验证资源按适用能力的打包指南随二进制归档交付。 [应用更新流程](WORKFLOWS.md#应用更新与整包升级) · [检查请求格式](.agents/skills/bifang-workflow-stages/references/app-update-check.md)
+
 ### 数据库迁移证据检查
 
-涉及生产数据库迁移时，按项目规则和本次授权收集证据。用 `node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据JSON文件>` 核对规则出处、目标、备份、演练和执行授权。先查现有授权资源。精确版本或特定地点只有被工程条款明确要求时才作为对应限制。报告分别列出备份与演练状态和缺口，实际变更由项目的部署或迁移入口执行。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移) · [检查请求格式](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/references/database-migration-check.md)
+涉及生产数据库迁移时，按项目规则和本次授权收集证据。用 `node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据JSON文件>` 复核第二版请求中的只读目标核对、规则出处、备份、隔离演练、授权、切换和上线后证据。实际变更使用项目的部署或迁移入口。 [数据库迁移 SOP](WORKFLOWS.md#数据库迁移) · [检查请求格式](.agents/skills/bifang-workflow-stages/references/database-migration-check.md)
 
 ### 打包指引表单
 
@@ -724,7 +728,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow` 和 `guidance`。可交付制品的目标使用 `workflow: "ship"`。表单也可显示 `workflow: "project"` 的项目验收项，例如 NSH 的 TUI 交互验证。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于打包表单筛选和构建验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的目标值数组，供受管项目的打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用各自 Harness 表单给出的字段。
 
-开发联调可用 `--packs-dir` 指向包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档：发现任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir`）时直接阻断并报错；发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库（Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析）。登记有变化时生成地图后复核。
+开发联调可用 `--packs-dir` 指向（`packs sync` 除外，它只从远端同步）包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档：发现任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir`）时直接阻断并报错；发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库（Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析）。登记有变化时生成地图后复核。
 
 ```sh
 node scripts/harness.mjs map --packs-dir .. --format markdown > CAPABILITIES.md

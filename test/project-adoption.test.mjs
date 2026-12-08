@@ -183,6 +183,8 @@ test('a standalone Cargo project gets structure review guidance during automatic
   const preview = run('upgrade', root, '--adopt');
   assert.equal(preview.mode, 'workflow');
   assert.ok(preview.selection.includes('rust.best-practices'));
+  // 无适配器的既有项目接入后也要能直接使用 branch 与 push。
+  assert.ok(preview.selection.includes('git.release'));
   assert.ok(preview.framework.files.some(item => item.path === 'AGENTS.md' && item.after === null));
   const adopted = run('upgrade', root, '--adopt', '--apply', preview.sha256);
   const agents = path.join(root, 'AGENTS.md');

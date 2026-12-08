@@ -89,8 +89,6 @@ async function verifyInstallation(root, layer, plan, roles, allowWorkflow = fals
 function scaffoldFiles(identity, record, workspace, { creationCommand = workspace ? 'add' : 'create', rustInstructions }) {
   const files = new Map();
   const put = (file, content) => files.set(file, { bytes: Buffer.from(content) });
-  const migrationInstructions = '逐项引用工程中适用的强制门禁。优先检查已有授权资源，自选验证方式标为可替换方案，' +
-    '分别记录备份和演练状态，并核对生产执行授权。可用 `load --root <项目根> --role tester` 定位受管流程。\n';
   put('README.md', '# ' + identity.nameZh + '\n\n' + identity.nameEn + '\n\n' +
     (record.purpose ? record.purpose + '\n\n' : '') +
     '项目负责人 ' + identity.owner + '\n\n开发入口见 ' +
@@ -107,7 +105,9 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
     '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再运行 `push` 检查、推送工作分支并创建或更新 PR。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。\n\n' +
-    '执行 [数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' + migrationInstructions, rustInstructions));
+    '涉及 [应用更新与整包升级](../.harness/bifang/WORKFLOWS.md#应用更新与整包升级) 或 ' +
+    '[数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' +
+    '用 `load --root <项目根> --role <角色> --task <业务描述>` 读取当前成员的现场指南，沿用本次已授权范围。\n', rustInstructions));
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
   if (!workspace) {
@@ -429,7 +429,8 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const remaining = selected.filter(id => !removeSet.has(id));
   const recommended = automatic ? await recommendAdoption(scan, catalog,
     (candidate, id) => checkProjectEntry(root, candidate, candidate.steps.find(step => step.id === id), rustAdoptionBindings)) : null;
-  const adoptionDefaults = current || automatic ? [] : [workspaceWorkflow, 'workflow.stages'];
+  // 内置 Git 能力在接入时与新建项目一样自动纳入，保证 branch 与 push 可用。
+  const adoptionDefaults = current ? [] : [...(automatic ? [] : [workspaceWorkflow, 'workflow.stages']), 'git.release'];
   const additions = recommended?.selected ?? chosen ?? [];
   const nextSelection = [...new Set([...remaining, ...adoptionDefaults, ...additions,
     ...(removeSet.has('workflow.records') ? [] : ['workflow.records'])])];

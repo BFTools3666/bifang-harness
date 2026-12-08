@@ -100,11 +100,11 @@ export function workspaceFiles(manifest, rustInstructions) {
     '从此目录运行 `pnpm run projects` 列出项目，运行 `pnpm run dev <项目 ID> [开发入口]` 启动，' +
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
     '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。\n\n' +
-    'Rust crate 统一在根 [Cargo.toml](Cargo.toml) 登记：成员 crate 列入 `members`，第三方与 framework 库在 `[workspace.dependencies]` 各登记一次，' +
-    '成员清单只写 `<crate>.workspace = true`，不在成员内声明版本、路径或 Git 来源。' +
+    'Workspace 根有 [Cargo.toml](Cargo.toml) 时，Rust crate 统一在根登记：成员 crate 列入 `members`，第三方与 framework 库在 `[workspace.dependencies]` 各登记一次，' +
+    '成员清单只写 `<crate>.workspace = true`，不在成员内声明版本、路径或 Git 来源。接入的既有 Rust 项目尚无根 Cargo.toml 时，沿用成员自身的 Cargo 工作区。' +
     'Rust 构建严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置并按脚本指定目录执行，严禁任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改构建输出目录。\n\n' +
     '多个子项目共用的资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，' +
-    '例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。\n\n' +
+    '例如公开的验签公钥。服务端打包时要随二进制交付的公钥，另放在该服务成员的 `update-verification/` 并用 `update-verification.json` 声明。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。\n\n' +
     (monorepo ? 'Git 从 Workspace 根操作，版本、打包和发布选择对应子项目。' : '版本、Git 和发布入口归属对应子项目。') + '\n\n' +
     '收到新需求、修复或重构任务时，用 Harness `branch start` 从远端主分支创建对应分支。' +
     '每轮改动源码前，用 `branch sync --root <Workspace>` 获取远端最新 `main` 或 `master` 并合入当前分支，接续已有分支时也须执行。' +

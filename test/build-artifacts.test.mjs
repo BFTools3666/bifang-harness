@@ -191,7 +191,12 @@ test('executes a route with private output and rejects stale declared products f
   assert.equal(fs.readFileSync(fromCommit.artifacts[0], 'utf8'), 'built');
   write('stale.txt', 'old');
   await assert.rejects(run(fixedHook, { args: ['-e', ''], artifact: 'stale.txt' }), /未更新/u);
+  const wrappedHook = write('wrapped.mjs', 'export const collectArtifacts = () => { throw Error("stale input reached collector"); };');
+  await assert.rejects(run(wrappedHook, { args: ['-e', ''], artifact: 'stale.txt', collectsDeclaredArtifact: true }), /未更新/u);
   assert.equal(fs.readdirSync(route.collectionDirectory).length, 1);
+  const selected = await run(dynamicHook, { args: [script, '{buildOutput}'], buildOutputEnv: 'BIFANG_BUILD_OUTPUT',
+    artifacts: ['stale.txt'] });
+  assert.equal(fs.readFileSync(selected.artifacts[0], 'utf8'), 'built');
 });
 
 test('desktop installers always take the fixed name and other artifacts keep theirs', async t => {
