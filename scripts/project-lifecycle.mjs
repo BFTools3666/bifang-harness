@@ -106,6 +106,7 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '创建新需求、修复或重构分支用 `branch start`，同时将本地主分支与远端对齐。' +
     '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再运行 `push` 先拉取主分支最新代码、检查并推送工作分支、创建或更新 PR 并尝试自动合并（无合并权限时略过），完成后切回主分支并清理业务分支（`push` 默认一次直接执行，无需 `--apply`，返回 `status: "refs-verified"` 即已完成）。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。\n\n' +
+    '接口数据（请求与响应体、查询参数、事件与消息载荷等跨端或对外数据）中的键名（对象字段名与查询参数名）统一使用 camelCase，禁止使用下划线（snake_case）形式，值保持原样不做转换；错误码统一用 `.` 分隔层级（如 `auth.token.expired`），不使用下划线；数据库列名等内部命名不同时在序列化层映射。\n\n' +
     '涉及 [应用更新与整包升级](../.harness/bifang/WORKFLOWS.md#应用更新与整包升级) 或 ' +
     '[数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' +
     '用 `load --root <项目根> --role <角色> --task <业务描述>` 读取当前成员的现场指南，沿用本次已授权范围。\n', rustInstructions));

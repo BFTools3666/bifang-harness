@@ -15,7 +15,7 @@ description: 以项目经理角色统筹需求、设计、接口、实施和发�
   1. 核对产品规划、原型及本轮 Workspace 项目 ID，从能力地图确定实施顺序、依赖、风险和验收方法，用 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md) 生成 Plan，并链接需求与原型。
      从需求提取本轮业务事实，用 `load --task` 为相关成员查找适用规则和验收证据。 [按业务加载知识](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#按业务加载知识)
      涉及应用更新时，在 Plan 中绑定宿主与服务范围、交付方式、在用客户端兼容矩阵、分发范围、强制条件出处及验证阶段。 [应用更新与整包升级](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#应用更新与整包升级)
-  2. 遇到跨成员、跨系统或跨端消费的接口时，按边界记录调用方、提供方、协议、输入输出、错误语义、权限、兼容约定和示例；用 `workflow.records` 记录关键 ADR，验收后生成 ChangeLog。
+  2. 遇到跨成员、跨系统或跨端消费的接口时，按边界记录调用方、提供方、协议、输入输出、错误语义、权限、兼容约定和示例，接口中的键名（对象字段名与查询参数名）统一使用 camelCase、值保持原样，错误码统一用 `.` 分隔（如 `auth.token.expired`），均不使用下划线；用 `workflow.records` 记录关键 ADR，验收后生成 ChangeLog。
      涉及数据库迁移时，在 Plan 中记录实际目标、部署使用的迁移入口、演练和切换顺序、回退条件、强制门禁出处和生产授权范围。交接已获准核查的资源及证据缺口。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移)
   3. 把全套评审材料（或创建汇总、`upgrade` Plan）、待确认项和影响一并提交用户；取得明确确认后记录确认范围与版本再推进，变更时按 [评审与迭代流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#评审与迭代) 更新材料并重新确认。
   4. 跟踪开发进展与阻塞，协调测试与返工。发布前确认本次验收范围与门禁要求，将验收标准与测试结果交给开发人员，由开发人员调用 `release.workflow` 从最新远端主分支发布到所选渠道。若检查发现需修改源码，跟踪修复 PR 的验证结果。在用户合并后重新运行发布流程。
