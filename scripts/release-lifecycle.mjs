@@ -17,6 +17,7 @@ import { gitDriver, workspaceGitDriver } from './git-capability.mjs';
 import { checkProjectFramework, monorepoMember, parentWorkspace } from './workspace-layout.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
 import { readWorkspace, resolveWorkspaceProjects } from './workspace-runner.mjs';
+import { checkRustStructure } from './structure-gate.mjs';
 
 function workspaceChannels(manifest) {
   // Preserve the protection of branches created by the earlier per-member release workflow.
@@ -378,10 +379,11 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
     };
     verifySource();
     const verification = testProjectUnits(root, checks, undefined, cargoConfigFile);
+    const structure = checkRustStructure({ gateRoot: root, members: [{ root, plan }], cargoConfigFile });
     verifySource();
     const refs = driver.pushBranch(remote, position, pullRequest);
     const pr = driver.createPullRequest(remote, pullRequest);
-    return { status: 'refs-verified', ...preview, verification, refs, pullRequest: pr };
+    return { status: 'refs-verified', ...preview, verification, ...(structure.length ? { structure } : {}), refs, pullRequest: pr };
   });
 }
 
@@ -450,10 +452,12 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     const verification = tests.map(({ member, checks }) => ({
       id: member.id, unit: testProjectUnits(member.root, checks, undefined, cargoConfigFile),
     }));
+    const structure = checkRustStructure({ gateRoot: root,
+      members: states.map(({ member, plan }) => ({ root: member.root, plan })), cargoConfigFile });
     verifySource();
     if (driver.remoteBranch(remote, position.branch) !== remoteHead) throw new Error('远端分支已改变，请重新预览');
     const refs = driver.pushBranch(remote, position, pullRequest);
     const pr = driver.createPullRequest(remote, pullRequest);
-    return { status: 'refs-verified', ...preview, verification, refs, pullRequest: pr };
+    return { status: 'refs-verified', ...preview, verification, ...(structure.length ? { structure } : {}), refs, pullRequest: pr };
   });
 }

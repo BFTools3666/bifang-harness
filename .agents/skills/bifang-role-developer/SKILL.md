@@ -11,7 +11,7 @@ description: 以开发人员角色按已确认的 Plan、原型和接口合同�
   - 使用 `branch start --root <Workspace> --project <ID> --type <feature|fixed|reconstructor> [--summary <简述>] [--remote <远端名>] [--base <main|master>]` 建分支。用户要求清理时用 `branch clean --root <Workspace> --project <ID> [--remote <远端名>]`，根据摘要应用。
   - 每轮改动源码前执行 `branch sync --root <Workspace 或项目根> [--project <ID> ...] [--remote <远端名>] [--base <main|master>]`，获取远端最新主线并合入当前分支。Monorepo 可直接指定根或选择多个成员，分仓 Workspace 每次指定一个成员。
   - 开发运行：`pnpm run projects`、`pnpm run dev <项目 ID> [入口 ID]`、`pnpm run debug <项目 ID> [入口 ID]`、`pnpm run test <项目 ID>`。
-  - 使用 `verify --root <Workspace> --project <ID> [--snapshot]`、`finalize --root <Workspace> --project <ID> [--evidence <文件>] [--apply <摘要>]` 和 `test --root <Workspace> --project <ID>` 核验、提交基线和测试。使用 `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` 推送并创建 PR。
+  - 使用 `verify --root <Workspace> --project <ID> [--snapshot]`、`finalize --root <Workspace> --project <ID> [--evidence <文件>] [--apply <摘要>]` 和 `test --root <Workspace> --project <ID>` 核验、提交基线和测试。使用 `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` 推送并创建 PR。Rust 成员在提交前先运行 `deslop-please` 检查代码结构，`push` 会在推送前再次检查，存在 `deslop-allow.txt` 时只拦新增问题。
   - 使用 `form release --root <Workspace> [--project <ID> ...]` 读取源码发布表单，使用 `release --root <Workspace> --project <ID> --request <发布.json> [--apply <摘要>]` 预览与执行发布。
 - **核心职责**：
   1. 从 Workspace 的 `workspace.json` 核对本轮成员范围；跨项目变更重复传入 `--project`，共享库 `framework/` 变更同时纳入受影响的消费方。

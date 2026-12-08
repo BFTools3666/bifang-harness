@@ -110,6 +110,7 @@ export function workspaceFiles(manifest, rustInstructions) {
     '每轮改动源码前，用 `branch sync --root <Workspace>` 获取远端最新 `main` 或 `master` 并合入当前分支，接续已有分支时也须执行。' +
     (monorepo ? '多个成员共用一次同步。' : '每次加一个 `--project <ID>` 指定成员。') +
     '用户说「提交」时，提交本轮变更或沿用已有提交，再直接用 `push` 检查、推送工作分支并创建或更新 PR。' +
+    '有 Rust 成员时，提交前按下文的 Rust 代码结构检查运行 deslop-please，`push` 会在推送前再次检查并阻断新增问题。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。用户要求清理时用 `branch clean`。\n\n' +
     '源码发布以最新远端 `main` 或 `master` 为准，检查通过后将其提交同步到用户指定的 `test`、`beta` 或 `release` 分支及标签，复核本地、远端引用。' +
     '发布时一次确认 E2E 和语义审查，本次所选成员共用启用设置。检查发现需改动源码时，从最新远端主分支建 `fixed` 分支，并在改动前同步发布所用主线。' +
