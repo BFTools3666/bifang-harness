@@ -100,6 +100,7 @@ export function workspaceFiles(manifest, rustInstructions) {
     '从此目录运行 `pnpm run projects` 列出项目，运行 `pnpm run dev <项目 ID> [开发入口]` 启动，' +
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
     '业务库及其测试放在 [framework/](framework/)。应用从各自的依赖清单用相对路径引用同一 Workspace 的库。\n\n' +
+    '接口数据（请求与响应体、查询参数、事件与消息载荷等跨端或对外数据）中的键名（对象字段名与查询参数名）统一使用 camelCase，禁止使用下划线（snake_case）形式，值保持原样不做转换；错误码统一用 `.` 分隔层级（如 `auth.token.expired`），不使用下划线；数据库列名等内部命名不同时在序列化层映射。\n\n' +
     'Workspace 根有 [Cargo.toml](Cargo.toml) 时，Rust crate 统一在根登记：成员 crate 列入 `members`，第三方与 framework 库在 `[workspace.dependencies]` 各登记一次，' +
     '成员清单只写 `<crate>.workspace = true`，不在成员内声明版本、路径或 Git 来源。接入的既有 Rust 项目尚无根 Cargo.toml 时，沿用成员自身的 Cargo 工作区。' +
     'Rust 构建严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置并按脚本指定目录执行，严禁任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改构建输出目录。\n\n' +
