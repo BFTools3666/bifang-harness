@@ -327,8 +327,17 @@ test('packs status and packs sync support Monorepo --root --project and minimal 
   assert.equal(noProject.status, 1);
   assert.match(noProject.stderr, /请用 --project 指定本轮 Workspace 成员/u);
 
-  // Calling with --project reaches member layer (without --cache-dir packSources, reports missing packSources).
+  // --project reaches the member layer. --packs-dir creation records no packSources; cache creation records the
+  // member's minimal set; the exit code then reflects only whether some remote was unreachable.
   const withProject = runRaw(['packs', 'status', '--root', ws, '--project', 'mono_server']);
-  assert.equal(withProject.status, 1);
-  assert.match(withProject.stderr, /尚未记录能力包版本/u);
+  if (process.env.BIFANG_TEST_PACKS_DIR) {
+    assert.equal(withProject.status, 1);
+    assert.match(withProject.stderr, /尚未记录能力包版本/u);
+  } else {
+    const { packs } = JSON.parse(withProject.stdout);
+    assert.equal(withProject.status, packs.some(pack => pack.status === 'unreachable') ? 1 : 0, withProject.stderr);
+    const ids = packs.map(pack => pack.id);
+    assert.ok(ids.includes('go-server') && ids.includes('git'), ids.join(','));
+    assert.ok(!ids.includes('tauri') && !ids.includes('nsh'), ids.join(','));
+  }
 });
