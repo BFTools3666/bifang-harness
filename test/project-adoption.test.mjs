@@ -236,7 +236,7 @@ test('the scan identifies desktop projects and incompatible package managers wit
   web(root, 'npm-website', { manager: 'npm' });
   write(root, 'desktop/src-tauri/tauri.conf.json', { identifier: 'com.example.desktop' });
   write(root, 'desktop/src-tauri/Cargo.toml', '[package]\nname = "desktop"\nversion = "0.1.0"\n');
-  write(root, 'nsh-app/Cargo.toml', '[package]\nname = "legacy_nsh"\nversion = "0.1.0"\n[dependencies]\nnsh-core = "0.7"\n');
+  write(root, 'nsh-app/Cargo.toml', '[package]\nname = "existing_nsh"\nversion = "0.1.0"\n[dependencies]\nnsh-core = "0.9"\n');
   write(root, 'service/pyproject.toml', '[project]\nname = "existing_service"\n');
   const preview = run('upgrade', root, '--adopt');
   assert.equal(preview.status, 'needs-review');
@@ -296,6 +296,22 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', as
     assert.equal(detectors.has(item.adapter), Boolean(catalog.capabilities.get(item.adapter).hooks.detect));
     const detected = scanProject(root, detectors);
     assert.deepEqual(scanProject(root).projects.flatMap(project => project.candidates), []);
+    if (item.adapter === 'nsh.adapter') {
+      const manifest = path.join(root, 'Cargo.toml');
+      const supported = fs.readFileSync(manifest, 'utf8');
+      const unsupported = supported.replace(/^(nsh-core = \{ version = )"[^"]+"/mu, '$1"=0.8.1"');
+      assert.notEqual(unsupported, supported);
+      fs.writeFileSync(manifest, unsupported);
+      const rejected = run('upgrade', root, '--adopt');
+      assert.equal(rejected.mode, 'workflow');
+      assert.equal(rejected.verified.length, 0);
+      assert.equal(rejected.decisions[0].capability, item.adapter);
+      assert.equal(rejected.decisions[0].status, 'pending');
+      assert.match(rejected.decisions[0].reason, /Harness NSH 仅支持官方 v0\.9\.0/u);
+      fails('upgrade', root, /Harness NSH 仅支持官方 v0\.9\.0/u, '--adopt', ...args);
+      assert.equal(fs.existsSync(path.join(root, layer)), false);
+      fs.writeFileSync(manifest, supported);
+    }
     const preview = run('upgrade', root, '--adopt');
     assert.deepEqual(preview.scan, detected);
     assert.equal(preview.mode, 'adapter', JSON.stringify(preview.decisions));
