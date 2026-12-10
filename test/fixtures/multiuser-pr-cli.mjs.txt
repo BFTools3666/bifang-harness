@@ -21,25 +21,33 @@ const matching = records.filter(record => record.head === option('--head') && re
 if (action === 'create') {
   const head = option('--head');
   const base = option('--base');
+  assert.ok(args.includes('--draft=false'), 'PR create must explicitly request a ready PR');
   assert.ok(!matching.some(record => record.state === 'open'));
   const number = Number.parseInt(randomUUID().slice(0, 8), 16);
   const url = 'https://example.invalid/pull/' + number;
-  const record = { number, url, state: 'open', head, base, title: option('--title'), body: option('--body') };
+  const isDraft = process.env.BIFANG_TEST_PR_FORCE_DRAFT === '1';
+  const record = { number, url, state: 'open', head, base, title: option('--title'), body: option('--body'), isDraft };
   const temporary = path.join(directory, number + '.tmp');
   fs.writeFileSync(temporary, JSON.stringify(record), { flag: 'wx' });
   fs.renameSync(temporary, path.join(directory, number + '.json'));
   console.log(url);
 } else if (action === 'list') {
   console.log(JSON.stringify(matching.filter(record => record.state === option('--state'))));
+} else if (action === 'view') {
+  const record = records.find(item => String(item.number) === args[0] || item.url === args[0]);
+  assert.ok(record, 'PR must exist before view');
+  console.log(JSON.stringify({ ...record, state: record.state.toUpperCase() }));
 } else if (action === 'edit') {
   const record = records.find(item => String(item.number) === args[0] || item.url === args[0]);
   assert.equal(record.state, 'open');
+  assert.equal(record.isDraft, false, 'draft PR must not be edited');
   fs.writeFileSync(path.join(directory, record.number + '.json'),
     JSON.stringify({ ...record, title: option('--title'), body: option('--body') }));
   console.log(record.url);
 } else if (action === 'merge') {
   const record = records.find(item => String(item.number) === args[0] || item.url === args[0]);
   assert.ok(record && record.state === 'open', 'PR must be open before merge');
+  assert.equal(record.isDraft, false, 'draft PR must not be merged');
   const denied = process.env.BIFANG_TEST_PR_MERGE_DENIED;
   const remote = process.env.BIFANG_TEST_PR_AUTO_MERGE_REMOTE;
   if (denied || !remote) {

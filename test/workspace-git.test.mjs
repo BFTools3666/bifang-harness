@@ -38,10 +38,11 @@ import { engineArgs, engineFile } from './workspace.mjs';
   const cli = (...args) => cliAt(root, ...args);
   const runAt = (...args) => JSON.parse(success(cliAt(...args)));
   const run = (...args) => JSON.parse(success(cli(...args)));
-  const runWithEnv = (envOverrides, operation, ...args) => {
+  const cliWithEnv = (envOverrides, operation, ...args) => {
     const command = ['record', 'branch'].includes(operation) ? [operation, args.shift()] : [operation];
-    return JSON.parse(success(execute(process.execPath, [engineFile, ...engineArgs([...command, '--root', root, ...args])], scratch, envOverrides)));
+    return execute(process.execPath, [engineFile, ...engineArgs([...command, '--root', root, ...args])], scratch, envOverrides);
   };
+  const runWithEnv = (...args) => JSON.parse(success(cliWithEnv(...args)));
   const git = (...args) => success(execute('git', args, root));
   const write = (relative, contents) => {
     const file = path.join(root, relative);
@@ -68,7 +69,7 @@ import { engineArgs, engineFile } from './workspace.mjs';
   git('config', '--local', 'commit.gpgsign', 'false');
   git('config', '--local', 'tag.gpgsign', 'false');
   git('config', '--local', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
-  return { scratch, root, cli, cliAt, run, runAt, runWithEnv, git, add, write, request };
+  return { scratch, root, cli, cliAt, cliWithEnv, run, runAt, runWithEnv, git, add, write, request };
 }
 
 test('one Workspace baseline commits reviewed members and leaves unrelated staging intact', t => {
@@ -551,6 +552,58 @@ test('a failed release stops on a fixed branch until the correction is pushed an
   assert.equal(git('rev-parse', 'test'), fixed);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'test'), fixed);
   assert.equal(git('--git-dir', remote, 'rev-parse', released.release.tag + '^{commit}'), fixed);
+});
+
+test('Workspace push stops on draft PRs and preserves branches for ready-PR retry', t => {
+  const { scratch, cli, cliWithEnv, run, runWithEnv, git, add, write } = fixture(t, { pullRequests: true });
+  add('billing_server');
+  const selected = ['--project', 'billing_server'];
+  run('finalize', ...selected, '--apply', run('finalize', ...selected).sha256);
+  const remote = path.join(scratch, 'draft-gate.git');
+  git('init', '--bare', '--initial-branch=main', '--template=', remote);
+  git('remote', 'add', 'origin', remote);
+  run('push', ...selected);
+  const base = git('rev-parse', 'HEAD');
+
+  const start = ['branch', 'start', ...selected, '--type', 'fixed', '--summary', 'draft-gate'];
+  const { branch } = run(...start, '--apply', run(...start).sha256);
+  const branchRef = 'refs/heads/' + branch;
+  const file = 'billing_server/invoice.txt';
+  write(file, 'Invoice v1\n');
+  git('add', '--', file);
+  git('commit', '-m', 'fix: document invoice');
+  const first = git('rev-parse', 'HEAD');
+  assert.match(cli('push', ...selected, '--pr-title', '[WIP] Invoice').stderr, /禁止提交草稿 PR/u);
+  assert.equal(git('ls-remote', 'origin', branchRef), '');
+
+  const mockMerge = { BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote };
+  const created = cliWithEnv({ ...mockMerge, BIFANG_TEST_PR_FORCE_DRAFT: '1' }, 'push', ...selected);
+  assert.notEqual(created.status, 0);
+  assert.match(created.stderr, /禁止提交草稿 PR.*https:\/\/example\.invalid\/pull\//u);
+  assert.equal(git('branch', '--show-current'), branch);
+  assert.equal(git('--git-dir', remote, 'rev-parse', 'main'), base);
+  assert.equal(git('--git-dir', remote, 'rev-parse', branchRef), first);
+
+  write(file, 'Invoice v2\n');
+  git('add', '--', file);
+  git('commit', '-m', 'fix: clarify invoice');
+  const retry = cliWithEnv(mockMerge, 'push', ...selected);
+  assert.notEqual(retry.status, 0);
+  assert.match(retry.stderr, /禁止提交草稿 PR/u);
+  assert.equal(git('--git-dir', remote, 'rev-parse', branchRef), first);
+  assert.equal(git('branch', '--show-current'), branch);
+
+  const prDirectory = path.join(scratch, 'pull-requests');
+  const [record] = fs.readdirSync(prDirectory);
+  const recordPath = path.join(prDirectory, record);
+  const draft = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
+  assert.equal(draft.isDraft, true);
+  fs.writeFileSync(recordPath, JSON.stringify({ ...draft, isDraft: false }));
+  const ready = runWithEnv(mockMerge, 'push', ...selected);
+  assert.equal(ready.pullRequest.status, 'updated');
+  assert.equal(ready.pullRequest.url, draft.url);
+  assert.equal(ready.merge.status, 'merged');
+  assert.equal(ready.cleanup.remoteDeleted, true);
 });
 
 test('Workspace push syncs remote primary before checks, auto-merges PR when permitted, switches back to main and cleans branches', t => {

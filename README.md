@@ -558,6 +558,8 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 GitHub 使用已登录的 `gh`，Gitea HTTPS 远端使用 Git 已保存的 HTTPS 凭据，其他远端可通过 `BIFANG_PR_CLI` 提供兼容 `gh` 的命令。建 PR 和合并均遵守远端权限及仓库规则。交付时读取 `pullRequest`、`merge` 和 `cleanup`，给出提交 SHA、PR 链接及合并与清理结果。`refs-verified` 仅确认推送的引用，只有 `merge.status` 为 `merged` 才能报告已合并。非空远端跳过创建 PR 时，保留本地和远端工作分支以便接续。PR 就绪后自动切回并同步本地主分支，合并后可清理两端工作分支。进入合并队列或受权限和分支规则限制时，保留远端工作分支并报告实际状态。
 
+提交仅创建或更新可供评审的 PR。GitHub 由 `gh` 查询、创建和更新 PR，并核验合并结果。`gh` 和兼容 CLI 创建 PR 时使用 `--draft=false`，并在查询结果中提供 `isDraft`。Gitea 使用 API 的 `draft` 字段。已有草稿 PR 或状态无法确认时停止推送，保留原 PR 和工作分支。创建或更新后再次复核状态，通过后才进入合并与清理。
+
 已接入的项目沿用锁定的 Git 能力版本。需要使用新版 PR 流程时，按[按需安装与升级](#按需安装与升级)更新项目的受管层。
 
 遇到文件合并冲突时，在原工作分支用 `git status --short` 和 `git diff --cc` 定位，按需用 `git show :1:<路径>`、`git show :2:<路径>`、`git show :3:<路径>` 核对共同版本和双方改动。结合两边意图解决后，逐个 `git add -- <已解决路径>`，用 `git merge --continue` 完成合并，再直接重跑同一个 `push`，沿用原分支和已有 PR。只有无法从现有需求与证据确定业务取舍时才停下来，保留现场并请用户确认该取舍。
