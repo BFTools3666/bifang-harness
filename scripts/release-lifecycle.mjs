@@ -343,19 +343,52 @@ export async function buildCommitProjects({ values, catalogFor, cargoConfigFile 
     ...(completed.length === 1 ? { manifest: completed[0].manifest, verification: completed[0].verification } : {}) };
 }
 
-function syncBeforePush(driver, remote, base) {
+function syncBeforePush(driver, remote, base, approvedTarget) {
   if (driver.isRemoteEmpty(remote) || typeof driver.syncPrimary !== 'function') return undefined;
-  const targetBase = base !== undefined && ['main', 'master'].includes(base) ? base : undefined;
-  return driver.syncPrimary({ remote, base: targetBase });
+  const selected = base ?? approvedTarget?.base;
+  const targetBase = ['main', 'master'].includes(selected) ? selected : undefined;
+  const expectedBaseHead = approvedTarget?.base === targetBase ? approvedTarget?.baseHead : undefined;
+  return driver.syncPrimary({ remote, base: targetBase, expectedBaseHead });
+}
+
+function requireApprovedTarget(approved, current) {
+  if (approved !== undefined && (approved?.base !== current?.base || approved?.baseHead !== current?.baseHead)) {
+    throw new Error('PR 目标分支已变化，请重新预览推送');
+  }
+}
+
+function requireCurrentPrimary(pullRequest, actual) {
+  if (['main', 'master'].includes(pullRequest?.base) && pullRequest.baseHead !== actual) {
+    throw Object.assign(new Error('PR 目标主分支已变化，请重新同步后推送'), { code: 'BIFANG_PR_BASE_CHANGED' });
+  }
+}
+
+async function withCurrentPrimary(operation, { apply }) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (error?.code !== 'BIFANG_PR_BASE_CHANGED' || apply !== undefined || attempt === 3) throw error;
+    }
+  }
 }
 
 function finalizePushDelivery(driver, remote, position, pullRequest) {
   const refs = driver.pushBranch(remote, position, pullRequest);
   const pr = driver.createPullRequest(remote, pullRequest);
+  const verifyBase = () => {
+    if (pr?.status !== 'skipped' && ['main', 'master'].includes(pullRequest?.base) && typeof driver.remoteBranch === 'function') {
+      requireCurrentPrimary(pullRequest, driver.remoteBranch(remote, pullRequest.base));
+    }
+  };
+  verifyBase();
   const merge = typeof driver.mergePullRequest === 'function'
     ? driver.mergePullRequest(remote, pr, { head: position.head })
     : { status: 'skipped', reason: '当前加载的 git.release 版本尚未支持自动合并 PR，请更新 git 能力包或升级受管层' };
-  const cleanup = typeof driver.finishPushCleanup === 'function'
+  if (merge?.status === 'skipped') verifyBase();
+  const cleanup = pullRequest && pr?.status === 'skipped'
+    ? { status: 'skipped', reason: 'PR 尚未创建，保留本地与远端工作分支以便继续提交' }
+    : typeof driver.finishPushCleanup === 'function'
     ? driver.finishPushCleanup(remote, {
       branch: position.branch,
       head: position.head,
@@ -380,7 +413,8 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
   const initialPosition = driver.inspectBranch();
   if (releaseStages.includes(initialPosition.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
   driver.assertPushAllowed(remote, initialPosition.branch);
-  async function inspectPushState(position) {
+  let approvedTarget;
+  async function inspectPushState(position, sync) {
     const pullRequest = driver.describePullRequest(remote, {
       branch: position.branch,
       head: position.head,
@@ -388,6 +422,8 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
       title: values['pr-title'],
       body: values['pr-body'],
     });
+    requireApprovedTarget(approvedTarget, pullRequest);
+    if (sync && sync.base === pullRequest?.base) requireCurrentPrimary(pullRequest, sync.baseHead);
     const framework = projectFramework(root);
     const checks = await projectChecks(root, plan, framework, true);
     const preview = { root, stage: 'test', ...position, remote, inventorySha256: layer.sha256,
@@ -399,11 +435,12 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
     const { preview } = await inspectPushState(initialPosition);
     const proposed = pushPreview(values, preview);
     if (proposed) return proposed;
+    approvedTarget = preview.pullRequest ?? null;
   }
-  return driver.withLock(async () => {
-    const sync = syncBeforePush(driver, remote, values.base);
+  return driver.withLock(() => withCurrentPrimary(async () => {
+    const sync = syncBeforePush(driver, remote, values.base, approvedTarget);
     const position = driver.inspectBranch(initialPosition.branch);
-    const { pullRequest, checks, preview } = await inspectPushState(position);
+    const { pullRequest, checks, preview } = await inspectPushState(position, sync);
     const verifySource = () => {
       if (driver.inspectBranch(position.branch).head !== position.head) throw new Error('源码提交发生变化');
       driver.assertPushAllowed(remote, position.branch);
@@ -417,7 +454,7 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
     return { status: 'refs-verified', ...preview, ...(sync ? { sync } : {}), verification,
       ...(structure.length ? { structure } : {}), refs, pullRequest: pr,
       ...(merge ? { merge } : {}), ...(cleanup ? { cleanup } : {}) };
-  });
+  }, values));
 }
 
 function pushPreview(values, preview) {
@@ -443,6 +480,7 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
   if (channels.includes(initialPosition.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');
   const remote = driver.resolveRemote ? driver.resolveRemote(values.remote) : values.remote ?? 'origin';
   driver.assertPushAllowed(remote, initialPosition.branch);
+  let approvedTarget;
   async function inspectWorkspacePush(position, sync) {
     const remoteHead = driver.remoteBranch(remote, position.branch);
     const pullRequest = driver.describePullRequest(remote, {
@@ -452,7 +490,10 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
       title: values['pr-title'],
       body: values['pr-body'],
     });
-    const compareToBase = sync?.status === 'synchronized' && pullRequest?.baseHead;
+    requireApprovedTarget(approvedTarget, pullRequest);
+    if (sync && sync.base === pullRequest?.base) requireCurrentPrimary(pullRequest, sync.baseHead);
+    const compareToBase = pullRequest?.baseHead && (sync?.status === 'synchronized' ||
+      (sync?.baseHead === pullRequest.baseHead && remoteHead && !driver.branchChanges(pullRequest.baseHead, remoteHead)));
     const changes = compareToBase
       ? driver.branchChanges(pullRequest.baseHead, position.head, { fromMergeBase: true })
       : driver.branchChanges(remoteHead ?? pullRequest?.baseHead, position.head, { fromMergeBase: !remoteHead });
@@ -483,9 +524,10 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     const { preview } = await inspectWorkspacePush(initialPosition);
     const proposed = pushPreview(values, preview);
     if (proposed) return proposed;
+    approvedTarget = preview.pullRequest ?? null;
   }
-  return driver.withLock(async () => {
-    const sync = syncBeforePush(driver, remote, values.base);
+  return driver.withLock(() => withCurrentPrimary(async () => {
+    const sync = syncBeforePush(driver, remote, values.base, approvedTarget);
     const position = driver.inspectBranch(initialPosition.branch);
     const { remoteHead, pullRequest, tests, preview } = await inspectWorkspacePush(position, sync);
     const verifySource = () => {
@@ -505,5 +547,5 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     return { status: 'refs-verified', ...preview, ...(sync ? { sync } : {}), verification,
       ...(structure.length ? { structure } : {}), refs, pullRequest: pr,
       ...(merge ? { merge } : {}), ...(cleanup ? { cleanup } : {}) };
-  });
+  }, values));
 }

@@ -110,7 +110,10 @@ export function workspaceFiles(manifest, rustInstructions) {
     '收到新需求、修复或重构任务时，用 Harness `branch start` 从远端主分支创建对应分支，同时将本地主分支与远端对齐。' +
     '每轮改动源码前，用 `branch sync --root <Workspace>` 获取远端最新 `main` 或 `master` 并合入当前分支，接续已有分支时也须执行。' +
     (monorepo ? '多个成员共用一次同步。' : '每次加一个 `--project <ID>` 指定成员。') +
-    '用户说「提交」时，提交本轮变更或沿用已有提交，再直接用 `push` 先拉取主分支最新代码、检查并推送工作分支、创建或更新 PR 并尝试自动合并（无合并权限时略过），完成后切回主分支并清理业务分支（PR 已合并时同时清理远端业务分支，未合并时保留远端业务分支）。`push` 默认一次直接执行（无需 `--apply`），返回 `status: "refs-verified"` 即已完成，不要重复执行。' +
+    '用户说「提交」时，提交本轮变更或沿用已有提交，再直接用 `push` 同步主分支、执行检查、推送工作分支、创建或更新 PR 并尝试自动合并。' +
+    '`push` 无需 `--apply`，发现远端主分支前进时自动重新同步并运行门禁。' +
+    '遇到文件合并冲突时，通过 `git status --short` 和 `git diff --cc` 定位，核对共同版本和双方改动。按明确的业务意图解决后，用 `git add -- <已解决路径>` 和 `git merge --continue` 完成合并，再直接重跑同一个 `push`，沿用原分支和已有 PR。只有无法确定业务取舍时才保留现场并请求确认。' +
+    '`refs-verified` 仅确认推送的引用，交付时核对 `pullRequest`、`merge` 和 `cleanup`。只有 `merge.status` 为 `merged` 才能报告已合并。非空远端跳过创建 PR 时保留本地和远端工作分支。PR 已建且等待合并或受仓库规则限制时保留远端工作分支。' +
     '有 Rust 成员时，提交前按下文的 Rust 代码结构检查运行 deslop-please，`push` 会在推送前再次检查并阻断新增问题。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。用户要求清理时用 `branch clean`。\n\n' +
     '源码发布以最新远端 `main` 或 `master` 为准，检查通过后将其提交同步到用户指定的 `test`、`beta` 或 `release` 分支及标签，复核本地、远端引用。' +

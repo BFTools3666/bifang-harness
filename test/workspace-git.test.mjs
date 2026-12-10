@@ -554,7 +554,7 @@ test('a failed release stops on a fixed branch until the correction is pushed an
 });
 
 test('Workspace push syncs remote primary before checks, auto-merges PR when permitted, switches back to main and cleans branches', t => {
-  const { scratch, root, run, runWithEnv, git, add, write } = fixture(t, { pullRequests: true });
+  const { scratch, root, cli, run, runWithEnv, git, add, write } = fixture(t, { pullRequests: true });
   add('billing_server');
   add('audit_server');
   const selected = ['--project', 'billing_server', '--project', 'audit_server'];
@@ -591,7 +591,17 @@ test('Workspace push syncs remote primary before checks, auto-merges PR when per
 
   // 业务分支开发期间，远端 main 再次推进。
   write('billing_server/invoice.txt', 'Invoice v1\n');
-  git('add', '--', 'billing_server/invoice.txt');
+  const gateRuns = path.join(scratch, 'gate-heads');
+  write('billing_server/.harness/unit.test.mjs', `import { execFileSync } from 'node:child_process';
+import { appendFileSync, existsSync } from 'node:fs';
+import test from 'node:test';
+test('advance the primary during the first verification', () => {
+  if (process.env.BIFANG_TEST_ADVANCE_PRIMARY !== '1') return;
+  const log = ${JSON.stringify(gateRuns)};
+  if (!existsSync(log)) execFileSync('git', ['-C', ${JSON.stringify(peer)}, 'push', 'origin', 'main']);
+  appendFileSync(log, execFileSync('git', ['rev-parse', 'HEAD']));
+});\n`);
+  git('add', '--', 'billing_server/invoice.txt', 'billing_server/.harness/unit.test.mjs');
   git('commit', '-m', 'feat: add invoice');
   const beforeSyncHead = git('rev-parse', 'HEAD');
 
@@ -601,10 +611,20 @@ test('Workspace push syncs remote primary before checks, auto-merges PR when per
   git('-C', peer, 'push', 'origin', 'main');
   const peerHead2 = git('-C', peer, 'rev-parse', 'HEAD');
 
-  // 有权限自动合并时：push 先拉取主分支合并，跑单测、推分支、建 PR、自动合并、切回 main 并对齐、删除本地和远端业务分支。
-  const mergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote }, 'push', '--project', 'billing_server');
+  // 门禁期间远端主线前进，必须合入该提交并重新跑门禁。
+  fs.writeFileSync(path.join(peer, 'audit_server', 'peer-3.txt'), 'Peer update 3\n');
+  git('-C', peer, 'add', '--', 'audit_server/peer-3.txt');
+  git('-C', peer, 'commit', '-m', 'chore: peer update during verification');
+  const peerHead3 = git('-C', peer, 'rev-parse', 'HEAD');
+  const mergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote, BIFANG_TEST_ADVANCE_PRIMARY: '1' },
+    'push', '--project', 'billing_server');
+  const verifiedHeads = fs.readFileSync(gateRuns, 'utf8').trim().split('\n');
+  assert.equal(verifiedHeads.length, 2);
+  assert.notEqual(verifiedHeads[0], verifiedHeads[1]);
+  assert.equal(verifiedHeads[1], mergedPush.head);
+  assert.equal(git('rev-parse', verifiedHeads[0] + '^2'), peerHead2);
   assert.equal(mergedPush.sync.status, 'synchronized');
-  assert.equal(mergedPush.sync.baseHead, peerHead2);
+  assert.equal(mergedPush.sync.baseHead, peerHead3);
   assert.notEqual(mergedPush.head, beforeSyncHead);
   assert.equal(mergedPush.pullRequest.status, 'created');
   assert.equal(mergedPush.merge.status, 'merged');
@@ -638,4 +658,27 @@ test('Workspace push syncs remote primary before checks, auto-merges PR when per
   assert.equal(git('branch', '--show-current'), 'main');
   assert.equal(git('branch', '--list', task2.branch), '');
   assert.equal(git('--git-dir', remote, 'rev-parse', task2.branch), unmergedPush.head);
+
+  // 已推送的分支遇到同一行冲突时，保留合并现场，完成后续提同一个 PR。
+  git('switch', '-c', task2.branch, unmergedPush.head);
+  git('-C', peer, 'pull', '--ff-only');
+  fs.writeFileSync(path.join(peer, 'billing_server', 'fix.txt'), 'Peer fix\n');
+  git('-C', peer, 'add', '--', 'billing_server/fix.txt');
+  git('-C', peer, 'commit', '-m', 'fix: add peer behavior');
+  git('-C', peer, 'push', 'origin', 'main');
+  const conflicting = cli('push', '--project', 'billing_server');
+  assert.notEqual(conflicting.status, 0);
+  assert.match(conflicting.stderr, /遇到内容冲突.*\n- "billing_server\/fix\.txt"\n.*merge --continue/u);
+  assert.equal(git('rev-parse', 'MERGE_HEAD'), git('-C', peer, 'rev-parse', 'HEAD'));
+  assert.equal(git('branch', '--show-current'), task2.branch);
+  assert.equal(git('--git-dir', remote, 'rev-parse', task2.branch), unmergedPush.head);
+  write('billing_server/fix.txt', 'Fix v1\nPeer fix\n');
+  git('add', '--', 'billing_server/fix.txt');
+  git('-c', 'core.editor=true', 'merge', '--continue');
+  const resumed = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote }, 'push', '--project', 'billing_server');
+  assert.equal(resumed.pullRequest.status, 'updated');
+  assert.equal(resumed.pullRequest.url, unmergedPush.pullRequest.url);
+  assert.equal(resumed.merge.status, 'merged');
+  assert.equal(resumed.cleanup.remoteDeleted, true);
+  assert.equal(git('show', 'main:billing_server/fix.txt'), 'Fix v1\nPeer fix');
 });

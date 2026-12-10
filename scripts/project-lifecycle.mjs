@@ -104,7 +104,10 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '项目的四阶段入口见 [阶段配置](../.harness/stages.json)，流程见 [阶段 Skill](../.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n\n' +
     '项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
     '创建新需求、修复或重构分支用 `branch start`，同时将本地主分支与远端对齐。' +
-    '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再运行 `push` 先拉取主分支最新代码、检查并推送工作分支、创建或更新 PR 并尝试自动合并（无合并权限时略过），完成后切回主分支并清理业务分支（`push` 默认一次直接执行，无需 `--apply`，返回 `status: "refs-verified"` 即已完成）。' +
+    '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再直接用 `push` 同步主分支、执行检查、推送工作分支、创建或更新 PR 并尝试自动合并。' +
+    '`push` 无需 `--apply`，发现远端主分支前进时自动重新同步并运行门禁。' +
+    '遇到文件合并冲突时，通过 `git status --short` 和 `git diff --cc` 定位，核对共同版本和双方改动。按明确的业务意图解决后，用 `git add -- <已解决路径>` 和 `git merge --continue` 完成合并，再直接重跑同一个 `push`，沿用原分支和已有 PR。只有无法确定业务取舍时才保留现场并请求确认。' +
+    '`refs-verified` 仅确认推送的引用，交付时核对 `pullRequest`、`merge` 和 `cleanup`。只有 `merge.status` 为 `merged` 才能报告已合并。非空远端跳过创建 PR 时保留本地和远端工作分支。PR 已建且等待合并或受仓库规则限制时保留远端工作分支。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。\n\n' +
     '接口数据（请求与响应体、查询参数、事件与消息载荷等跨端或对外数据）中的键名（对象字段名与查询参数名）统一使用 camelCase，禁止使用下划线（snake_case）形式，值保持原样不做转换；错误码统一用 `.` 分隔层级（如 `auth.token.expired`），不使用下划线；数据库列名等内部命名不同时在序列化层映射。\n\n' +
     '涉及 [应用更新与整包升级](../.harness/bifang/WORKFLOWS.md#应用更新与整包升级) 或 ' +
