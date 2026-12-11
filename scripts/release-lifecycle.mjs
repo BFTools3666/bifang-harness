@@ -373,6 +373,12 @@ async function withCurrentPrimary(operation, { apply }) {
   }
 }
 
+function requireReadyPullRequestDriver(driver) {
+  if (driver.readyPullRequestCreation !== true) {
+    throw new Error('当前项目锁定的 git.release 尚未支持新版草稿 PR 检查，请升级 Harness 受管层后重新执行 push');
+  }
+}
+
 function finalizePushDelivery(driver, remote, position, pullRequest) {
   const refs = driver.pushBranch(remote, position, pullRequest);
   const pr = driver.createPullRequest(remote, pullRequest);
@@ -408,6 +414,7 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
   const state = releaseProject(catalog, root, installed);
   const { layer, plan } = state;
   const driver = await releaseGit(state, root, 'test');
+  requireReadyPullRequestDriver(driver);
   const remote = driver.resolveRemote ? driver.resolveRemote(values.remote) : values.remote ?? 'origin';
   driver.remoteKnown(remote);
   const initialPosition = driver.inspectBranch();
@@ -475,6 +482,7 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     return { ...releaseProject(await catalogFor(member.root, layer), member.root, layer), member };
   }));
   const driver = await workspaceGitDriver(states.map(({ plan }) => plan), { root, env: stageEnvironment('test') });
+  requireReadyPullRequestDriver(driver);
   const initialPosition = driver.inspectBranch();
   const channels = [...releaseStages, ...workspaceChannels(manifest)];
   if (channels.includes(initialPosition.branch)) throw new Error('test、beta 和 release 渠道通过 release 发布');

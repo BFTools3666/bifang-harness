@@ -17,7 +17,8 @@ const directory = process.env.BIFANG_TEST_PR_DIRECTORY;
 const files = fs.readdirSync(directory).filter(name => name.endsWith('.json'));
 const read = file => JSON.parse(fs.readFileSync(path.join(directory, file), 'utf8'));
 const records = files.map(read);
-const matching = records.filter(record => record.head === option('--head') && record.base === option('--base'));
+const baseFilter = option('--base');
+const matching = records.filter(record => record.head === option('--head') && (!baseFilter || record.base === baseFilter));
 if (action === 'create') {
   const head = option('--head');
   const base = option('--base');
@@ -32,7 +33,8 @@ if (action === 'create') {
   fs.renameSync(temporary, path.join(directory, number + '.json'));
   console.log(url);
 } else if (action === 'list') {
-  console.log(JSON.stringify(matching.filter(record => record.state === option('--state'))));
+  const listed = matching.filter(record => record.state === option('--state')).slice(0, Number(option('--limit') ?? 30));
+  console.log(JSON.stringify(listed.map(record => ({ ...record, baseRefName: record.base, isCrossRepository: false }))));
 } else if (action === 'view') {
   const record = records.find(item => String(item.number) === args[0] || item.url === args[0]);
   assert.ok(record, 'PR must exist before view');

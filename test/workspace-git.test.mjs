@@ -44,6 +44,9 @@ import { engineArgs, engineFile } from './workspace.mjs';
   };
   const runWithEnv = (...args) => JSON.parse(success(cliWithEnv(...args)));
   const git = (...args) => success(execute('git', args, root));
+  const openHostedPr = (head, draft = false) => success(execute(process.execPath,
+    [prCli, 'pr', 'create', '--base', 'main', '--head', head, '--draft=false'], root,
+    { BIFANG_TEST_PR_FORCE_DRAFT: draft ? '1' : '' }));
   const write = (relative, contents) => {
     const file = path.join(root, relative);
     fs.mkdirSync(path.dirname(file), { recursive: true });
@@ -69,7 +72,7 @@ import { engineArgs, engineFile } from './workspace.mjs';
   git('config', '--local', 'commit.gpgsign', 'false');
   git('config', '--local', 'tag.gpgsign', 'false');
   git('config', '--local', 'core.hooksPath', path.join(scratch, 'unused-hooks'));
-  return { scratch, root, cli, cliAt, cliWithEnv, run, runAt, runWithEnv, git, add, write, request };
+  return { scratch, root, cli, cliAt, cliWithEnv, run, runAt, runWithEnv, git, openHostedPr, add, write, request };
 }
 
 test('one Workspace baseline commits reviewed members and leaves unrelated staging intact', t => {
@@ -269,8 +272,8 @@ test('Workspace baseline keeps out-of-scope manifest edits out of the commit', t
   assert.equal(git('status', '--porcelain'), '');
 });
 
-test('Workspace push opens a PR and both member tags publish the same merged commit', t => {
-  const { scratch, root, cli, run, runAt, git, add, request, write } = fixture(t, { pullRequests: true });
+test('Workspace push reuses a ready PR and both member tags publish the same merged commit', t => {
+  const { scratch, root, cli, run, runAt, git, openHostedPr, add, request, write } = fixture(t, { pullRequests: true });
   add('billing_server');
   add('audit_server');
   const selected = ['--project', 'billing_server', '--project', 'audit_server'];
@@ -288,9 +291,10 @@ test('Workspace push opens a PR and both member tags publish the same merged com
   write('billing_server/new.txt', 'Member source\n');
   git('add', '--', 'billing_server/new.txt');
   git('commit', '-m', 'feat: Update billing');
+  openHostedPr(workBranch);
   const memberPush = run('push', '--project', 'billing_server');
   assert.equal(memberPush.verification[0].unit.results[0].passed, 1);
-  assert.equal(memberPush.pullRequest.status, 'created');
+  assert.equal(memberPush.pullRequest.status, 'updated');
   assert.equal(memberPush.pullRequest.base, 'main');
   assert.equal(memberPush.pullRequest.head, workBranch);
   git('--git-dir', remote, 'update-ref', 'refs/heads/main', memberPush.head, initial.head);
@@ -501,7 +505,7 @@ test('central member state supports verification, upgrade, test and idempotent r
 });
 
 test('a failed release stops on a fixed branch until the correction is pushed and merged', t => {
-  const { scratch, cli, run, git, add, request, write } = fixture(t, { pullRequests: true });
+  const { scratch, cli, run, git, openHostedPr, add, request, write } = fixture(t, { pullRequests: true });
   const id = 'billing_server';
   add(id);
   add('audit_server');
@@ -535,9 +539,10 @@ test('a failed release stops on a fixed branch until the correction is pushed an
   write(unit, good + '\n');
   git('commit', '-am', 'Fix missing export headers');
   const fixed = git('rev-parse', 'HEAD');
+  openHostedPr(branch);
   const pushed = run('push', '--project', id);
   assert.equal(pushed.head, fixed);
-  assert.equal(pushed.pullRequest.status, 'created');
+  assert.equal(pushed.pullRequest.status, 'updated');
   assert.equal(pushed.pullRequest.base, 'main');
   assert.equal(pushed.pullRequest.head, branch);
   assert.equal(git('--git-dir', remote, 'rev-parse', branch), fixed);
@@ -555,7 +560,7 @@ test('a failed release stops on a fixed branch until the correction is pushed an
 });
 
 test('Workspace push stops on draft PRs and preserves branches for ready-PR retry', t => {
-  const { scratch, cli, cliWithEnv, run, runWithEnv, git, add, write } = fixture(t, { pullRequests: true });
+  const { scratch, cli, cliWithEnv, run, runWithEnv, git, openHostedPr, add, write } = fixture(t, { pullRequests: true });
   add('billing_server');
   const selected = ['--project', 'billing_server'];
   run('finalize', ...selected, '--apply', run('finalize', ...selected).sha256);
@@ -564,6 +569,7 @@ test('Workspace push stops on draft PRs and preserves branches for ready-PR retr
   git('remote', 'add', 'origin', remote);
   run('push', ...selected);
   const base = git('rev-parse', 'HEAD');
+  git('--git-dir', remote, 'update-ref', 'refs/heads/maintenance', base);
 
   const start = ['branch', 'start', ...selected, '--type', 'fixed', '--summary', 'draft-gate'];
   const { branch } = run(...start, '--apply', run(...start).sha256);
@@ -577,12 +583,16 @@ test('Workspace push stops on draft PRs and preserves branches for ready-PR retr
   assert.equal(git('ls-remote', 'origin', branchRef), '');
 
   const mockMerge = { BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote };
-  const created = cliWithEnv({ ...mockMerge, BIFANG_TEST_PR_FORCE_DRAFT: '1' }, 'push', ...selected);
-  assert.notEqual(created.status, 0);
-  assert.match(created.stderr, /禁止提交草稿 PR.*https:\/\/example\.invalid\/pull\//u);
+  const handoff = runWithEnv({ ...mockMerge, BIFANG_TEST_PR_FORCE_DRAFT: '1' }, 'push', ...selected);
+  assert.equal(handoff.pullRequest.status, 'skipped');
+  assert.equal(handoff.merge.status, 'skipped');
+  assert.equal(handoff.cleanup.status, 'skipped');
+  const prDirectory = path.join(scratch, 'pull-requests');
+  assert.deepEqual(fs.readdirSync(prDirectory), []);
   assert.equal(git('branch', '--show-current'), branch);
   assert.equal(git('--git-dir', remote, 'rev-parse', 'main'), base);
   assert.equal(git('--git-dir', remote, 'rev-parse', branchRef), first);
+  openHostedPr(branch, true);
 
   write(file, 'Invoice v2\n');
   git('add', '--', file);
@@ -593,11 +603,17 @@ test('Workspace push stops on draft PRs and preserves branches for ready-PR retr
   assert.equal(git('--git-dir', remote, 'rev-parse', branchRef), first);
   assert.equal(git('branch', '--show-current'), branch);
 
-  const prDirectory = path.join(scratch, 'pull-requests');
   const [record] = fs.readdirSync(prDirectory);
   const recordPath = path.join(prDirectory, record);
   const draft = JSON.parse(fs.readFileSync(recordPath, 'utf8'));
   assert.equal(draft.isDraft, true);
+  fs.writeFileSync(recordPath, JSON.stringify({ ...draft, base: 'maintenance' }));
+  const otherBase = cliWithEnv(mockMerge, 'push', ...selected);
+  assert.notEqual(otherBase.status, 0);
+  assert.match(otherBase.stderr, /禁止提交草稿 PR/u);
+  assert.equal(git('--git-dir', remote, 'rev-parse', branchRef), first);
+  assert.equal(git('branch', '--show-current'), branch);
+
   fs.writeFileSync(recordPath, JSON.stringify({ ...draft, isDraft: false }));
   const ready = runWithEnv(mockMerge, 'push', ...selected);
   assert.equal(ready.pullRequest.status, 'updated');
@@ -607,7 +623,7 @@ test('Workspace push stops on draft PRs and preserves branches for ready-PR retr
 });
 
 test('Workspace push syncs remote primary before checks, auto-merges PR when permitted, switches back to main and cleans branches', t => {
-  const { scratch, root, cli, run, runWithEnv, git, add, write } = fixture(t, { pullRequests: true });
+  const { scratch, root, cli, run, runWithEnv, git, openHostedPr, add, write } = fixture(t, { pullRequests: true });
   add('billing_server');
   add('audit_server');
   const selected = ['--project', 'billing_server', '--project', 'audit_server'];
@@ -669,6 +685,7 @@ test('advance the primary during the first verification', () => {
   git('-C', peer, 'add', '--', 'audit_server/peer-3.txt');
   git('-C', peer, 'commit', '-m', 'chore: peer update during verification');
   const peerHead3 = git('-C', peer, 'rev-parse', 'HEAD');
+  openHostedPr(task1.branch);
   const mergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote, BIFANG_TEST_ADVANCE_PRIMARY: '1' },
     'push', '--project', 'billing_server');
   const verifiedHeads = fs.readFileSync(gateRuns, 'utf8').trim().split('\n');
@@ -679,7 +696,7 @@ test('advance the primary during the first verification', () => {
   assert.equal(mergedPush.sync.status, 'synchronized');
   assert.equal(mergedPush.sync.baseHead, peerHead3);
   assert.notEqual(mergedPush.head, beforeSyncHead);
-  assert.equal(mergedPush.pullRequest.status, 'created');
+  assert.equal(mergedPush.pullRequest.status, 'updated');
   assert.equal(mergedPush.merge.status, 'merged');
   assert.equal(mergedPush.merge.strategy, 'merge');
   assert.equal(mergedPush.cleanup.status, 'completed');
@@ -699,10 +716,11 @@ test('advance the primary during the first verification', () => {
   write('billing_server/fix.txt', 'Fix v1\n');
   git('add', '--', 'billing_server/fix.txt');
   git('commit', '-m', 'fix: handle edge case');
+  openHostedPr(task2.branch);
   const unmergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote, BIFANG_TEST_PR_MERGE_DENIED: '1' },
     'push', '--project', 'billing_server');
   assert.equal(unmergedPush.sync.status, 'up-to-date');
-  assert.equal(unmergedPush.pullRequest.status, 'created');
+  assert.equal(unmergedPush.pullRequest.status, 'updated');
   assert.equal(unmergedPush.merge.status, 'skipped');
   assert.equal(unmergedPush.cleanup.status, 'completed');
   assert.equal(unmergedPush.cleanup.switchedTo, 'main');

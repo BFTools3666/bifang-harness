@@ -59,6 +59,8 @@ function fixture(t) {
   const refs = root => git(root, 'for-each-ref', '--format=%(refname)', 'refs/heads').split('\n');
   const pullRequests = () => fs.readdirSync(prDirectory).filter(file => file.endsWith('.json')).map(file =>
     JSON.parse(fs.readFileSync(path.join(prDirectory, file), 'utf8')));
+  const openHostedPr = head => execFileSync(process.execPath,
+    [cli, 'pr', 'create', '--base', 'main', '--head', head, '--draft=false'], { env, encoding: 'utf8' });
   const acceptPullRequest = (head, headRefOid, mergeOid, oldBase) => {
     const record = pullRequests().find(item => item.head === head && item.state === 'open');
     assert.ok(record, 'PR must exist before merging ' + head);
@@ -68,11 +70,11 @@ function fixture(t) {
       state: 'merged', isCrossRepository: false, headRefName: head, baseRefName: record.base,
       headRefOid, mergeCommit: { oid: mergeOid } }));
   };
-  return { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, acceptPullRequest };
+  return { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, openHostedPr, acceptPullRequest };
 }
 
-test('independent developers open and update PRs, release merged changes and clean only unchanged merged branches', async t => {
-  const { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, acceptPullRequest } = fixture(t);
+test('independent developers update ready PRs, release merged changes and clean only unchanged merged branches', async t => {
+  const { scratch, remote, git, identify, clone, harness, run, apply, commit, refs, pullRequests, openHostedPr, acceptPullRequest } = fixture(t);
   const maintainer = path.join(scratch, 'orders');
   const request = path.join(scratch, 'request.json');
   fs.writeFileSync(request, JSON.stringify({ projectId: 'orders', nameZh: '订单', nameEn: 'Orders',
@@ -101,7 +103,13 @@ test('independent developers open and update PRs, release merged changes and cle
   };
   git(scratch, 'init', '--bare', '--template=', '--initial-branch=main', remote);
   git(maintainer, 'remote', 'add', 'origin', remote);
-  const push = root => run(root, 'push');
+  const push = root => {
+    const head = git(root, 'branch', '--show-current');
+    if (!['main', 'master'].includes(head) && !pullRequests().some(item => item.head === head && item.state === 'open')) {
+      openHostedPr(head);
+    }
+    return run(root, 'push');
+  };
   const bootstrap = await push(maintainer);
   assert.equal(git(remote, 'rev-parse', 'main'), bootstrap.head);
   for (const branch of ['main', 'master']) git(remote, 'config', '--add', 'receive.hideRefs', 'refs/heads/' + branch);
@@ -185,7 +193,7 @@ test('independent developers open and update PRs, release merged changes and cle
   assert.match(git(bob, 'log', '-1', '--format=%B'), /^Bifang-Change-Type: fixed$/mu);
   const [featurePr, fixPr] = await Promise.all([push(alice), push(bob)]);
   for (const [report, head, ownerRoot] of [[featurePr, feature, alice], [fixPr, fixed, bob]]) {
-    assert.equal(report.pullRequest.status, 'created');
+    assert.equal(report.pullRequest.status, 'updated');
     assert.equal(report.pullRequest.base, 'main');
     assert.equal(report.pullRequest.head, head);
     assert.equal(report.merge.status, 'skipped');

@@ -111,7 +111,7 @@ export function workspaceFiles(manifest, rustInstructions) {
     '每轮改动源码前，用 `branch sync --root <Workspace>` 获取远端最新 `main` 或 `master` 并合入当前分支，接续已有分支时也须执行。' +
     (monorepo ? '多个成员共用一次同步。' : '每次加一个 `--project <ID>` 指定成员。') +
     '用户说「提交」时，提交本轮变更或沿用已有提交，再直接用 `push` 同步主分支、执行检查、推送工作分支、创建或更新 PR 并尝试自动合并。' +
-    '提交仅创建或更新可供评审的 PR。遇到已有草稿 PR 或无法确认状态时，停止推送，保留原 PR 和工作分支。创建或更新后复核状态，通过后才继续合并与清理。' +
+    '提交仅通过 Harness `push` 创建或更新可供评审的 PR。禁止用 Agent 工具或包装器绕过门禁创建草稿。遇到已有草稿 PR 或无法确认状态时，停止推送，保留原 PR 和工作分支。创建或更新后复核状态，通过后才继续合并与清理。' +
     '`push` 无需 `--apply`，发现远端主分支前进时自动重新同步并运行门禁。' +
     '遇到文件合并冲突时，通过 `git status --short` 和 `git diff --cc` 定位，核对共同版本和双方改动。按明确的业务意图解决后，用 `git add -- <已解决路径>` 和 `git merge --continue` 完成合并，再直接重跑同一个 `push`，沿用原分支和已有 PR。只有无法确定业务取舍时才保留现场并请求确认。' +
     '`refs-verified` 仅确认推送的引用，交付时核对 `pullRequest`、`merge` 和 `cleanup`。只有 `merge.status` 为 `merged` 才能报告已合并。非空远端跳过创建 PR 时保留本地和远端工作分支。PR 已建且等待合并或受仓库规则限制时保留远端工作分支。' +
