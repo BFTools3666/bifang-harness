@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { spawnSync } from 'node:child_process';
 import { pinSourceLinks, readJson, readSkill, sourceReference } from './catalog.mjs';
 import { digest, fileRecords, jsonBytes, ordinaryPath, projectStatePath, readEntry, walk, writeTree } from './lifecycle-io.mjs';
 import { stageRunnerName } from './stage-runner.mjs';
@@ -94,7 +95,7 @@ function content(file, relative, map, catalog, cache) {
   return original;
 }
 
-export function buildLayer(plan, catalog, harnessRoot, cache = uncached) {
+export function buildLayer(plan, catalog, harnessRoot, cache = uncached, installed) {
   const { roles, packSources } = catalog;
   const roleEntries = [...roles.values()];
   const entries = [...roleEntries, ...plan.steps];
@@ -104,7 +105,21 @@ export function buildLayer(plan, catalog, harnessRoot, cache = uncached) {
   map.set(workflow, 'WORKFLOWS.md');
   map.set(path.join(harnessRoot, 'CAPABILITIES.md'), 'SKILLS.md');
   const files = new Map();
-  for (const [relative, file] of sourceFiles) files.set(relative, readEntry(file, content(file, relative, map, catalog, cache)));
+  // A Windows install preserves verified modes and lets Git assign 100644 to new paths.
+  // When rendering from a locked source alone, reproduce the source checkout's index modes.
+  const windows = process.platform === 'win32';
+  const installedModes = windows && installed !== undefined ? new Map(installed?.files.map(file => [file.path, file.executable])) : undefined;
+  const sourceIndexes = new Map();
+  function sourceEntry(relative, file, bytes = fs.readFileSync(file)) {
+    if (!windows) return readEntry(file, bytes);
+    if (installedModes) return { bytes, executable: installedModes.get(relative) ?? false };
+    const root = checkoutRoot(path.dirname(file));
+    if (!root) return { bytes, executable: false };
+    if (!sourceIndexes.has(root)) sourceIndexes.set(root, gitIndexModes(root));
+    const name = path.relative(root, file).split(path.sep).join('/');
+    return { bytes, executable: indexedExecutable(sourceIndexes.get(root), name) ?? false };
+  }
+  for (const [relative, file] of sourceFiles) files.set(relative, sourceEntry(relative, file, content(file, relative, map, catalog, cache)));
 
   function row(step) {
     const creation = step.creationForm ? ' · [创建表单](' + map.get(step.creationForm.file) + ')' : '';
@@ -117,8 +132,8 @@ export function buildLayer(plan, catalog, harnessRoot, cache = uncached) {
     '## 项目能力', '', '由已确认的能力选择生成。接线和证据以本项目为准。', '',
     '| 能力 | 已安装 Skill | 来源 |', '| --- | --- | --- |', ...plan.steps.map(row)];
   files.set('SKILLS.md', { bytes: Buffer.from(lines.join('\n') + '\n') });
-  files.set('WORKFLOWS.md', readEntry(workflow, content(workflow, 'WORKFLOWS.md', map, catalog, cache)));
-  for (const file of [stageRunnerName, 'lifecycle-io.mjs']) files.set(file, readEntry(path.join(harnessRoot, 'scripts', file)));
+  files.set('WORKFLOWS.md', sourceEntry('WORKFLOWS.md', workflow, content(workflow, 'WORKFLOWS.md', map, catalog, cache)));
+  for (const file of [stageRunnerName, 'lifecycle-io.mjs']) files.set(file, sourceEntry(file, path.join(harnessRoot, 'scripts', file)));
   const selection = { schemaVersion: 1, selected: plan.selected };
   files.set('capabilities.json', { bytes: jsonBytes(selection) });
   const usedPacks = new Set(plan.steps.map(step => step.pack));
@@ -130,7 +145,40 @@ export function buildLayer(plan, catalog, harnessRoot, cache = uncached) {
   return { files, lock };
 }
 
-function readLayerContents(project) {
+function checkoutRoot(directory) {
+  for (let current = directory; ; current = path.dirname(current)) {
+    if (fs.lstatSync(path.join(current, '.git'), { throwIfNoEntry: false })) return current;
+    if (path.dirname(current) === current) return undefined;
+  }
+}
+
+function gitIndexModes(directory) {
+  const env = { ...process.env };
+  // Read the index for this checkout, even when invoked from a Git hook in another checkout.
+  for (const key of ['GIT_DIR', 'GIT_COMMON_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_PREFIX']) delete env[key];
+  const result = spawnSync('git', ['--no-optional-locks', '-c', 'core.longpaths=true', '-c', 'core.fsmonitor=false',
+    'ls-files', '--stage', '-z', '--', '.'], {
+    cwd: directory, env, encoding: 'utf8', windowsHide: true, timeout: 30_000, maxBuffer: 16 * 1024 * 1024,
+  });
+  if (result.status !== 0) {
+    throw new Error('读取受管层 Git 索引失败：' + directory + '。' + (result.error?.message ?? result.stderr.trim()));
+  }
+  const modes = new Map();
+  for (const entry of result.stdout.split('\0').slice(0, -1)) {
+    const tab = entry.indexOf('\t');
+    const [mode, , stage] = entry.slice(0, tab).split(' ');
+    modes.set(entry.slice(tab + 1), stage === '0' && (mode === '100644' || mode === '100755') ? mode : null);
+  }
+  return modes;
+}
+
+function indexedExecutable(index, name) {
+  const mode = index.get(name);
+  if (mode === null) throw new Error('受管文件的 Git 索引条目必须是未冲突的普通文件：' + name);
+  return mode === undefined ? undefined : mode === '100755';
+}
+
+function readLayerContents(project, checkWindowsIndex = true) {
   const directory = projectStatePath(project, 'bifang');
   const entry = fs.lstatSync(directory, { throwIfNoEntry: false });
   if (!entry) return null;
@@ -139,7 +187,20 @@ function readLayerContents(project) {
   if (!lock || lock.schemaVersion !== 1 || !Array.isArray(lock.files)) throw new Error('受管清单格式不正确');
   const { sha256, ...body } = lock;
   if (sha256 !== digest(body)) throw new Error('受管清单已改动，请先审阅');
-  const files = new Map([...walk(directory)].filter(([name]) => name !== lockName).map(([name, file]) => [name, readEntry(file)]));
+  const windows = process.platform === 'win32';
+  const index = windows && checkWindowsIndex && checkoutRoot(directory) ? gitIndexModes(directory) : new Map();
+  const expectedModes = windows && new Map(lock.files.map(file => [file.path, file.executable]));
+  const files = new Map();
+  for (const [name, file] of walk(directory)) {
+    if (name === lockName) continue;
+    if (!windows) {
+      files.set(name, readEntry(file));
+      continue;
+    }
+    // Untracked installations have no observable Windows execute bit. The verified inventory supplies it.
+    const executable = indexedExecutable(index, name) ?? expectedModes.get(name);
+    files.set(name, { bytes: fs.readFileSync(file), executable });
+  }
   const actual = fileRecords(files);
   if (digest(actual) !== digest(lock.files)) {
     const damaged = diffFiles(lock.files, actual);
@@ -205,8 +266,8 @@ export async function installLayer(project, bundle, expected, verify, recheck) {
   const backup = path.join(lock, 'prior');
   let keepBackup = false;
   const changed = expected !== bundle.lock.sha256;
-  function installedLayer() {
-    const layer = readLayerContents(project);
+  function installedLayer(checkWindowsIndex) {
+    const layer = readLayerContents(project, checkWindowsIndex);
     if (layer?.sha256 !== bundle.lock.sha256) throw new Error('安装后的受管清单与预览摘要不一致');
     return layer;
   }
@@ -232,7 +293,8 @@ export async function installLayer(project, bundle, expected, verify, recheck) {
     } catch (error) {
       try {
         if (installed) {
-          installedLayer();
+          // An index error can cause the install to fail. Rollback still checks the installed bytes.
+          installedLayer(false);
           fs.renameSync(target, staged);
         }
         if (expected) fs.renameSync(backup, target);

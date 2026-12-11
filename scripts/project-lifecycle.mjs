@@ -205,7 +205,7 @@ export async function prepareProject({ catalog, chosen, values, harnessRoot }, w
     const { validateOptions } = await import(pathToFileURL(step.hooks.initialize).href);
     if (validateOptions) await validateOptions({ ...context, skillResource: skillResourceFor(step, context.plan) });
   }
-  const bundle = buildLayer(plan, catalog, harnessRoot, layout?.layerCache);
+  const bundle = buildLayer(plan, catalog, harnessRoot, layout?.layerCache, null);
   const preview = { title: projectCreationTitle, root, identity, adapters, ...(requirements === undefined ? {} : { requirements }),
     identityResources: resources.receipt,
     selection: plan.selected, initializers: initializers.map(step => step.id),
@@ -460,7 +460,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const verified = await checkProject(root, plan, true, rustAdoptionBindings);
   const { repositoryIdentity } = await importCapabilityScript([catalog.capabilities.get('git.release')], 'git.release',
     'scripts/repository.mjs', '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
-  const bundle = buildLayer(plan, catalog, harnessRoot);
+  const bundle = buildLayer(plan, catalog, harnessRoot, undefined, current);
   const rustInstructions = rustAgentInstructions(bundle);
   const memberFiles = memberAgentRuleFiles(root);
   const created = projectStatePath(root, 'creation.json');
