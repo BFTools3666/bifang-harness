@@ -222,6 +222,19 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
   const state = 'suite_server/.harness/bifang/';
   const inventory = JSON.parse(read(state + 'inventory.json'));
   const map = read(state + 'SKILLS.md');
+  const standards = harness('load', '--root', root, '--project', 'suite_server', '--role', 'developer',
+    '--task', 'Rust 技术标准 Jiff');
+  const generalStandard = state + 'skills/bifang-rust-dependency-review/references/technology-standards.md';
+  const serverStandard = state + 'skills/rust-server-adapter/references/tokio-axum-ecosystem.md';
+  for (const file of [generalStandard, serverStandard]) {
+    assert.ok(standards.taskGuides.some(guide => guide.file === path.join(root, file)), file);
+  }
+  assert.match(read(generalStandard), /\bJiff\b/u);
+  const standardLink = path.relative(path.dirname(serverStandard), generalStandard).split(path.sep).join('/');
+  assert.ok(read(serverStandard).includes('](' + standardLink + ')'));
+  const authStandard = harness('load', '--root', root, '--project', 'suite_server', '--role', 'developer',
+    '--task', '访问令牌');
+  assert.ok(authStandard.taskGuides.some(item => item.file.endsWith('/references/authentication-and-authorization.md')));
   const guide = 'references/infrastructure.md';
   assert.ok(fs.existsSync(path.join(root, state, 'skills/rust-server-adapter/', guide)));
   for (const name of ['persistence', 'mongodb', 'cache', 'message-queue', 'object-storage', 'grpc', 'logging', 'http-middleware']) {

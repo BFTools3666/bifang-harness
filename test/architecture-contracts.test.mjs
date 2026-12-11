@@ -47,6 +47,11 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(rustPack.pack, 'rust-server');
   assert.equal(rustPack.synced, false);
   assert.equal(rustPack.syncCommand, 'node scripts/harness.mjs packs sync --pack rust-server');
+  const rustStandards = runRaw(['discover', '--query', 'Rust 技术标准', '--cache-dir', cache]);
+  assert.equal(rustStandards.status, 0, rustStandards.stderr);
+  const standardsMatches = JSON.parse(rustStandards.stdout).matches;
+  assert.ok(standardsMatches.some(item => item.pack === 'rust' && item.synced === false));
+  assert.ok(standardsMatches.some(item => item.id === 'rust-server.adapter' && item.synced === false));
   const rustTopics = runRaw(['discover', '--pack', 'rust-server', '--query', '事务发件箱 上游超时', '--cache-dir', cache]);
   assert.equal(rustTopics.status, 0, rustTopics.stderr);
   assert.ok(JSON.parse(rustTopics.stdout).matches.some(item => item.id === 'rust-server.adapter' && item.synced === false));
@@ -284,10 +289,12 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   assert.doesNotMatch(policy, /superpowers|task_worktrees|parallel_worktree_subagents/u);
   assert.match(policy, /完成 Git 同步后结束/u);
   assert.match(policy, /`branch start`，同时将本地主分支与远端对齐/u);
-  assert.match(policy, /提交本轮变更或沿用已有提交，再运行 `push` 先拉取主分支最新代码、检查并推送工作分支、创建或更新 PR 并尝试自动合并.*切回主分支并清理业务分支/u);
   const workspaceInstructions = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
   assert.match(workspaceInstructions, /`branch start` 从远端主分支创建对应分支，同时将本地主分支与远端对齐/u);
-  assert.match(workspaceInstructions, /提交本轮变更或沿用已有提交，再直接用 `push` 先拉取主分支最新代码.*创建或更新 PR 并尝试自动合并.*切回主分支并清理业务分支/u);
+  for (const instructions of [policy, workspaceInstructions]) {
+    assert.match(instructions, /`push` 同步主分支.*推送工作分支、创建或更新 PR 并尝试自动合并/u);
+    assert.match(instructions, /遇到已有草稿 PR 或无法确认状态时，停止推送，保留原 PR 和工作分支/u);
+  }
   assert.match(workspaceInstructions, /最新远端 `main` 或 `master`.*`test`、`beta` 或 `release`/u);
   assert.match(workspaceInstructions, /建 `fixed` 分支.*推送、创建 PR 并尝试自动合并.*切回主分支并清理业务分支/u);
   assert.match(workspaceInstructions, /仅在用户明确要求打包时，从已发布标签/u);

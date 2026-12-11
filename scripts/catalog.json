@@ -107,15 +107,15 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust",
       "branch": "main",
       "title": "共用 Rust 标准",
-      "summary": "BeautifulRust 写法规范、Cargo 工作区、依赖准入、文件与进程契约、代码审查与 Rust 迁移。",
-      "keywords": ["Rust", "Cargo", "BeautifulRust", "Core", "rust-anything", "代码审查", "迁移"]
+      "summary": "Rust 共用技术标准与依赖准入，覆盖 Tokio、Jiff、Serde、tracing、Cargo 工作区、代码审查与迁移。",
+      "keywords": ["Rust", "Rust 技术标准", "Rust 事实标准", "Tokio", "Jiff", "Serde", "tracing", "Cargo", "BeautifulRust", "Core", "rust-anything", "代码审查", "迁移"]
     },
     "rust-server": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust-server",
       "branch": "main",
       "title": "Rust Server",
-      "summary": "Axum + Tokio 后端服务、REST/GraphQL/实时协议、可选基础设施，以及接口兼容、请求治理、幂等与迁移、资源授权和可靠投递的业务规则。",
-      "keywords": ["Rust Server", "Axum", "Tokio", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换", "数据库迁移", "应用更新", "整包升级", "OTA", "公开验证材料"],
+      "summary": "Rust Server 默认技术栈与业务规则，涵盖 Tokio、Axum/Tower、Scalar/OpenAPI、async-graphql、SeaORM 和按需基础设施。",
+      "keywords": ["Rust Server", "Rust 技术标准", "Rust 事实标准", "Rust Server 技术栈", "Axum", "Tokio", "async-graphql", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换", "数据库迁移", "应用更新", "整包升级", "OTA", "公开验证材料"],
       "creation": {
         "order": 6,
         "adapter": "rust-server.adapter",

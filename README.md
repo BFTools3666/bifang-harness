@@ -213,6 +213,8 @@ node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --r
 
 在开发能力表单中选择 Rust 后端服务。Go Server 与 Rust Server 共用 `_server` 成员后缀，同一批创建时选择其中一个。Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
 
+用 `node scripts/harness.mjs discover --query 'Rust 技术标准'` 查找共用 Rust 选型和 Rust Server 默认栈。共用标准说明何时启用 Tokio、Serde 和 tracing。Jiff 在业务需要日期或时区处理时按需启用。服务端标准说明 Axum/Tower、Scalar/OpenAPI、async-graphql 和 SeaORM 的生成与验收入口。 [共用 Rust 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/references/technology-standards.md) · [Rust Server 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-adapter/references/tokio-axum-ecosystem.md)
+
 REST API 和 GraphQL 查询随服务生成，日志同时输出到控制台和轮转文件。详细表单按下列顺序收集适用设置，每轮确认一项。
 
 1. 数据库默认使用 SQLite。也可选择 PostgreSQL、MySQL、MongoDB 或关闭数据库。
