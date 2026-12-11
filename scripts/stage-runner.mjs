@@ -112,16 +112,20 @@ function cargoBuildRoute(route, cwd, projectRoot) {
   const wrapped = manager && manager !== 'npx' && ['run', 'run-script', 'exec', 'dlx'].includes(action);
   const tool = wrapped ? packageOperand(route.args, actionIndex + 1) : actionIndex;
   const script = route.args[tool];
-  const invokesTauri = (wrapped || manager === 'npx' || manager === 'pnpm') &&
+  const packageTool = wrapped || manager === 'npx' || manager === 'pnpm';
+  const invokesTauri = packageTool &&
     /^(?:tauri|@tauri-apps\/cli(?:@[^\s]+)?)$/u.test(script);
   const tauri = route.capability === 'tauri.package' || route.id === 'tauri' ||
     /^tauri(?:\.exe)?$/iu.test(route.command) || invokesTauri;
   const nshPackage = route.capability === 'nsh.package';
-  const nsh = route.capability === 'nsh.adapter' || route.id === 'nsh' || route.id?.startsWith('nsh-') || route.command === 'nsh';
+  const nshExecutable = /^nsh(?:\.exe)?$/iu;
+  const invokesNsh = packageTool && nshExecutable.test(script);
+  const nsh = invokesNsh || nshExecutable.test(path.basename(route.command)) ||
+    route.capability === 'nsh.adapter' || route.id === 'nsh' || route.id?.startsWith('nsh-');
   const nshChecker = route.args.some(arg => /(?:^|[/\\])(?:check_nsh_toolchain|run_scoped_tests)\.mjs$/u.test(arg));
   if (!(direct || tauri || nshPackage || nsh || nshChecker || route.reporter === 'cargo' || cargo)) return;
 
-  if (!cargo && manager && (invokesTauri || nshPackage) && route.args.slice(0, tool).some(arg =>
+  if (!cargo && manager && (invokesTauri || invokesNsh || nshPackage) && route.args.slice(0, tool).some(arg =>
     packageScopeOptions.has(arg.split('=', 1)[0]) || /^-[CFw]./u.test(arg))) {
     throw new Error('改变包管理器工作范围的 Rust 命令需要声明 cargo.manifestPath 和实际构建目录');
   }

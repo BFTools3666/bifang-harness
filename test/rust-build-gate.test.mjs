@@ -34,6 +34,7 @@ test('managed unit routes load the registered Monorepo Cargo gate and pass the w
   write('.harness/projects/desktop/bifang/skills/bifang-rust-core/' + cargoBuildResource, gate);
   write('Cargo.toml');
   const runner = write('desktop/unit.mjs', `import assert from 'node:assert/strict';
+    assert.equal(process.env.CARGO_TARGET_DIR, ${JSON.stringify(directory + '-shared-target')});
     assert.deepEqual(JSON.parse(process.env.BIFANG_TEST_RUST_CONFIG), ${JSON.stringify({
       projectRoot: directory, buildDirectory: member, args: [],
     })});
@@ -111,6 +112,42 @@ test('malformed Rust route metadata fails before invoking its build wrapper', t 
   const route = { command: process.execPath, args: ['--version'] };
   for (const cargo of [null, {}, [], { manifestPath: '/app/Cargo.toml' }, { manifestPath: 'app/Cargo.toml', buildDirectory: 'C:/app' }]) {
     assert.throws(() => spawnStage({ ...route, cargo }, directory, 'dev'), /相对于项目根/u);
+  }
+});
+
+test('NSH executables and package-manager routes use the Cargo gate without a capability or NSH route ID', t => {
+  const { directory, write, gate } = fixture(t);
+  const cargoConfigFile = write('host-gate.mjs', gate);
+  const block = { BIFANG_TEST_BLOCK_BUILD: '1', PATH: '' };
+  for (const [command, args] of [
+    ['nsh.exe', ['check']],
+    ['pnpm', ['exec', 'nsh', 'check']],
+    ['npm', ['exec', '--', 'nsh', 'check']],
+    ['npx', ['--no-install', 'nsh', 'check']],
+  ]) {
+    assert.throws(() => spawnStage({ command, args, id: 'check' }, directory, 'dev', block, { cargoConfigFile }), error => {
+      assert.deepEqual(JSON.parse(error.message), { projectRoot: directory, buildDirectory: directory, args: [] });
+      return true;
+    });
+  }
+});
+
+test('NSH package-manager routes that select another directory declare the Cargo build location', t => {
+  const { directory, write, gate } = fixture(t);
+  const cargoConfigFile = write('host-gate.mjs', gate);
+  const manifestPath = write('app/Cargo.toml');
+  for (const route of [
+    { command: 'pnpm', args: ['-C', 'app', 'exec', 'nsh', 'check'] },
+    { command: 'npm', args: ['exec', '--workspace', 'app', '--', 'nsh', 'check'] },
+  ]) {
+    assert.throws(() => spawnStage(route, directory, 'dev', { PATH: '' }), /需要声明 cargo\.manifestPath/u);
+    assert.throws(() => spawnStage({ ...route, cargo: { manifestPath: 'app/Cargo.toml' } }, directory, 'dev',
+      { BIFANG_TEST_BLOCK_BUILD: '1' }, { cargoConfigFile }), error => {
+      assert.deepEqual(JSON.parse(error.message), {
+        projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args: [],
+      });
+      return true;
+    });
   }
 });
 
