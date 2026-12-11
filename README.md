@@ -136,7 +136,7 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展、Go Server、Rust Server、Rust CLI 与 Rust stdio MCP 各有自己的子目录、依赖和版本，能力选择以成员状态目录中的 `bifang/capabilities.json` 为准。
 
-创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli` 或 `_mcp`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `bifang-demo`。
+创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli` 或 `_mcp`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `example-app`。
 
 用户说「创建项目」时从 `form create --workspace-members` 开始，新建包含所选成员的 Workspace。用户指定已有下游 Workspace，或继续之前已为同一请求创建 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。仅在用户明确要求创建空 Workspace 时使用 `form workspace`。名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。再单独收集用户指定的保存位置。每轮只问一个适用且尚未确认的问题。
 
@@ -270,26 +270,26 @@ node scripts/harness.mjs form create --workspace-members --phase details --cache
   --select nsh.adapter --select react-web.adapter --select go-server.adapter
 ```
 
-`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `bifang_demo`，所选适配器由 `--select` 决定，无需在请求中重复填写。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。在 `adapterOptions` 中按包 ID 分别记录各端设置，例如 `{"nsh":{"serverMode":"none"},"react-web":{"serverMode":"create"}}`。这组设置让 NSH 先离线起步，Web 连接同批创建的 Go 服务。
+`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `example_app`，所选适配器由 `--select` 决定，无需在请求中重复填写。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。在 `adapterOptions` 中按包 ID 分别记录各端设置，例如 `{"nsh":{"serverMode":"none"},"react-web":{"serverMode":"create"}}`。这组设置让 NSH 先离线起步，Web 连接同批创建的 Go 服务。
 
 将创建请求存到目标目录之外，用以下命令核对请求和实际目录。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其他参数并加 `--apply`。
 
 ```sh
-node scripts/harness.mjs create --workspace-members --root /path/to/bifang-demo \
-  --request /path/to/bifang_demo.json --cache-dir "$pack_cache" \
+node scripts/harness.mjs create --workspace-members --root /path/to/example-app \
+  --request /path/to/example_app.json --cache-dir "$pack_cache" \
   --select nsh.adapter --select nsh.desktop --select react-web.adapter --select go-server.adapter
 ```
 
 创建后，NSH、Go 和 React Web 各自作为根级成员登记。Go 的 `go.mod` 和 React Web 的 `package.json` 位于各自的成员目录根。升级与打包从所选成员进入。
 
 ```text
-bifang-demo/
+example-app/
 ├── AGENTS.md
-├── bifang_demo_nsh/
-├── bifang_demo_server/
-├── bifang_demo_web/
+├── example_app_nsh/
+├── example_app_server/
+├── example_app_web/
 ├── framework/
-│   └── bifang_demo_domain/
+│   └── example_app_domain/
 ├── Cargo.toml
 └── workspace.json
 ```
@@ -688,7 +688,7 @@ node scripts/harness.mjs build --local rust-server.local-build --root /path/to/w
 
 Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目录位于项目根。每次成功构建分别保存到 `release/artifacts/<成员>/<阶段>/<版本>/<能力>/<目标>/build-<唯一标识>/`。例如，连续两次为同一版本构建 Web 站点，会得到两个独立目录。
 
-- `files/` 保存该轮交付的完整文件或目录。macOS 的 `.dmg` 与 Windows 的 `.exe` 安装包一律命名为 `{应用英文名}_v{版本}_{arch} for {操作系统}.{dmg|exe}`，例如 `DDRank_v1.2.3_arm64 for macOS.dmg`、`DDRank_v1.2.3_x64 for Windows.exe`。应用英文名取 Workspace 根 `workspace.json` 顶层的 `nameEn`，独立项目取 `creation.json` 的 `project.nameEn`；`arch` 为构建宿主的 `arm64` 或 `x64`。规则由 Harness 收集时统一执行，能力包不能改写或跳过。缺少英文名、版本或架构不受支持时，构建在执行前停止；同一批次出现同名安装包时停止。其他制品保留原生名称。
+- `files/` 保存该轮交付的完整文件或目录。macOS 的 `.dmg` 与 Windows 的 `.exe` 安装包一律命名为 `{应用英文名}_v{版本}_{arch} for {操作系统}.{dmg|exe}`，例如 `ExampleApp_v1.2.3_arm64 for macOS.dmg`、`ExampleApp_v1.2.3_x64 for Windows.exe`。应用英文名取 Workspace 根 `workspace.json` 顶层的 `nameEn`，独立项目取 `creation.json` 的 `project.nameEn`；`arch` 为构建宿主的 `arm64` 或 `x64`。规则由 Harness 收集时统一执行，能力包不能改写或跳过。缺少英文名、版本或架构不受支持时，构建在执行前停止；同一批次出现同名安装包时停止。其他制品保留原生名称。
 - `manifest.json` 记录发布身份、验证结果，以及每项制品的原始路径、改名前的原生文件名（`sourceName`）、归档相对路径、类型、字节数与 SHA-256。单文件采用文件摘要，目录采用包含文件内容和相对路径的树摘要。
 
 `build --apply` 在构建成功后收集制品。发布打包时，Harness 对副本执行已选制品 E2E。命令成功时返回 `artifacts`（最终制品的绝对路径数组）和 `manifest`（清单路径）。交付时使用这两个字段定位本轮结果。

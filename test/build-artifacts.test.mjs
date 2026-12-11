@@ -201,21 +201,21 @@ test('executes a route with private output and rejects stale declared products f
 
 test('desktop installers always take the fixed name and other artifacts keep theirs', async t => {
   const { directory, write } = fixture(t);
-  assert.equal(installerName({ nameEn: 'DDRank', version: '1.2.3', target: 'macos', arch: 'arm64' }),
-    'DDRank_v1.2.3_arm64 for macOS.dmg');
+  assert.equal(installerName({ nameEn: 'ExampleApp', version: '1.2.3', target: 'macos', arch: 'arm64' }),
+    'ExampleApp_v1.2.3_arm64 for macOS.dmg');
   assert.equal(installerName({ nameEn: 'Bifang Test Project', version: '1.2.3', target: 'windows', arch: 'x64' }),
     'Bifang Test Project_v1.2.3_x64 for Windows.exe');
   for (const invalid of [{ nameEn: '毕方' }, { nameEn: 'A/B' }, { nameEn: undefined }, { version: undefined },
     { version: 'working-tree' }, { arch: 'ia32' }, { target: 'linux' }]) {
-    assert.throws(() => installerName({ nameEn: 'DDRank', version: '1.2.3', target: 'macos', arch: 'arm64', ...invalid }));
+    assert.throws(() => installerName({ nameEn: 'ExampleApp', version: '1.2.3', target: 'macos', arch: 'arm64', ...invalid }));
   }
-  const installer = { nameEn: 'DDRank', version: '1.2.3', arch: 'x64' };
+  const installer = { nameEn: 'ExampleApp', version: '1.2.3', arch: 'x64' };
   const target = { ...identity, target: 'windows' };
-  const setup = write('out/DDRank_1.2.3_x64-setup.exe', 'setup');
-  const portable = write('out/DDRank.zip', 'zip');
+  const setup = write('out/ExampleApp_1.2.3_x64-setup.exe', 'setup');
+  const portable = write('out/ExampleApp.zip', 'zip');
   const result = await collectBuild({ directory, identity: target, installer, sources: [setup, portable], verify: () => passed });
-  assert.deepEqual(result.artifacts.map(file => path.basename(file)), ['DDRank_v1.2.3_x64 for Windows.exe', 'DDRank.zip']);
-  assert.equal(manifest(result).artifacts[0].sourceName, 'DDRank_1.2.3_x64-setup.exe');
+  assert.deepEqual(result.artifacts.map(file => path.basename(file)), ['ExampleApp_v1.2.3_x64 for Windows.exe', 'ExampleApp.zip']);
+  assert.equal(manifest(result).artifacts[0].sourceName, 'ExampleApp_1.2.3_x64-setup.exe');
   assert.equal(manifest(result).artifacts[1].sourceName, undefined);
   const second = write('out/other-setup.EXE', 'other');
   await assert.rejects(collectBuild({ directory, identity: target, installer, sources: [setup, second], verify: () => passed }),
