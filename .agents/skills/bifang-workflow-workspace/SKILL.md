@@ -9,7 +9,7 @@ description: 引导创建项目、追加子项目或准备空 Workspace，确定
 
 用 `create --workspace-members` 或 `add --workspace-members` 核对请求和路径。以「创建项目」为标题展示完整信息、Workspace 根路径和各成员的实际目录。用户确认后，把命令返回的 Workspace 绝对路径传给 `--root`，沿用其余参数并加 `--apply`。核对实际成员目录、所选框架入口及 `workspace.json` 登记后报告完成。
 
-每种所选适配器在 Workspace 根下生成一个直接子目录。Harness 将 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli` 或 `_mcp` 加到基础标识末尾，目录名与成员 ID 一致。例如，Workspace 为 `bifang-demo`、基础标识为 `bifang_demo` 时，NSH、Go 服务和 React Web 分别位于 `bifang_demo_nsh/`、`bifang_demo_server/` 和 `bifang_demo_web/`，共享业务库在同一根的 `framework/`。
+每种所选适配器在 Workspace 根下生成一个直接子目录。Harness 将 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli` 或 `_mcp` 加到基础标识末尾，目录名与成员 ID 一致。例如，Workspace 为 `example-app`、基础标识为 `example_app` 时，NSH、Go 服务和 React Web 分别位于 `example_app_nsh/`、`example_app_server/` 和 `example_app_web/`，共享业务库在同一根的 `framework/`。
 
 只在 Workspace 根生成 `AGENTS.md`。先读取该文件的共用规则及当前路径适用的规则，再从成员受管层加载相应能力 Skill。
 
@@ -17,7 +17,7 @@ description: 引导创建项目、追加子项目或准备空 Workspace，确定
 
 用 `scope --root <Workspace> --project <ID>` 解析本轮范围，跨项目变更重复传入 `--project`。用相同的范围运行 `load --role developer`、`test` 或 `verify`。对集中存放状态的登记成员，从 Workspace 的 `.harness/projects/<ID>/` 读取阶段配置和受管层。产品入口与更新说明留在成员目录。历史版本按当次检出的布局读取。根目录可用 `pnpm run projects` 查看入口，使用 `pnpm run dev <项目 ID> [开发入口]` 或 `pnpm run debug <项目 ID> [开发入口]`。依赖、端口和其他运行设置沿用成员配置。从根操作 Git。本轮源码发布所选成员共用一次门禁答复。用户明确要求打包时，沿用用户指定的成员或「全部」，逐成员从已发布标签构建。范围未指定时，从 `form package --root <Workspace>` 列出登记成员供一次多选。用 `workflow.records` 记录本轮 Plan、ADR 和 ChangeLog。
 
-各端把业务规则、领域模型、用例、计算逻辑和业务测试放在根 `framework/<库名>/`。例如，NSH 的初始化模板会生成宿主调用的 Core API，Harness 把业务实现及单元测试移到 `framework/bifang_demo_domain/`，成员里的 Core 通过相对 Cargo 依赖重新导出接口。用 Node 包、Rust crate、Go module 等语言原生清单声明库，应用成员通过相对于清单的路径引用。拒绝本机绝对路径，跨成员本地依赖解析到当前 Workspace 的 `framework/`。从发布标签读取对应的共享库源码。
+各端把业务规则、领域模型、用例、计算逻辑和业务测试放在根 `framework/<库名>/`。例如，NSH 的初始化模板会生成宿主调用的 Core API，Harness 把业务实现及单元测试移到 `framework/example_app_domain/`，成员里的 Core 通过相对 Cargo 依赖重新导出接口。用 Node 包、Rust crate、Go module 等语言原生清单声明库，应用成员通过相对于清单的路径引用。拒绝本机绝对路径，跨成员本地依赖解析到当前 Workspace 的 `framework/`。从发布标签读取对应的共享库源码。
 
 同一产品同时提供 CLI 和本地 stdio MCP 时，按 [CLI 与 MCP 共用领域库](references/cli-mcp-shared-core.md) 连接通用用例，并分别验证命令行和协议输出。
 
