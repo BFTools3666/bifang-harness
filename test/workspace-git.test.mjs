@@ -327,12 +327,15 @@ test('Workspace push reuses a ready PR and both member tags publish the same mer
   assert.equal(git('status', '--porcelain'), '');
 });
 
-test('Workspace push scopes member records by path, including deletions and both sides of a move', t => {
+test('Workspace push scopes declared member documentation and records by path', t => {
   const { scratch, root, cli, run, git, add, write } = fixture(t);
   const billing = 'billing_server';
   const audit = 'audit_server';
   add(billing);
   add(audit);
+  const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
+  manifest.projects.find(project => project.id === billing).versionInputs = { base: 'saas', paths: ['docs/' + billing] };
+  write('workspace.json', JSON.stringify(manifest, null, 2) + '\n');
   const baseline = ['finalize', '--project', billing, '--project', audit];
   run(...baseline, '--apply', run(...baseline).sha256);
   const remote = path.join(scratch, 'records.git');
@@ -354,6 +357,13 @@ test('Workspace push scopes member records by path, including deletions and both
   const plan = 'docs/work_plan/' + billing + '/invoice-export.md';
   const adr = 'docs/adr/' + billing + '/export-format.md';
   const change = 'docs/changelog/' + billing + '/export-available.md';
+  write('docs/' + billing + '/README.md', 'Billing guide\n');
+  write('docs/' + billing + '/integration/openapi.yaml', 'openapi: 3.1.0\n');
+  commit('Add declared billing documentation');
+  assert.deepEqual(run(...push, '--project', billing).projects.map(project => project.id), [billing]);
+  blockedFor(audit, billing);
+  syncBaseline();
+
   write(plan, 'Plan\n');
   write(adr, 'Decision\n');
   commit('Add billing records');
@@ -376,7 +386,8 @@ test('Workspace push scopes member records by path, including deletions and both
   assert.equal(run(...push, '--project', billing, '--project', audit).status, 'preview');
   syncBaseline();
 
-  for (const record of ['docs/adr/_shared/interface.md', 'docs/changelog/legacy.md', 'docs/adr/unknown/new.md']) {
+  for (const record of ['docs/adr/_shared/interface.md', 'docs/changelog/legacy.md', 'docs/adr/unknown/new.md',
+    'docs/_shared/guide.md', 'docs/' + audit + '/README.md']) {
     write(record, 'Workspace decision\n');
     commit('Add ' + record);
     blockedFor(billing, audit);
