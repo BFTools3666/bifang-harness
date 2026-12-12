@@ -377,6 +377,8 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
     passed: totalIssues === 0,
     totalIssues,
     structureIssues,
+    // An older launcher renders the upgraded child's report after self-update --apply.
+    nonCompliantScripts: [],
     pythonWarnings,
     cargoTargetOverrides,
     brokenReferences,

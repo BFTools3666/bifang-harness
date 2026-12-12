@@ -510,6 +510,7 @@ test('self-update warns on Python and blocks completion on Rust target overrides
   assert.equal(applied.upgradeComplete, false);
   assert.equal(applied.compliancePassed, false);
   assert.equal(applied.recheck.passed, false);
+  assert.deepEqual(applied.targets[0].compliance.nonCompliantScripts, []);
   assert.match(fs.readFileSync(path.join(f.harnessLocal, skillRel), 'utf8'), /recheck-skill-v2/u);
 
   // 未整改前直接执行 --recheck 返回非零退出码并列出所有未通过项。

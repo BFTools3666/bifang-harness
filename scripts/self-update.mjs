@@ -944,7 +944,7 @@ export function renderSelfUpdateReport(report) {
           const location = item.line ? `${item.relative}:${item.line}` : item.relative;
           lines.push(`  - [${item.category}] \`${location}\` · ${item.reason} · 建议：${item.recommendation}`);
         }
-        if (c.pythonWarnings.length) {
+        if (c.pythonWarnings?.length) {
           lines.push(`- Python 警告（不阻断） ${c.pythonWarnings.length} 项`);
           for (const item of c.pythonWarnings) {
             const location = item.line ? `${item.relative}:${item.line}` : item.relative;
