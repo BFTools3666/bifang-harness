@@ -507,11 +507,16 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
       : driver.branchChanges(remoteHead ?? pullRequest?.baseHead, position.head, { fromMergeBase: !remoteHead });
     const affected = new Set();
     for (const file of changes ?? []) {
-      const recordOwner = /^docs\/(?:work_plan|adr|changelog)\/([^/]+)\/[^/]+\.md$/u.exec(file)?.[1];
-      const documentationOwner = /^docs\/([^/]+)\//u.exec(file)?.[1];
-      const member = manifest.projects.find(project => project.id === recordOwner || file.startsWith(project.directory + '/') ||
-        file.startsWith('.harness/projects/' + project.id + '/') ||
-        (project.id === documentationOwner && project.versionInputs?.paths?.includes('docs/' + project.id)));
+      const docsDirectory = /^docs\/([^/]+)\//u.exec(file)?.[1];
+      const isRecordDirectory = ['work_plan', 'adr', 'changelog'].includes(docsDirectory);
+      const recordOwner = isRecordDirectory ? /^docs\/[^/]+\/([^/]+)\/[^/]+\.md$/u.exec(file)?.[1] : undefined;
+      const documentationOwner = isRecordDirectory ? undefined : docsDirectory;
+      const member = manifest.projects.find(project => {
+        const versionPaths = project.versionInputs?.paths;
+        return project.id === recordOwner || file.startsWith(project.directory + '/') ||
+          file.startsWith('.harness/projects/' + project.id + '/') ||
+          (project.id === documentationOwner && Array.isArray(versionPaths) && versionPaths.includes('docs/' + project.id));
+      });
       if (member) affected.add(member.id);
       else for (const project of manifest.projects) affected.add(project.id);
     }

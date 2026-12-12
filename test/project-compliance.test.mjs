@@ -64,3 +64,29 @@ test('Node test globs resolve from the stage cwd and require a regular file matc
   assert.equal(broken.passed, false);
   assert.deepEqual(broken.brokenReferences.map(item => item.reference), [missing, directory, missingFile, glob, glob]);
 });
+
+test('Node test selectors exclude option operands and allow directory arguments', t => {
+  const { root, audit } = fixture(t);
+  const stage = (...args) => ({ cwd: '.', command: 'node', args });
+  const configure = (...unit) => write(root, '.harness/stages.json', { test: { unit } });
+  const preload = './scripts/setup[dev].mjs';
+  const missing = 'test/missing.test.mjs';
+  write(root, preload, 'export {};\n');
+  write(root, 'test/report.test.mjs', 'export {};\n');
+  write(root, 'wrapper.mjs', 'export {};\n');
+  configure(
+    stage('--import', preload, '--test', '--test-reporter', 'tap', '--test-reporter-destination', 'results[ci].tap', 'test/*.test.mjs'),
+    stage('--test', 'test'),
+    stage('--test', '--', 'test/report.test.mjs'),
+    stage('wrapper.mjs', '--test', 'id[ab]'),
+    stage('--', 'wrapper.mjs', '--test', 'id[ab]'),
+  );
+  assert.equal(audit().passed, true);
+
+  fs.rmSync(path.join(root, preload));
+  configure(
+    stage('--test', '--import', preload, missing),
+    stage('--test', '--import=' + preload, 'test'),
+  );
+  assert.deepEqual(audit().brokenReferences.map(item => item.reference), [preload, missing, preload]);
+});

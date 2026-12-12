@@ -330,10 +330,15 @@ test('Workspace push reuses a ready PR and both member tags publish the same mer
 test('Workspace push scopes declared member documentation and records by path', t => {
   const { scratch, root, cli, run, git, add, write } = fixture(t);
   const billing = 'billing_server';
-  const audit = 'audit_server';
+  const audit = 'adr';
+  const auditSource = 'audit_server';
+  add(auditSource);
   add(billing);
-  add(audit);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
+  const auditMember = manifest.projects.find(project => project.id === auditSource);
+  auditMember.id = audit;
+  auditMember.versionInputs = { base: 'saas', paths: ['docs/adr'] };
+  manifest.backend.member = audit;
   manifest.projects.find(project => project.id === billing).versionInputs = { base: 'saas', paths: ['docs/' + billing] };
   write('workspace.json', JSON.stringify(manifest, null, 2) + '\n');
   const baseline = ['finalize', '--project', billing, '--project', audit];
@@ -387,10 +392,11 @@ test('Workspace push scopes declared member documentation and records by path', 
   syncBaseline();
 
   for (const record of ['docs/adr/_shared/interface.md', 'docs/changelog/legacy.md', 'docs/adr/unknown/new.md',
-    'docs/_shared/guide.md', 'docs/' + audit + '/README.md']) {
+    'docs/_shared/guide.md', 'docs/' + auditSource + '/README.md']) {
     write(record, 'Workspace decision\n');
     commit('Add ' + record);
     blockedFor(billing, audit);
+    blockedFor(audit, billing);
     syncBaseline();
   }
 });

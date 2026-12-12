@@ -21,8 +21,16 @@ const requiredGitAttributes = [
 const localScriptToken = /(?:^|[\s"'`])((?:\.\.?\/|\.harness\/|\.agents\/|scripts\/)[^\s"'`;&|]+?\.(?:[cm]?[jt]s|tsx?|sh|bash|zsh|ps1|bat|cmd|pyw?))(?=$|[\s"'`;&|])/gu;
 const localScriptArgument = /^(?:\.\.?\/|\.harness\/|\.agents\/|scripts\/).+\.(?:[cm]?[jt]s|tsx?|sh|bash|zsh|ps1|bat|cmd|pyw?)$/u;
 const globSyntax = /[*?\[{}]|[+@!]\(/u;
-const nodeTestFilterOptions = new Set([
-  '--test-name-pattern', '--test-skip-pattern', '--test-coverage-include', '--test-coverage-exclude',
+const nodeScriptOptions = new Set([
+  '-r', '--require', '--import', '--loader', '--experimental-loader', '--test-global-setup',
+]);
+const nodeValueOptions = new Set([
+  '-C', '--conditions', '--config-file', '--experimental-config-file', '--env-file', '--env-file-if-exists',
+  '--input-type', '--experimental-test-tag-filter', '--test-concurrency', '--test-timeout', '--test-shard',
+  '--test-isolation', '--experimental-test-isolation', '--test-name-pattern', '--test-skip-pattern',
+  '--test-reporter', '--test-reporter-destination', '--test-rerun-failures', '--test-random-seed',
+  '--test-coverage-include', '--test-coverage-exclude', '--test-coverage-lines',
+  '--test-coverage-functions', '--test-coverage-branches',
 ]);
 
 function toPosix(relative) {
@@ -107,6 +115,31 @@ function checkScriptReferencesInPackageJson(root, baseDir, brokenReferences) {
   }
 }
 
+function nodeTestInputs(command, args) {
+  if (!/^node(?:\.exe)?$/iu.test(command) || !args.includes('--test')) return null;
+  let enabled = false;
+  let firstInput = args.length;
+  const optionReferences = new Map();
+  for (let index = 0; index < args.length; index += 1) {
+    const arg = args[index];
+    if (typeof arg !== 'string') return null;
+    // Node stops reading options at its first positional argument.
+    if (arg === '--' || arg === '-' || !arg.startsWith('-')) {
+      firstInput = arg === '--' ? index + 1 : index;
+      break;
+    }
+    if (arg === '--test') enabled = true;
+    const [option] = arg.split('=', 1);
+    if (nodeScriptOptions.has(option)) {
+      if (arg === option) optionReferences.set(++index, args[index]);
+      else optionReferences.set(index, arg.slice(option.length + 1));
+    } else if (arg === option && nodeValueOptions.has(option)) {
+      optionReferences.set(++index, null);
+    }
+  }
+  return enabled ? { firstInput, optionReferences } : null;
+}
+
 function checkRouteArrayReferences(root, configPath, routeBaseDir, routes, label, brokenReferences, cargoTargetOverrides) {
   if (!Array.isArray(routes)) return;
   const relativeConfig = toPosix(path.relative(root, configPath));
@@ -124,7 +157,7 @@ function checkRouteArrayReferences(root, configPath, routeBaseDir, routes, label
       });
     }
     const args = Array.isArray(route.args) ? route.args : [];
-    const isNodeTest = route.command === 'node' && args.includes('--test');
+    const nodeTest = nodeTestInputs(route.command, args);
     for (const [index, arg] of args.entries()) {
       if (typeof arg !== 'string') continue;
       if (/^--target-dir(?:=|$)/u.test(arg) || /^--config(?:=|$).*build\.(?:target-dir|build-dir)/u.test(arg)) {
@@ -137,20 +170,26 @@ function checkRouteArrayReferences(root, configPath, routeBaseDir, routes, label
           recommendation: '移除参数中的构建目录覆盖，严格沿用宿主全局 Cargo 配置',
         });
       }
-      if (isNodeTest && nodeTestFilterOptions.has(args[index - 1])) continue;
-      const testGlob = isNodeTest && !arg.startsWith('-') && globSyntax.test(arg);
-      if (testGlob || localScriptArgument.test(arg)) {
-        const found = testGlob
-          ? fs.globSync(arg, { cwd: routeCwd, withFileTypes: true, exclude: entry => entry.name === 'node_modules' })
-            .some(entry => entry.isFile())
-          : fs.lstatSync(path.resolve(routeCwd, arg), { throwIfNoEntry: false })?.isFile();
+      const reference = nodeTest?.optionReferences.has(index) ? nodeTest.optionReferences.get(index) : arg;
+      if (typeof reference !== 'string') continue;
+      const testInput = nodeTest && index >= nodeTest.firstInput;
+      const testGlob = testInput && globSyntax.test(reference);
+      if (testInput || localScriptArgument.test(reference)) {
+        let found;
+        if (testGlob) {
+          found = fs.globSync(reference, { cwd: routeCwd, withFileTypes: true, exclude: match => match.name === 'node_modules' })
+            .some(match => match.isFile());
+        } else {
+          const entry = fs.lstatSync(path.resolve(routeCwd, reference), { throwIfNoEntry: false });
+          found = entry?.isFile() || (testInput && entry?.isDirectory());
+        }
         if (!found) {
           brokenReferences.push({
             file: configPath,
             relative: relativeConfig,
-            reference: arg,
+            reference,
             category: 'broken-reference',
-            reason: testGlob ? `${label} 的测试通配符未匹配普通文件：${arg}` : `${label} 引用的脚本文件不存在：${arg}`,
+            reason: testGlob ? `${label} 的测试通配符未匹配普通文件：${reference}` : `${label} 引用的脚本文件不存在：${reference}`,
             recommendation: '同步更新文件位置与阶段/开发入口中的脚本路径引用',
           });
         }
