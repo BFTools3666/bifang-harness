@@ -453,7 +453,7 @@ test('self-update refreshes empty Workspace runtime files when Harness updates',
   assert.match(fs.readFileSync(path.join(emptyWs, '.harness/run-workspace.mjs'), 'utf8'), /empty-ws-runner-v2/u);
 });
 
-test('self-update blocks upgradeComplete on non-compliant scripts, Rust target overrides, and broken refs until remediated and rechecked by new Skill', t => {
+test('self-update warns on Python and blocks completion on Rust target overrides and broken refs', t => {
   const f = createFixture(t);
   const synced = f.harness('packs', 'sync', '--pack', 'go-server');
   const ws = path.join(f.scratch, 'compliance-ws');
@@ -469,22 +469,24 @@ test('self-update blocks upgradeComplete on non-compliant scripts, Rust target o
   f.harness('create', '--workspace-members', '--root', ws, '--request', request,
     '--select', 'go-server.adapter', '--cache-dir', synced.cache, '--apply');
 
-  // 制造不合规脚本、私自修改 Rust 构建目录、失效引用，并推进上游 Harness（含新版 self-update Skill）。
+  // 项目保留 Python 用法，并引入两种阻断合规的错误。
   const memberDir = path.join(ws, 'audit_server');
   write(memberDir, 'scripts/legacy.py', 'print("legacy")\n');
   write(memberDir, 'scripts/override-rust.mjs', "process.env.CARGO_TARGET_DIR = './target';\n");
   write(ws, '.cargo/config.toml', '[build]\ntarget-dir = "local-target"\n');
   write(memberDir, 'package.json', JSON.stringify({
     name: 'audit_server',
-    scripts: { check: 'node scripts/missing-helper.mjs' },
+    scripts: { check: 'node scripts/missing-helper.mjs', legacy: 'py' + 'thon3 scripts/legacy.py' },
   }, null, 2) + '\n');
 
   const skillRel = '.agents/skills/bifang-workflow-self-update/SKILL.md';
   const updatedSkill = fs.readFileSync(path.join(f.harnessRemote, skillRel), 'utf8') + '\n<!-- recheck-skill-v2 -->\n';
   write(f.harnessRemote, skillRel, updatedSkill);
+  write(f.harnessRemote, 'scripts/source-advisory.py', 'print("harness")\n');
   const harnessV2 = f.commit(f.harnessRemote, 'Update self-update skill v2');
   const goRemote = f.packRemotes.get('go-server');
   f.goHook(goRemote, 'v2-compliance');
+  write(goRemote, 'requirements.txt', '# Optional local integration tools\n');
   f.commit(goRemote, 'Update go-server v2');
 
   // 从 Harness 外使用相对路径调用，验证切换子进程时相对 --root 和 --cache-dir 不丢失。
@@ -496,7 +498,7 @@ test('self-update blocks upgradeComplete on non-compliant scripts, Rust target o
   assert.equal(preview.hasUpdates, true);
   assert.equal(preview.compliancePassed, false);
   assert.equal(preview.targets[0].compliance.passed, false);
-  assert.ok(preview.targets[0].compliance.nonCompliantScripts.some(item => item.relative.endsWith('legacy.py')));
+  assert.ok(preview.targets[0].compliance.pythonWarnings.some(item => item.relative.endsWith('legacy.py')));
   assert.ok(preview.targets[0].compliance.cargoTargetOverrides.some(item => item.relative.endsWith('override-rust.mjs')));
   assert.ok(preview.targets[0].compliance.cargoTargetOverrides.some(item => item.relative === '.cargo/config.toml'));
   assert.ok(preview.targets[0].compliance.brokenReferences.some(item => item.reference === 'scripts/missing-helper.mjs'));
@@ -515,15 +517,18 @@ test('self-update blocks upgradeComplete on non-compliant scripts, Rust target o
   assert.equal(failedRecheck.status, 1);
   assert.match(failedRecheck.stdout, /Harness 与 Skills 升级二次复检报告/u);
   assert.match(failedRecheck.stdout, /升级完成状态：未完成/u);
+  assert.match(failedRecheck.stdout, /Python 警告（不阻断）/u);
+  assert.match(failedRecheck.stdout, /Harness 与能力包的 Python 警告/u);
+  assert.match(failedRecheck.stdout, /source-advisory\.py/u);
+  assert.doesNotMatch(failedRecheck.stdout, /未通过项：.*Python/u);
 
-  // 清理/转换不合规脚本、移除私自修改 Rust 构建目录、重构文件与引用。
-  fs.unlinkSync(path.join(memberDir, 'scripts/legacy.py'));
+  // 移除 Rust 构建目录覆盖，修复失效引用，保留可用的 Python 脚本。
   fs.unlinkSync(path.join(memberDir, 'scripts/override-rust.mjs'));
   fs.rmSync(path.join(ws, '.cargo'), { recursive: true, force: true });
   write(memberDir, 'scripts/helper.mjs', "console.log('compliant');\n");
   write(memberDir, 'package.json', JSON.stringify({
     name: 'audit_server',
-    scripts: { check: 'node scripts/helper.mjs' },
+    scripts: { check: 'node scripts/helper.mjs', legacy: 'py' + 'thon3 scripts/legacy.py' },
   }, null, 2) + '\n');
 
   // 整改完成后，由新版升级 Skill 执行二次复检全部通过，方算升级完成。
@@ -533,6 +538,10 @@ test('self-update blocks upgradeComplete on non-compliant scripts, Rust target o
   assert.equal(passedRecheck.upgradeComplete, true);
   assert.equal(passedRecheck.compliancePassed, true);
   assert.deepEqual(passedRecheck.issues, []);
+  assert.equal(passedRecheck.targets[0].compliance.totalIssues, 0);
+  assert.ok(passedRecheck.targets[0].compliance.pythonWarnings.some(item => item.relative.endsWith('legacy.py')));
+  assert.ok(passedRecheck.harnessPythonUsage.some(item => item.file.endsWith('source-advisory.py')));
+  assert.ok(passedRecheck.harnessPythonUsage.some(item => item.file.endsWith('requirements.txt')));
   assert.equal(passedRecheck.skill.sha256, applied.recheck.skill.sha256);
 
   // 被忽略的 .bifang-skill-sources 与未追踪的 release/ 日志不触发误报；

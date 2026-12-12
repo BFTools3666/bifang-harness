@@ -1,6 +1,6 @@
 ---
 name: bifang-workflow-self-update
-description: 当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时执行 Harness 工程与全部 Skills 升级：核对上游版本并安全同步，随后按最新 Skills 与门禁检查当前项目结构、脚本合规性与文件引用关系，清理/转换不合规脚本并重构文件与引用，全部通过后由新版升级 Skill 执行二次复检方算升级完成。
+description: 当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时执行 Harness 工程与全部 Skills 升级。核对上游版本并安全同步，检查结构、脚本与文件引用，处理阻断项，然后运行新版二次复检。发现 Python 用法时给出警告和清理建议。
 ---
 
 # 更新 Harness 与全量合规复检
@@ -26,8 +26,8 @@ node scripts/harness.mjs self-update [--packs-dir .. | --cache-dir <缓存目录
 核对返回结果：
 - `harness`：上游 `bifang-harness` 版本状态（`current`、`update-available`、`ahead`、`dirty`、`branch-mismatch`、`unreachable`、`non-git`）。
 - `packs`：各上游 Skills 能力包版本状态（`current`、`update-available`、`missing`、`ahead`、`dirty`、`branch-mismatch`、`unreachable`）。
-- `targets`：各现有 Workspace 与成员的升级差异（`current`、`update-available`、`pending-recheck`、`unmanaged`、`layer-modified`、`needs-review`、`error`）、Workspace 运行脚本差异（`.harness/run-workspace.mjs` 等）以及 `compliance` 预检结果（项目结构、脚本合规性、私自修改 Rust 构建目录、失效引用）。
-- `hasUpdates`、`compliancePassed` 与 `blockers`：是否存在上游更新、合规整改项或阻断项。
+- `targets` 包含各 Workspace 与成员的升级状态（`current`、`update-available`、`pending-recheck`、`unmanaged`、`layer-modified`、`needs-review`、`error`）、根运行脚本差异（如 `.harness/run-workspace.mjs`），以及 `compliance` 预检结果。合规报告列出 Python 警告、结构问题、Rust 构建目录覆盖和失效引用。
+- `hasUpdates` 表示有更新，`compliancePassed` 表示没有合规阻断项，`blockers` 列出阻碍安全更新的情况。
 
 ## 3. 更新 Harness 与全部 Skills 至与上游一致
 
@@ -47,7 +47,7 @@ node scripts/harness.mjs self-update [--packs-dir .. | --cache-dir <缓存目录
 
 ## 4. 依据最新 Skills 与门禁完成项目合规整改
 
-**只有在所有 Skills 已更新至与上游一致，且以下全部检查项均完成整改并通过校验后，才算升级完成。**
+**所有 Skills 同步且合规阻断项处理完毕后，运行二次复检确认升级结果。**
 
 逐项核对 `compliance` 与更新后的 Skills 规则：
 
@@ -56,11 +56,11 @@ node scripts/harness.mjs self-update [--packs-dir .. | --cache-dir <缓存目录
    - 核对所选成员的 Agent 规则已归入 Workspace 根 `AGENTS.md`。规则迁移保留现有根内容，并记录原文件位置与适用路径。应用时先保存并核对根文件，再清理已迁移的成员文件及其大小写变体。依赖、构建产物、缓存和嵌套独立 Git 仓库不在迁移范围内。
    - 核对根 `.gitattributes` 换行保护、根 `.gitignore`（`/target/`、`/Cargo.lock`）、统一根 `Cargo.toml` 工作区（如适用）以及 `framework/` 共享业务库相对路径约束。
 2. **各类脚本合规性**：
-   - **清理/转换不合规脚本**：扫描出的闲置 Python 脚本、依赖清单（`requirements*.txt`、`pyproject.toml` 等）或调用应予清理；仍在使用的辅助脚本必须转换为 Node.js 标准库实现（`.mjs`），并同步更新调用入口与文档。
+   - **Python 使用警告**。预览和复检列出 Python 脚本、依赖清单（`requirements*.txt`、`pyproject.toml` 等）和调用的位置，并给出清理或迁移建议。警告不影响通过状态与退出码。
    - **禁止私自修改 Rust 构建目录**：清除任何辅助脚本、`package.json` 脚本、CI/构建文件或项目 `.cargo/config(.toml)` 中私自设置 `CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir` 的代码或配置，确保所有 Rust 构建严格读取宿主全局配置并按脚本指定位置执行。
 3. **重构文件位置与引用关系**：
    - 将偏离最新 Skills 规范的文件重构至规范位置。
-   - 同步更新 `package.json`、`workspace.json`、`stages.json`、Cargo/前端依赖清单、测试与文档中的全部路径引用，消除所有断链（`brokenReferences`）。
+   - 同步更新 `package.json`、`workspace.json`、`stages.json`、Cargo/前端依赖清单、测试与文档中的路径引用，消除失效引用（`brokenReferences`）。测试路由中的 `node --test` 文件通配符按路由的工作目录核对实际匹配结果。零个匹配文件或缺失的显式文件仍会阻断复检。
 4. **运行项目校验与受影响测试**：
    - 对每个受影响成员运行 `node scripts/harness.mjs verify --root <Workspace> --project <ID>` 及直接受影响的单元测试（含 Rust/前端/Go 测试），确认重构后行为无回归。
 
@@ -76,7 +76,7 @@ node scripts/harness.mjs self-update --recheck [--packs-dir .. | --cache-dir <�
 - 新版 `workflow.self-update` Skill 摘要（`skill.sha256`）与新版 Harness 引擎生效。
 - 上游 Harness 与全部 Skills 能力包均与上游一致（无待更新、无缺失、无阻塞）。
 - 所有目标 Workspace 运行脚本、受管层与 `verify` 校验全部为 `current` 且通过。
-- 全量合规检查 `compliance.passed === true`（零结构问题、零不合规脚本、零私自修改 Rust 构建目录、零失效引用）。
+- 全量合规检查 `compliance.passed === true` 表示没有结构问题、Rust 构建目录覆盖或失效引用。Python 警告可随通过结果一起返回。
 - 返回 `passed === true` 且 `upgradeComplete === true`（退出码为 `0`）。
 
 **若二次复检任一项未通过（退出码非 `0` 或 `upgradeComplete !== true`），严禁宣称升级完成**；必须继续按报告修复剩余项，直至重新执行 `--recheck` 全部通过。
@@ -86,7 +86,7 @@ node scripts/harness.mjs self-update --recheck [--packs-dir .. | --cache-dir <�
 升级与二次复检全部通过后，向用户汇报：
 - Harness 升级前后的提交 SHA（或已是最新）。
 - 全部 Skills 能力包同步前后的提交清单。
-- 清理/转换的不合规脚本清单、消除的 Rust 构建目录覆盖项、重构的文件位置与引用关系及项目测试/校验结果。
+- Python 使用警告及清理建议、已消除的 Rust 构建目录覆盖项、修复的路径引用及项目验证结果。
 - 新版升级 Skill 执行二次复检（`self-update --recheck`）的完整结论与 `skill.sha256`。
 
 详见 [检查与更新 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#检查与更新-skill)。

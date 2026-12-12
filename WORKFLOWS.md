@@ -51,7 +51,7 @@ Agent 逐项将本轮业务事实与返回的 `taskGuides` 对照，结合项目
 
 接入、升级和自更新时，Plan 一并列出所选成员的 Agent 规则迁移。保留根文件已有内容，按适用路径合入成员规则。相同内容合写并保留全部适用路径，规则内的相对路径仍按原目录理解。根规则写入并核对后，清理成员中已迁移的文件及其大小写变体。失败时随升级回退。
 
-当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update`（[更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)）检查上游 Harness 工程版本与各 Skills 能力包；存在安全可更新项时凭预览摘要加 `--apply <sha256>` 完成快进替换、将全部 Skills 同步至与上游一致并更新指定现有项目的受管层和 Workspace 运行脚本。随后依据更新后的 Skills 与门禁检查项目结构、各类脚本合规性（清理/转换不合规脚本、消除私自修改 Rust 构建目录的脚本或配置）以及文件位置与引用关系；全部整改并通过校验后，由新版升级 Skill 运行 `self-update --recheck` 完成二次复检，方算升级完成。
+当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update` 检查上游 Harness 与 Skills 能力包。凭预览摘要加 `--apply <sha256>` 安全快进，同步能力包并更新指定项目的受管层和 Workspace 运行脚本。处理结构问题、Rust 构建目录覆盖和失效引用后，运行 `self-update --recheck` 确认升级完成。预览与复检列出的 Python 用法只告警并给出清理建议。测试路由中的 `node --test` 文件通配符按工作目录核对匹配文件。[更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)
 
 项目经理核对扫描证据、迁移路径、Git 状态、能力增删、业务库拆分与文件变更，把 Markdown/JSON Plan 提交给用户确认，收到确认后按摘要执行 `--apply`。开发人员从 `verification` 核对清单、Skill 与打包表单入口、适配器接线和共享库引用；首次通过 `upgrade --adopt` 接入的成员在核对完成后由开发人员执行 `finalize` 建立或纳入基线。校验失败时 Harness 回退本次目录和文件改动，项目经理按失败项安排修正。步骤见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。
 

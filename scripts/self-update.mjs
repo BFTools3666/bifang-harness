@@ -16,10 +16,9 @@ import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 
 /** Updated Harness and pack sources must pass the same script policy as validate. */
 function assertSourcePolicy(harnessRoot, catalog) {
-  const { cargoOverrides, pythonUsage } = scanSourcePolicy([harnessRoot, ...catalog.packs.map(pack => pack.root)]);
-  const locations = [...cargoOverrides.map(item => `${item.file}:${item.line} (${item.reason})`),
-    ...pythonUsage.map(item => item.line ? item.file + ':' + item.line : item.file)];
-  if (locations.length) throw new Error('能力包或 Harness 存在不合规脚本（Rust 构建目录或 Python）：' + locations.join('；'));
+  const { cargoOverrides } = scanSourcePolicy([harnessRoot, ...catalog.packs.map(pack => pack.root)]);
+  const locations = cargoOverrides.map(item => `${item.file}:${item.line} (${item.reason})`);
+  if (locations.length) throw new Error('能力包或 Harness 私自修改 Rust 构建目录：' + locations.join('；'));
 }
 
 const runGit = promisify(execFile);
@@ -723,10 +722,6 @@ async function runRecheck({ harnessRoot, values }) {
   for (const hit of policy.cargoOverrides) {
     issues.push(`辅助脚本禁止私自修改 Rust 构建目录：${hit.file}:${hit.line} (${hit.reason})`);
   }
-  for (const hit of policy.pythonUsage) {
-    issues.push(`Harness 或能力包仍有 Python 脚本、依赖清单或调用：${hit.line ? hit.file + ':' + hit.line : hit.file}`);
-  }
-
   process.env.RUSTUP_AUTO_INSTALL = '0';
   const verifiedTargets = [];
   for (const target of preview.targets) {
@@ -757,7 +752,6 @@ async function runRecheck({ harnessRoot, values }) {
       const c = target.compliance;
       const parts = [];
       if (c.structureIssues.length) parts.push(`结构问题 ${c.structureIssues.length} 项`);
-      if (c.nonCompliantScripts.length) parts.push(`不合规脚本 ${c.nonCompliantScripts.length} 项`);
       if (c.cargoTargetOverrides.length) parts.push(`私自修改 Rust 构建目录 ${c.cargoTargetOverrides.length} 项`);
       if (c.brokenReferences.length) parts.push(`失效引用 ${c.brokenReferences.length} 项`);
       issues.push(`${target.root} 合规检查未通过：${parts.join('，')}`);
@@ -772,7 +766,7 @@ async function runRecheck({ harnessRoot, values }) {
     workflow: 'self-update',
     passed,
     upgradeComplete: passed,
-    compliancePassed: preview.compliancePassed && !policy.cargoOverrides.length && !policy.pythonUsage.length,
+    compliancePassed: preview.compliancePassed && !policy.cargoOverrides.length,
     skill,
     harness: preview.harness,
     packs: preview.packs,
@@ -946,9 +940,16 @@ export function renderSelfUpdateReport(report) {
       if (target.compliance) {
         const c = target.compliance;
         lines.push('- 合规审计：' + (c.passed ? '通过（0 项问题）' : `未通过（共 ${c.totalIssues} 项需整改）`));
-        for (const item of [...c.structureIssues, ...c.nonCompliantScripts, ...c.cargoTargetOverrides, ...c.brokenReferences]) {
+        for (const item of [...c.structureIssues, ...c.cargoTargetOverrides, ...c.brokenReferences]) {
           const location = item.line ? `${item.relative}:${item.line}` : item.relative;
           lines.push(`  - [${item.category}] \`${location}\` · ${item.reason} · 建议：${item.recommendation}`);
+        }
+        if (c.pythonWarnings.length) {
+          lines.push(`- Python 警告（不阻断） ${c.pythonWarnings.length} 项`);
+          for (const item of c.pythonWarnings) {
+            const location = item.line ? `${item.relative}:${item.line}` : item.relative;
+            lines.push(`  - \`${location}\` · ${item.reason} · 建议 ${item.recommendation}`);
+          }
         }
       }
       lines.push('');
@@ -965,6 +966,14 @@ export function renderSelfUpdateReport(report) {
 
   const recheckInfo = recheck ? report : report.recheck;
   if (recheckInfo) {
+    if (recheckInfo.harnessPythonUsage?.length) {
+      lines.push('## Harness 与能力包的 Python 警告', '',
+        '- 建议清理闲置脚本和依赖。仍在使用的辅助脚本可迁移到 Node.js 标准库。');
+      for (const { file, line } of recheckInfo.harnessPythonUsage) {
+        lines.push('- `' + (line ? file + ':' + line : file) + '`');
+      }
+      lines.push('');
+    }
     if (lines.at(-1) !== '') lines.push('');
     lines.push('## 新版升级 Skill 二次复检', '');
     if (recheckInfo.skill) {

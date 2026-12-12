@@ -19,6 +19,11 @@ const requiredGitAttributes = [
 ];
 
 const localScriptToken = /(?:^|[\s"'`])((?:\.\.?\/|\.harness\/|\.agents\/|scripts\/)[^\s"'`;&|]+?\.(?:[cm]?[jt]s|tsx?|sh|bash|zsh|ps1|bat|cmd|pyw?))(?=$|[\s"'`;&|])/gu;
+const localScriptArgument = /^(?:\.\.?\/|\.harness\/|\.agents\/|scripts\/).+\.(?:[cm]?[jt]s|tsx?|sh|bash|zsh|ps1|bat|cmd|pyw?)$/u;
+const globSyntax = /[*?\[{}]|[+@!]\(/u;
+const nodeTestFilterOptions = new Set([
+  '--test-name-pattern', '--test-skip-pattern', '--test-coverage-include', '--test-coverage-exclude',
+]);
 
 function toPosix(relative) {
   return relative.replace(/\\/gu, '/');
@@ -87,17 +92,6 @@ function checkScriptReferencesInPackageJson(root, baseDir, brokenReferences) {
     for (const match of command.matchAll(localScriptToken)) {
       const ref = match[1];
       const resolved = path.resolve(baseDir, ref);
-      if (/\.pyw?$/iu.test(ref)) {
-        brokenReferences.push({
-          file: manifestPath,
-          relative: relativeManifest,
-          reference: ref,
-          script: scriptName,
-          category: 'non-compliant-reference',
-          reason: `package.json 脚本 ${scriptName} 引用了不合规的 Python 脚本：${ref}`,
-          recommendation: '清理该脚本或将其转换为 Node.js 标准库脚本后更新 package.json 引用',
-        });
-      }
       if (!fs.lstatSync(resolved, { throwIfNoEntry: false })?.isFile()) {
         brokenReferences.push({
           file: manifestPath,
@@ -129,7 +123,9 @@ function checkRouteArrayReferences(root, configPath, routeBaseDir, routes, label
         recommendation: '核对目录结构并更新对应配置中的 cwd',
       });
     }
-    for (const arg of Array.isArray(route.args) ? route.args : []) {
+    const args = Array.isArray(route.args) ? route.args : [];
+    const isNodeTest = route.command === 'node' && args.includes('--test');
+    for (const [index, arg] of args.entries()) {
       if (typeof arg !== 'string') continue;
       if (/^--target-dir(?:=|$)/u.test(arg) || /^--config(?:=|$).*build\.(?:target-dir|build-dir)/u.test(arg)) {
         cargoTargetOverrides.push({
@@ -141,15 +137,20 @@ function checkRouteArrayReferences(root, configPath, routeBaseDir, routes, label
           recommendation: '移除参数中的构建目录覆盖，严格沿用宿主全局 Cargo 配置',
         });
       }
-      if (/^(?:\.\.?\/|\.harness\/|\.agents\/|scripts\/).+\.(?:[cm]?[jt]s|tsx?|sh|bash|zsh|ps1|bat|cmd|pyw?)$/u.test(arg)) {
-        const resolved = path.resolve(routeCwd, arg);
-        if (!fs.lstatSync(resolved, { throwIfNoEntry: false })?.isFile()) {
+      if (isNodeTest && nodeTestFilterOptions.has(args[index - 1])) continue;
+      const testGlob = isNodeTest && !arg.startsWith('-') && globSyntax.test(arg);
+      if (testGlob || localScriptArgument.test(arg)) {
+        const found = testGlob
+          ? fs.globSync(arg, { cwd: routeCwd, withFileTypes: true, exclude: entry => entry.name === 'node_modules' })
+            .some(entry => entry.isFile())
+          : fs.lstatSync(path.resolve(routeCwd, arg), { throwIfNoEntry: false })?.isFile();
+        if (!found) {
           brokenReferences.push({
             file: configPath,
             relative: relativeConfig,
             reference: arg,
             category: 'broken-reference',
-            reason: `${label} 引用的脚本文件不存在：${arg}`,
+            reason: testGlob ? `${label} 的测试通配符未匹配普通文件：${arg}` : `${label} 引用的脚本文件不存在：${arg}`,
             recommendation: '同步更新文件位置与阶段/开发入口中的脚本路径引用',
           });
         }
@@ -203,13 +204,13 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
   const managedPrefixes = managedPrefixesFor(target);
   const allowRelativePaths = target.kind === 'workspace' ? allowedRuntimeStageRunner(root, harnessRoot) : new Set();
 
-  const nonCompliantScripts = [...findPythonUsage(root, { excludeRelativePrefixes: managedPrefixes })].map(hit => ({
+  const pythonWarnings = [...findPythonUsage(root, { excludeRelativePrefixes: managedPrefixes })].map(hit => ({
     file: hit.file,
     relative: toPosix(path.relative(root, hit.file)),
     ...(hit.line ? { line: hit.line } : {}),
     category: 'python-script',
-    reason: '发现不合规的 Python 脚本、依赖清单或调用',
-    recommendation: '清理不再使用的脚本与依赖，或将仍在使用的辅助脚本转换为 Node.js 标准库实现并同步更新调用入口',
+    reason: '发现 Python 脚本、依赖清单或调用',
+    recommendation: '清理不再使用的脚本与依赖。仍在使用的辅助脚本可迁移到 Node.js 标准库并同步更新调用入口',
   }));
 
   const cargoTargetOverrides = [...findCargoTargetOverrides(root, {
@@ -371,13 +372,12 @@ export function auditTargetCompliance(target, { harnessRoot } = {}) {
     }
   }
 
-  const totalIssues = structureIssues.length + nonCompliantScripts.length +
-    cargoTargetOverrides.length + brokenReferences.length;
+  const totalIssues = structureIssues.length + cargoTargetOverrides.length + brokenReferences.length;
   return {
     passed: totalIssues === 0,
     totalIssues,
     structureIssues,
-    nonCompliantScripts,
+    pythonWarnings,
     cargoTargetOverrides,
     brokenReferences,
   };
