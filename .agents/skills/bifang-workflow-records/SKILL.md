@@ -21,6 +21,8 @@ node scripts/harness.mjs record plan --root <Workspace> --project <项目ID> --r
 | `adr` | `docs/adr/<成员ID或_shared>/` | `context`、`decision` 和 `consequences` 是必填文字，`alternatives` 可列出评估过的方案 |
 | `changelog` | `docs/changelog/<成员ID或_shared>/` | `changes` 是非空文字列表，`verification` 可列出实际验证证据 |
 
+涉及[业务页面设计与验收](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#业务页面设计与验收)时，在 `goal` 写目标角色、场景和范围。在 `steps` 记录入口与返回路径、页面结构、权限、组件复用、原型位置和数据接线。在 `verification` 按「角色与初始数据 → 操作 → 预期变化 → 返回或恢复」列出适用用例和同模块回归范围。原型链接放在正文，`refs` 留给已有工程记录。确认后用 `review` 记录材料版本和范围。
+
 请求的共用字段为 `schemaVersion: 1`、`id`（小写字母、数字和短线）、`title`（单行标题）和 `date`（`YYYY-MM-DD`）。另可提供以下字段。
 
 - `author` 可填写贡献者的姓名或团队账号，如 `张三`。它随记录保存，交接后仍可沿用原有记录链接。

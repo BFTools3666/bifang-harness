@@ -184,8 +184,12 @@
       "capabilities": [
         {
           "id": "ui.foundation",
-          "title": "跨框架界面基座与数据网格",
-          "keywords": ["UI 规范", "设计基座", "主题", "数据网格", "data-grid.md", "可访问性"],
+          "title": "跨框架界面基座、业务页面、配置页与数据网格",
+          "keywords": ["UI 规范", "设计基座", "主题", "可访问性", "SaaS", "业务页面", "管理后台", "管理页面", "工作台",
+            "角色入口", "角色权限", "成员管理", "对象管理", "对象权限", "可选范围", "页面验收", "原型评审", "原型验收",
+            "配置页面", "设置页面", "复杂表单", "表单校验", "字段联动", "数据网格", "DataGrid", "数据表格",
+            "列表验收", "筛选", "排序", "分页", "本页全选", "批量选择", "行拖拽", "行重排", "详情下钻",
+            "business-pages.md", "configuration-pages.md", "data-grid.md"],
           "phase": "prepare",
           "skill": ".agents/skills/bifang-ui-foundation/SKILL.md"
         },
@@ -193,7 +197,7 @@
           "id": "ui.visual-design",
           "title": "跨平台视觉与交互设计",
           "phase": "prepare",
-          "keywords": ["Taste Skill", "taste-skill", "design-taste-frontend", "frontend-design-direction", "原生 GUI", "视觉设计", "交互原型"],
+          "keywords": ["Taste Skill", "taste-skill", "design-taste-frontend", "frontend-design-direction", "原生 GUI", "视觉设计", "交互原型", "业务原型", "页面设计", "原型评审"],
           "skill": ".agents/skills/bifang-ui-visual-design/SKILL.md",
           "requires": ["ui.foundation"]
         },

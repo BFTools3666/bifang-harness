@@ -17,6 +17,7 @@ description: 以开发人员角色按已确认的 Plan、原型和接口合同�
   1. 从 Workspace 的 `workspace.json` 核对本轮成员范围；跨项目变更重复传入 `--project`，共享库 `framework/` 变更同时纳入受影响的消费方。
   2. 按需加载对应成员的 Skill 和前置标准（跨宿主 Rust 与 React 使用对应共用包，专项能力见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)）。
      按本轮 Plan 的业务事实传入 `load --task`，读取匹配的参考，范围变化时重新加载。 [按业务加载知识](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#按业务加载知识)
+     实现[业务页面](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#业务页面设计与验收)时，先查现有页面、共享组件和已选宿主标准。按已确认的角色与用例接入真实数据和权限判断，核对返回路径、失败恢复与同模块影响。报告缺少的能力或合同，交接实际验证证据。
      涉及应用更新时，沿用项目上传、客户端查询及安装或 OTA 入口，向测试人员交接实际更新协议、受支持的宿主和制品及验证入口。 [应用更新与整包升级](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#应用更新与整包升级)
      接口数据（请求与响应体、查询参数、事件与消息载荷等跨端或对外数据）中的键名（对象字段名与查询参数名）统一使用 camelCase，禁止使用下划线（snake_case）形式，值保持原样不做转换；错误码统一用 `.` 分隔层级（如 `auth.token.expired`），不使用下划线；数据库列名等内部命名不同时在序列化层映射。
      编码时按 Ponytail 选用能完整完成本轮需求的最小改动，优先复用项目已有实现，覆盖实际入口和需要验证的边界。复查按本轮变更范围核对调用方、失败路径与测试证据。任务涉及代码库审计时，按确认范围使用 Ponytail Audit。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md) · [ponytail-audit](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-audit/SKILL.md)

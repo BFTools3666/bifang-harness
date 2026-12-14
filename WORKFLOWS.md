@@ -29,9 +29,18 @@ Workspace 构建先用 `form package` 确定范围，用户已指定本地提交
 4. 在下游 `test` 阶段，项目经理把验收标准、实现和已有证据交给测试。发布时一起交接选定的 E2E 和语义审查。阻断问题由项目经理协调修正和复测。发布过程中需要修改源码时，按交付流程提交修复 PR。范围内修正沿用确认，需求、原型、接口或关键方案变化时更新受影响材料并重新取得确认。
 5. 依据本次已选门禁进入交付。用户明确要求打包时，交运维通过 Harness 从已发布标签或指定 Git 提交构建并归档。推送或交付制品前完成对应门禁。
 
+### 业务页面设计与验收
+
+涉及图形界面的业务操作时，按当前阶段接续以下工作，复用同一组用例和本轮评审。已有成员用 `load --root <Workspace> --project <ID> --role designer --task "管理页的列表筛选和配置表单"`，按实际角色与任务替换参数。尚无成员时可用 `load --role designer --select ui.visual-design --task "业务原型"`。页面指南随 `ui.foundation` 加载，使用 `--focus` 时需包含该能力或依赖它的入口。只有应用身份能力的成员无需执行页面检查。
+
+1. 产品经理按[业务页面](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/business-pages.md)列出各端角色、入口、返回路径、可见和可选对象、可执行动作及状态限制。
+2. 设计人员在现有系统中演示主要流程，比较同模块页面。按[数据网格](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/data-grid.md)和[配置页](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/configuration-pages.md)的适用用例准备可操作的原型、样例数据和异常恢复路径。
+3. 项目经理对照权限、接口和数据来源，把原型位置、组件复用、能力缺口、验收用例与同模块回归范围纳入本轮 [Plan](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md)。随现有评审一起确认。
+4. 开发人员复用项目组件和已选宿主能力，核对实际数据接线和执行权限，交回已验证的路径及缺口。测试人员按同一角色、初始数据和操作在真实页面复测，记录结果、证据与未覆盖范围。原型演示和成品验证分别记录，发布仍按本次已选门禁执行。
+
 ### 按业务加载知识
 
-项目经理、开发人员、测试人员和运维人员先从用户需求、项目现状和已确认的 Plan 提炼本轮的业务动作、部署形态、数据和依赖。将本轮业务写成简短描述，随 `load --root <Workspace> --project <ID> --role <角色> --task <业务描述>` 读取对应参考。跨端更新按受影响的宿主、更新服务和管理端分别加载。独立项目直接指定项目根。范围变化时重新加载。描述采用业务本身的用词，省略已排除的选型和尚未采用的设想。
+各角色结合当前阶段已有的需求、项目现状和 Plan 提炼本轮的业务动作、部署形态、数据和依赖。将本轮业务写成简短描述，随 `load --root <Workspace> --project <ID> --role <角色> --task <业务描述>` 读取对应参考。跨端更新按受影响的宿主、更新服务和管理端分别加载。独立项目直接指定项目根。范围变化时重新加载。描述采用业务本身的用词，省略已排除的选型和尚未采用的设想。
 
 Agent 逐项将本轮业务事实与返回的 `taskGuides` 对照，结合项目现有代码判断适用规则。未覆盖的事实可改用明确的业务描述重新检索，或从成员适配器的场景表直接读取相近主题。知识读取由 Agent 完成，用户就业务、接口和配置决策提供输入。需要新增部署依赖、启停运行能力或改变接口合同的事项按现有 Plan 和工程层升级流程处理。
 

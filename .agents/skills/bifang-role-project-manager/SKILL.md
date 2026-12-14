@@ -14,6 +14,7 @@ description: 以项目经理角色统筹需求、设计、接口、实施和发�
 - **核心职责**：
   1. 核对产品规划、原型及本轮 Workspace 项目 ID，从能力地图确定实施顺序、依赖、风险和验收方法，用 [工程记录](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-records/SKILL.md) 生成 Plan，并链接需求与原型。
      从需求提取本轮业务事实，用 `load --task` 为相关成员查找适用规则和验收证据。 [按业务加载知识](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#按业务加载知识)
+     涉及[业务页面](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#业务页面设计与验收)时，逐项核对角色权限、原型动作、数据合同和宿主能力。把样例数据、预期结果、异常恢复与同模块回归范围写入同一份 Plan，列明模拟行为和实施缺口。
      涉及应用更新时，在 Plan 中绑定宿主与服务范围、交付方式、在用客户端兼容矩阵、分发范围、强制条件出处及验证阶段。 [应用更新与整包升级](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#应用更新与整包升级)
   2. 遇到跨成员、跨系统或跨端消费的接口时，按边界记录调用方、提供方、协议、输入输出、错误语义、权限、兼容约定和示例，接口中的键名（对象字段名与查询参数名）统一使用 camelCase、值保持原样，错误码统一用 `.` 分隔（如 `auth.token.expired`），均不使用下划线；用 `workflow.records` 记录关键 ADR，验收后生成 ChangeLog。
      涉及数据库迁移时，在 Plan 中记录实际目标、部署使用的迁移入口、演练和切换顺序、回退条件、强制门禁出处和生产授权范围。交接已获准核查的资源及证据缺口。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移)

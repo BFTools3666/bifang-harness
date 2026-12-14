@@ -53,6 +53,8 @@ export function loadTaskGuides(catalog, plan, task, project, installed) {
   const guides = [];
   for (const capability of catalog.capabilities.values()) {
     if (!packs.has(capability.pack)) continue;
+    // 所有适配器都带入 ui.identity，只有本次加载图形界面基座时才需要页面规范。
+    if (capability.id === 'ui.foundation' && !plan.steps.some(step => step.id === capability.id)) continue;
     const source = path.dirname(capability.skill);
     const relative = 'skills/' + path.basename(source);
     const directory = files.has(relative + '/' + index)
