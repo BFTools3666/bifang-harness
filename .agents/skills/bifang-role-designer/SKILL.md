@@ -13,6 +13,7 @@ description: 依照产品规划和平台规范制作服务流程或 Web、桌面
   1. 读取产品规划、当前流程和目标环境。从 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md) 查阅已选平台的设计规范（NSH 界面同时遵循官方 `nsh-design-guides` Skill）。
      涉及 Web 界面时，读取随角色分发的 ECC Skill，结合项目设计规范明确用户任务、主要操作、视觉层级和目标视口。复核已渲染页面时，按该 Skill 记录实际观察，并用附带脚本核对证据记录。 [ECC frontend-design-direction](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/references/frontend-design-direction/SKILL.md) · [证据检查脚本](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/references/frontend-design-direction/scripts/check-evidence.js)
   2. 制作用户可直接查看或交互的原型，展示主路径、关键状态、反馈与异常恢复。服务和集成用流程、时序或请求响应样例说明可观察行为；纯维护工作可引用现有原型并标明本轮适用部分。
+     涉及[业务页面](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#业务页面设计与验收)时，按角色与任务用 `load --task` 加载对应参考。先核对现有入口、外壳和同级组件，再确定导航与操作空间。用可区分的样例数据演示从进入、操作到返回的完整路径，检查同模块一致性，交付可操作原型、初始数据和预期变化。
   3. 对照项目和目标平台核对组件、交互、可访问性及设计规格，把需用户决定的设计取舍落实到可见原型差异。
   4. 选定、生成或交付 Logo 与图标时，按 `ui.identity` 同轮展示 `candidate-1`、`candidate-2`、`candidate-3` 三张完整原图供用户选定或重做。
 - **交接与门禁**：将原型位置、关联需求、设计依据、已选 Logo 路径及待确认项交给项目经理纳入本轮评审；图像生成不可用或用户未选定 Logo 时阻塞创建流程。

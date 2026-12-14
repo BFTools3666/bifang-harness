@@ -186,7 +186,7 @@
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `ui.foundation` | [跨框架界面基座与数据网格](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/SKILL.md) | 准备 | — | — | — | — |
+| `ui.foundation` | [跨框架界面基座、业务页面、配置页与数据网格](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/SKILL.md) | 准备 | — | — | — | — |
 | `ui.visual-design` | [跨平台视觉与交互设计](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-visual-design/SKILL.md) | 准备 | `ui.foundation` | — | — | — |
 | `ui.identity` | [共用 Logo、应用身份与图标生成](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-identity/SKILL.md) | 准备 | — | — | — | — |
 | `ui.brand-support` | [双语品牌与本地支持页资产](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-brand-support/SKILL.md) | 准备 | — | — | — | — |

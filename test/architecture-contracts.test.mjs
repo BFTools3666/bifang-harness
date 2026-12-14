@@ -316,6 +316,10 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
     '--deselect', 'react-web.list-view', '--apply', preview.sha256);
   assert.equal(applied.status, 'applied');
   assert.ok(!applied.verification.skills.includes('react-web.list-view'));
+  const scoped = harness('load', '--root', ws, '--project', 'demo_web', '--role', 'tester', '--task', '列表验收');
+  assert.ok(!scoped.steps.some(step => step.id === 'react.list-page'));
+  assert.ok(scoped.taskGuides.some(guide => guide.file ===
+    path.join(memberDir, '.harness/bifang/skills/bifang-ui-foundation/references/data-grid.md')));
   const verified = harness('verify', '--root', ws, '--project', 'demo_web');
   assert.equal(verified.evidence[0].capability, 'react-web.adapter');
 });

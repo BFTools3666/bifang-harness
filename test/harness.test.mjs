@@ -316,6 +316,57 @@ test('designer can find ECC and Taste Skill offline and combine them with native
   assert.ok(!ids(harness('plan', '--role', 'designer', '--select', 'go-server.adapter')).includes('ui.visual-design'));
 });
 
+test('business page guides are discoverable offline and match each part of a design task', t => {
+  const cold = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
+  for (const query of ['业务页面', '管理页', '管理页面', '配置页', '配置页面', '列表验收', '角色权限', '原型评审', '原型验收']) {
+    const { matches } = harness('discover', '--pack', 'ui', '--query', query, ...cold);
+    assert.ok(matches.some(item => item.id === 'ui.foundation'), query);
+  }
+  const args = ['load', '--select', 'ui.visual-design', '--role', 'designer', ...cold];
+  const baseline = harness(...args);
+  const pages = 'business-pages.md';
+  const grid = 'data-grid.md';
+  const form = 'configuration-pages.md';
+  for (const [task, expected] of [
+    ['评审管理后台的角色入口和可选范围', [pages]],
+    ['角色权限', [pages]],
+    ['原型验收', [pages]],
+    ['新增列表筛选、分页、本页全选、行拖拽和详情下钻', [grid]],
+    ['设置页的字段联动与保存后回读', [form]],
+    ['业务原型评审，管理页要支持列表筛选和配置表单', [pages, grid, form]],
+    ['更换应用图标', []],
+  ]) {
+    const { taskGuides, ...plan } = harness(...args, '--task', task);
+    assert.deepEqual(plan, baseline);
+    assert.deepEqual(taskGuides.map(guide => path.basename(guide.file)), expected, task);
+    for (const guide of taskGuides) {
+      assert.equal(guide.capability, 'ui.foundation');
+      assert.ok(guide.matched.length && guide.content.startsWith('# '));
+      for (const step of plan.steps) assert.ok(step.resources.some(item => item.file === guide.file), step.id);
+    }
+  }
+});
+
+test('page guidance requires the GUI foundation within the active focus', t => {
+  const task = ['--task', '管理页的列表筛选和配置表单'];
+  for (const id of ['react-web.adapter', 'plasmo-extension.adapter', 'tauri.adapter', 'nsh.mobile']) {
+    const plan = harness('load', '--select', id, ...task);
+    assert.ok(ids(plan).includes('ui.foundation'), id);
+    assert.deepEqual(plan.taskGuides.map(item => path.basename(item.file)),
+      ['business-pages.md', 'data-grid.md', 'configuration-pages.md'], id);
+    assert.ok(!ids(plan).some(active => active.endsWith('.list-view')), id);
+  }
+  for (const id of ['ui.identity', 'go-server.adapter', 'rust-server.adapter', 'cli.adapter', 'mcp.adapter', 'nsh.tui']) {
+    const plan = harness('load', '--select', id, ...task);
+    assert.ok(ids(plan).includes('ui.identity'), id);
+    assert.ok(!plan.taskGuides.some(item => item.capability === 'ui.foundation'), id);
+  }
+  const selection = path.join(temporary(t), 'selection.json');
+  harness('select', '--select', 'ui.visual-design', '--select', 'go-server.adapter', '--out', selection);
+  const focused = harness('load', '--selection', selection, '--focus', 'go-server.adapter', ...task);
+  assert.ok(!focused.taskGuides.some(item => item.capability === 'ui.foundation'));
+});
+
 test('a created Web project can load its designer and run the installed ECC evidence check', t => {
   const scratch = fs.realpathSync(temporary(t));
   const root = path.join(scratch, 'Designer Workspace');
@@ -328,7 +379,8 @@ test('a created Web project can load its designer and run the installed ECC evid
   assert.equal(created.status, 'created');
   const [{ id, directory }] = created.projects;
   const member = path.join(root, directory);
-  const scoped = harness('load', '--root', root, '--project', id, '--role', 'designer');
+  const scoped = harness('load', '--root', root, '--project', id, '--role', 'designer',
+    '--task', '评审管理页的列表筛选和配置表单');
   assert.ok(ids(scoped).includes('react-web.adapter'));
   assert.ok(scoped.role.resources.some(item => item.file.endsWith(path.join(designerReference, 'SKILL.md'))));
 
@@ -336,6 +388,22 @@ test('a created Web project can load its designer and run the installed ECC evid
   const designer = 'skills/bifang-role-designer';
   const installed = path.join(managed, designer, designerReference);
   const inventory = JSON.parse(fs.readFileSync(path.join(managed, 'inventory.json'), 'utf8'));
+  const workflow = fs.readFileSync(path.join(managed, 'WORKFLOWS.md'), 'utf8');
+  const ui = 'skills/bifang-ui-foundation';
+  const foundation = fs.readFileSync(path.join(managed, ui, 'SKILL.md'), 'utf8');
+  assert.ok(inventory.files.some(item => item.path === ui + '/references/task-guides.json'));
+  assert.ok(workflow.includes('### 业务页面设计与验收'));
+  for (const role of ['product-manager', 'designer', 'project-manager', 'developer', 'tester']) {
+    const entry = fs.readFileSync(path.join(managed, 'skills/bifang-role-' + role, 'SKILL.md'), 'utf8');
+    assert.ok(entry.includes('](../../WORKFLOWS.md#业务页面设计与验收)'), role);
+  }
+  for (const file of ['business-pages.md', 'data-grid.md', 'configuration-pages.md']) {
+    const relative = ui + '/references/' + file;
+    assert.ok(workflow.includes('](./' + relative + ')'), file);
+    assert.ok(foundation.includes('](./references/' + file + ')'), file);
+    const local = path.join(managed, relative);
+    assert.equal(scoped.taskGuides.find(guide => guide.file === local)?.content, fs.readFileSync(local, 'utf8'), file);
+  }
   const installedRole = fs.readFileSync(path.join(managed, designer, 'SKILL.md'), 'utf8');
   for (const file of designerReferenceFiles) {
     const relative = designer + '/' + designerReference + '/' + file;
