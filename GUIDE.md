@@ -28,7 +28,7 @@ node scripts/harness.mjs packs sync --pack cli --pack mcp
 
 将返回的 `cache` 路径传给后续命令的 `--cache-dir`，用 `--select cli.adapter` 或 `--select mcp.adapter` 加载或创建项目。也可同时选择两项，在同一 Workspace 中创建两个成员。已有的全量缓存可用 `packs sync` 刷新。
 
-Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run -- scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 阶段测试保留各自的进程集成测试，并运行已迁入 `framework/` 的领域库测试。若两端属于同一产品，按 [CLI 与 MCP 共用领域库](.agents/skills/bifang-workflow-workspace/references/cli-mcp-shared-core.md) 连接到同一个业务库。
+Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run "--" scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。PowerShell 调用 `pnpm.ps1` 时请保留 `"--"` 的引号。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 阶段测试保留各自的进程集成测试，并运行已迁入 `framework/` 的领域库测试。若两端属于同一产品，按 [CLI 与 MCP 共用领域库](.agents/skills/bifang-workflow-workspace/references/cli-mcp-shared-core.md) 连接到同一个业务库。
 
 Rust 共用 Core 带入 BeautifulRust 写法指引。专项审查与迁移可通过 `rust.review`、`rust.migration` 选择。React 共用包维护组件、状态、请求和验证等实现契约。
 
