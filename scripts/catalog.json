@@ -149,6 +149,19 @@
       "title": "项目版本管理",
       "summary": "按上次发布以来合入的功能、修复或重构计算产品版本，并核对各适配器版本与镜像。",
       "keywords": ["版本管理", "version.project", "产品版本", "版本镜像", "发布版本"]
+    },
+    "web-portal": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-web-portal",
+      "branch": "main",
+      "title": "门户网站",
+      "summary": "用 Hugo 或纯静态 HTML、CSS、JavaScript 制作门户网站，完成内容规划、响应式设计、SEO 和本地验收。",
+      "keywords": ["门户网站", "企业官网", "营销型网站", "产品网站", "博客站", "营销单页", "Hugo", "纯静态", "Web Portal", "SEO"],
+      "creation": {
+        "order": 9,
+        "adapter": "web-portal.adapter",
+        "label": "门户网站（Hugo / 纯静态）",
+        "description": "创建面向访客的企业官网、营销站、产品网站、博客或单页，按栏目规划内容并验证页面。"
+      }
     }
   },
   "roles": [

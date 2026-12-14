@@ -203,6 +203,26 @@
 | --- | --- | --- | --- | --- | --- | --- |
 | `version.project` | [项目版本与镜像一致性](https://github.com/BFTools3666/bifang-skills-for-version/blob/main/.agents/skills/bifang-workflow-version/SKILL.md) | 准备 | — | — | — | — |
 
+## [门户网站](https://github.com/BFTools3666/bifang-skills-for-web-portal)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `web-portal.adapter` | [门户网站项目适配器](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-initialize/SKILL.md) · [创建表单](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-initialize/references/creation-form.json) | 实施 | `ui.identity` | `web-portal.define`、`web-portal.content`、`web-portal.design`、`web-portal.implement`、`web-portal.navigation`、`web-portal.content-list`、`web-portal.download`、`web-portal.seo`、`web-portal.contact`、`web-portal.connect`、`web-portal.verify`、`web-portal.launch`、`web-portal.update-content`、`web-portal.maintain` | — | — |
+| `web-portal.define` | [确定门户需求、建站方式与语言](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-define/SKILL.md) | 准备 | — | — | — | — |
+| `web-portal.content` | [规划门户栏目、区块与内容素材](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-content/SKILL.md) | 准备 | — | — | — | — |
+| `web-portal.design` | [门户视觉与响应式设计](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-design/SKILL.md) | 准备 | — | — | — | — |
+| `web-portal.implement` | [实现 Hugo 或纯静态网站](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-implement/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.navigation` | [共享导航、移动菜单与语言选择](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-navigation/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.content-list` | [内容列表、搜索和分页](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-content-list/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.download` | [下载页与安装指引](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-download/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.seo` | [搜索优化与站点地图](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-seo/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.contact` | [公开联系方式与展示位置](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-contact/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.connect` | [表单、预约与分析接入](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-connect/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.verify` | [网站本地与生产候选验收](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-verify/SKILL.md) | 验证 | — | — | — | — |
+| `web-portal.launch` | [网站上线与回滚](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-launch/SKILL.md) | 交付 | — | — | — | — |
+| `web-portal.update-content` | [更新已发布栏目的内容](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-update-content/SKILL.md) | 实施 | — | — | — | — |
+| `web-portal.maintain` | [网站维护与工程层升级](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-maintain/SKILL.md) | 实施 | — | — | — | — |
+
 ## [Harness Workspace、记录、表单与阶段规则](https://github.com/BFTools3666/bifang-harness)
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |

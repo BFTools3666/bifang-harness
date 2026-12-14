@@ -519,6 +519,7 @@ test('project intake offers development capabilities as one multi-select after b
     ['rust-server.adapter', /Rust.*(?:后端服务|服务端)/u],
     ['cli.adapter', /Rust CLI.*命令行/u],
     ['mcp.adapter', /Rust stdio MCP.*服务/u],
+    ['web-portal.adapter', /门户网站.*Hugo.*纯静态/u],
   ]);
   const catalog = testCatalog();
   const adapters = [...catalog.capabilities.values()]
