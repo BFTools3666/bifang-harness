@@ -523,9 +523,15 @@ test('project intake offers development capabilities as one multi-select after b
     ['cli.adapter', /Rust CLI.*命令行/u],
     ['mcp.adapter', /Rust stdio MCP.*服务/u],
   ]);
-  const adapters = [...testCatalog().capabilities.values()]
+  const catalog = testCatalog();
+  const adapters = [...catalog.capabilities.values()]
     .filter(entry => entry.projectEntry && entry.hooks.initialize && entry.hooks.check);
   assert.deepEqual(new Set(choices.keys()), new Set(adapters.map(entry => entry.id)));
+  for (const { id } of adapters) {
+    const plan = planSelection(catalog, [id]);
+    assert.deepEqual(plan.selected, [id]);
+    assert.deepEqual(plan.steps.filter(step => step.id === 'qa.verify').map(step => step.explicit), [false], id);
+  }
   for (const stage of ['create', 'add']) {
     const scope = stage === 'add' ? ['--workspace-members'] : [];
     const base = harness('form', stage, ...scope, ...cache);
@@ -537,6 +543,8 @@ test('project intake offers development capabilities as one multi-select after b
 
     const capabilities = harness('form', stage, ...scope, '--phase', 'capabilities', ...cache);
     assert.equal(capabilities.phase, 'capabilities');
+    assert.match(capabilities.interaction.instructions, /value.*--select/u);
+    assert.match(capabilities.interaction.instructions, /qa\.verify.*默认加载.*不询问/u);
     assert.equal(capabilities.fields.length, 1);
     const [field] = capabilities.fields;
     assert.equal(field.id, 'capabilities');
@@ -572,6 +580,19 @@ test('project intake offers development capabilities as one multi-select after b
   assert.ok(!fs.existsSync(proposedRoot));
 });
 
+test('creating and adding members keep QA out of user choices and request fields', () => {
+  for (const stage of ['create', 'add']) {
+    const args = ['form', stage, '--workspace-members', '--select', 'react-web.adapter', '--select', 'rust-server.adapter'];
+    for (const phase of ['details', 'logo', 'review']) {
+      const form = harness(...args, '--phase', phase);
+      assert.deepEqual(form.selection, ['react-web.adapter', 'rust-server.adapter']);
+      const fields = [...form.fields, ...form.forms.flatMap(adapter => adapter.fields), ...(form.request?.fields ?? [])];
+      assert.doesNotMatch(JSON.stringify(fields), /\bqa\b|测试验收|语义审查|\be2e\b/iu);
+      assert.match(form.interaction.instructions, /qa\.verify.*默认加载.*不询问/u);
+    }
+  }
+});
+
 test('Workspace creation rejects backend adapters with the same member suffix before preparing details', () => {
   const result = invoke(engine, ['form', 'create', '--workspace-members', '--phase', 'details',
     '--select', 'go-server.adapter', '--select', 'rust-server.adapter']);
@@ -581,6 +602,10 @@ test('Workspace creation rejects backend adapters with the same member suffix be
 
 test('creation forms expose only the documented phases', t => {
   const cache = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
+  const help = output(engine, ['form', '--help', ...cache]);
+  assert.match(help, /--phase <base\|capabilities>\]\n/u);
+  assert.match(help, /--phase <details\|logo\|review>\] --select/u);
+  for (const stage of ['create', 'add']) assert.equal(output(engine, ['form', stage, '--help', ...cache]), help);
   for (const phase of ['direction', 'framework']) {
     const result = invoke(engine, ['form', 'create', '--phase', phase, ...cache]);
     assert.equal(result.status, 1);

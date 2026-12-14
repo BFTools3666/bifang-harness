@@ -244,10 +244,10 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
 
 async function describeCreationForm(header, plan, phase, members, workspaceRoot, catalogFor) {
   const adding = header.stage === 'add';
-  const sourceInstructions = '将所选项的 pack 去重后重复传入 packs sync --pack，再使用返回的 cache 路径。';
   const member = adding || members;
   const instructions = (text) => { header.interaction.instructions += ' ' + text; };
   const result = { ...header, phase, fields: [], adapterPacks: [], forms: [] };
+  instructions('QA（qa.verify）随项目适配器默认加载，不询问是否启用，也无需写入 --select 或创建请求。');
   if (phase === 'base') {
     result.fields = [
       displayName,
@@ -262,7 +262,7 @@ async function describeCreationForm(header, plan, phase, members, workspaceRoot,
       (members ? '新 Workspace 的目录建议使用英文连字符写法。每个所选端在 Workspace 根分别创建并登记，目录使用项目标识加适配器后缀。'
         : adding ? '子项目会使用该标识作为目录名。' : '独立项目最终保存目录的末段名称须与项目标识一致。') +
       '确认保存位置后继续询问负责人。在最终汇总中核对双语名称和项目标识。' +
-      '基础信息收齐后读取 --phase capabilities，再按所选开发能力读取各端详细表单。');
+      '基础信息收齐后读取 --phase capabilities。base 和 capabilities 阶段不传 --select，从 details 阶段开始传入所选开发能力。');
   } else if (phase === 'capabilities') {
     const field = capabilityField();
     result.fields = [field];
@@ -270,8 +270,8 @@ async function describeCreationForm(header, plan, phase, members, workspaceRoot,
       '问询工具不支持多选时，直接在对话中列出全部选项，请用户回复一个或多个编号。' +
       (members ? '每项能力独立登记为一个 Workspace 成员。按成员分别加载 Skill，互斥约束按单个成员检查。'
         : '互斥组合在同步能力包后由 plan 校验，互斥框架可以在同一 Workspace 下分别创建为两个成员。') +
-      sourceInstructions +
-      (members ? '合并各成员的 selection 读取详细表单。' : '使用去重后的全部 selection 加载 Skill 和详细表单。'));
+      '对所选项的 pack 去重后逐个传给 packs sync --pack，后续用返回的 cache 作为 --cache-dir。' +
+      '将所选项的 value 去重后逐个传给 --select，读取 --phase details 详细表单。');
   } else {
     const adapters = creationAdapters(plan.steps);
     if (!adapters.length) throw new Error('请选择一个有创建入口的框架能力');

@@ -68,6 +68,13 @@ const commands = {
   build: { ...workspaceScope, ...packageSource, local: string, commit: string, request: string, apply: string },
   ship: { ...workspaceScope, ...packageSource, apply: string },
 };
+const formHelp = `  node scripts/harness.mjs form workspace
+  node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities>]
+  node scripts/harness.mjs form <create|add> --workspace-members [--phase <details|logo|review>] --select <id> ...
+  # 独立项目用 form create，省略 --workspace-members。QA 随适配器加载，无需选择。
+  node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
+  node scripts/harness.mjs form package --root <Workspace或项目根> --commit <SHA> --stage release [--project <ID> ...]
+`;
 const help = `用法
   node scripts/harness.mjs scope --root <Workspace> --project <ID> [--project <ID> ...]
   node scripts/harness.mjs backend --root <Workspace> [--stage <dev|test|beta|release> --url <URL>] [--project <ID> ...] [--apply]
@@ -81,12 +88,7 @@ const help = `用法
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
   node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...] [--task <业务描述>]
-  node scripts/harness.mjs form workspace
-  node scripts/harness.mjs form <create|add> --workspace-members [--phase <base|capabilities|details|logo|review>] [--select <id> ...]
-  node scripts/harness.mjs form create [--phase <base|capabilities|details|logo|review>] [--select <id> ...]  # 独立项目
-  node scripts/harness.mjs form <release|package> --root <Workspace或项目根> [--project <ID> ...]
-  node scripts/harness.mjs form package --root <Workspace或项目根> --commit <SHA> --stage release [--project <ID> ...]
-  node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
+${formHelp}  node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
   node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main|master>] [--apply <摘要>]
   node scripts/harness.mjs branch sync --root <项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main|master>]
   node scripts/harness.mjs branch clean --root <项目根> [--project <ID>] [--remote origin] [--apply <摘要>]
@@ -277,7 +279,10 @@ async function run([command, ...args]) {
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
   const stage = ['form', 'record', 'branch', 'migration', 'app-update'].includes(command) ? args.shift() : undefined;
   if (command === 'branch' && !['start', 'sync', 'clean'].includes(stage)) throw new Error('branch 请选择 start、sync 或 clean');
-  if (command === 'form' && !formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
+  if (command === 'form') {
+    if (stage === '--help' || (formStages.includes(stage) && args[0] === '--help')) return formHelp;
+    if (!formStages.includes(stage)) throw new Error('form 请选择 ' + formStages.join('、'));
+  }
   if (command === 'migration' && stage !== 'check') throw new Error('migration 使用只读入口 migration check');
   if (command === 'app-update' && stage !== 'check') throw new Error('app-update 使用只读入口 app-update check');
   const branchOptions = { sync: branchSource, clean: { ...workspaceScope, remote: string, apply: string } };

@@ -292,6 +292,8 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   const workspaceInstructions = fs.readFileSync(path.join(ws, 'AGENTS.md'), 'utf8');
   assert.match(workspaceInstructions, /`branch start` 从远端主分支创建对应分支，同时将本地主分支与远端对齐/u);
   for (const instructions of [policy, workspaceInstructions]) {
+    assert.match(instructions, /qa\.verify/u);
+    assert.match(instructions, /--task <业务描述>/u);
     assert.match(instructions, /`push` 同步主分支.*推送工作分支、创建或更新 PR 并尝试自动合并/u);
     assert.match(instructions, /遇到已有草稿 PR 或无法确认状态时，停止推送，保留原 PR 和工作分支/u);
   }
@@ -317,6 +319,7 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   assert.equal(applied.status, 'applied');
   assert.ok(!applied.verification.skills.includes('react-web.list-view'));
   const scoped = harness('load', '--root', ws, '--project', 'demo_web', '--role', 'tester', '--task', '列表验收');
+  assert.deepEqual(scoped.steps.filter(step => step.id === 'qa.verify').map(step => step.explicit), [false]);
   assert.ok(!scoped.steps.some(step => step.id === 'react.list-page'));
   assert.ok(scoped.taskGuides.some(guide => guide.file ===
     path.join(memberDir, '.harness/bifang/skills/bifang-ui-foundation/references/data-grid.md')));

@@ -95,7 +95,8 @@ export function workspaceFiles(manifest, rustInstructions) {
     '各成员共用本文件的通用规则，并按路径读取适用于当前任务的项目专属规则。进入成员后按需查阅其受管 Skill 和项目策略。\n\n' +
     '编码和复查使用开发人员角色随受管层分发的 Ponytail 指引，按当前任务范围完成改动并记录项目要求的验证。\n\n' +
     '用 Harness 的 `scope --root <Workspace> --project <ID>` 确认本轮成员，可重复 `--project`。' +
-    '用 `load --role <角色> --root <Workspace> --project <ID>` 加载所选成员的能力。' +
+    '用 `load --role <角色> --root <Workspace> --project <ID> --task <业务描述>` 加载成员能力和任务指南。' +
+    '业务页面由 `designer` 按任务设计原型，`tester` 复用同一组用例，通过 `qa.verify` 交回实测证据和缺口。' +
     '集中存放成员状态时，从 `.harness/projects/<ID>/bifang/SKILLS.md` 读取能力，阶段配置在同一成员状态目录。\n\n' +
     '从此目录运行 `pnpm run projects` 列出项目，运行 `pnpm run dev <项目 ID> [开发入口]` 启动，' +
     '运行 `pnpm run debug <项目 ID> [开发入口]` 启用调试输出。运行 `pnpm run test <项目 ID>` 执行单元测试。\n\n' +
@@ -132,7 +133,7 @@ export function workspaceFiles(manifest, rustInstructions) {
     '并行补充或修订时，在各自分支创建记录，用 `refs` 引用已有记录，可用 `author` 署名。PR 描述可链接本次记录与验证。\n\n' +
     '同 Workspace 共用服务端地址（`dev`/`test`/`beta`/`release`）记录在 `workspace.json` 的 `backend.baseUrls`，只需配置一次，新增端默认直接沿用；更新或同步阶段地址用 Harness `backend --root <Workspace> --stage <阶段> --url <地址> --apply`。\n\n' +
     '用户指定在此 Workspace 创建项目时，读取 Harness 的 `form add --workspace-members --root <Workspace>`，' +
-    '复用已确认的名称和保存位置，继续询问负责人。基础信息收齐后用 `--phase capabilities` 展示开发能力，' +
+    '复用已确认的名称和保存位置，继续询问负责人。基础信息收齐后用 `--phase capabilities` 展示开发能力。QA 随成员默认加载，无需询问。' +
     '收齐所选端的详细表单和 Logo 后，以「创建项目」展示确认信息及实际目录。' +
     '用户确认后，沿用 `add --workspace-members` 校验返回的 `workspace` 绝对路径及其余参数，再加 `--apply`，将各端直接登记为 Workspace 根下的成员。' +
     '在外部创建项目用 `form create --workspace-members`。' +

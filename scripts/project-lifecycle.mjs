@@ -102,7 +102,7 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '先读项目事实和 [角色与工作流程](../.harness/bifang/WORKFLOWS.md)，从当前阶段继续。' +
     '按 [能力地图](../.harness/bifang/SKILLS.md) 读取角色和适用能力。' +
     '项目的四阶段入口见 [阶段配置](../.harness/stages.json)，流程见 [阶段 Skill](../.harness/bifang/skills/bifang-workflow-stages/SKILL.md)。\n\n' +
-    '项目能力来自已确认的选择。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
+    '项目能力来自已确认的选择，QA（`qa.verify`）随适配器默认加载。发布时确认目标渠道和适用的源码门禁，完成 Git 同步后结束。' +
     '创建新需求、修复或重构分支用 `branch start`，同时将本地主分支与远端对齐。' +
     '用户明确要求打包时，单独按标签执行构建。用户说「提交」时，提交本轮变更或沿用已有提交，再直接用 `push` 同步主分支、执行检查、推送工作分支、创建或更新 PR 并尝试自动合并。' +
     '提交仅通过 Harness `push` 创建或更新可供评审的 PR。禁止用 Agent 工具或包装器绕过门禁创建草稿。遇到已有草稿 PR 或无法确认状态时，停止推送，保留原 PR 和工作分支。创建或更新后复核状态，通过后才继续合并与清理。' +
@@ -111,7 +111,8 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '`refs-verified` 仅确认推送的引用，交付时核对 `pullRequest`、`merge` 和 `cleanup`。只有 `merge.status` 为 `merged` 才能报告已合并。非空远端跳过创建 PR 时保留本地和远端工作分支。PR 已建且等待合并或受仓库规则限制时保留远端工作分支。' +
     '明确要求「仅本地提交」时，完成本地提交后结束。\n\n' +
     '接口数据（请求与响应体、查询参数、事件与消息载荷等跨端或对外数据）中的键名（对象字段名与查询参数名）统一使用 camelCase，禁止使用下划线（snake_case）形式，值保持原样不做转换；错误码统一用 `.` 分隔层级（如 `auth.token.expired`），不使用下划线；数据库列名等内部命名不同时在序列化层映射。\n\n' +
-    '涉及 [应用更新与整包升级](../.harness/bifang/WORKFLOWS.md#应用更新与整包升级) 或 ' +
+    '涉及 [业务页面设计与验收](../.harness/bifang/WORKFLOWS.md#业务页面设计与验收)、' +
+    '[应用更新与整包升级](../.harness/bifang/WORKFLOWS.md#应用更新与整包升级) 或 ' +
     '[数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' +
     '用 `load --root <项目根> --role <角色> --task <业务描述>` 读取当前成员的现场指南，沿用本次已授权范围。\n', rustInstructions));
   put(creationPath, jsonBytes(record));

@@ -60,6 +60,19 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 `map` 列出六个角色 ID。`plan --role <ID>` 返回角色入口和本次能力步骤，`load --role <ID>` 还返回 Skill 正文。指定多个成员时，Harness 分别读取每个成员自己的能力选择与锁定版本。`--focus` 用于已安装相应能力的成员。
 
+### 从新建项目到页面验收
+
+1. 从 `form create --workspace-members` 或 `form add --workspace-members` 开始。`base` 和 `capabilities` 阶段不传 `--select`。用所选项的 `pack` 同步能力包，从 `details` 起把 `value` 传给 `--select`。每个成员默认加载 `qa.verify`，无需询问用户或在请求里填写 QA。空 Workspace 在追加成员时才安装成员能力。
+2. 产品经理写明角色、初始数据、操作范围和预期变化。设计人员用这些用例制作交互原型。项目经理汇总原型、Plan、适用的接口与 ADR，用户确认后交给开发人员。
+3. 设计和测试沿用同一份业务描述。在 Harness 根目录执行下面的命令，替换 Workspace 路径和成员 ID。使用定向同步时，给每条命令追加 `--cache-dir <同步返回的 cache 路径>`。
+
+```sh
+node scripts/harness.mjs load --root /path/to/workspace --project portal --role designer --task "订单管理页的列表筛选、分页和权限配置表单"
+node scripts/harness.mjs load --root /path/to/workspace --project portal --role tester --task "订单管理页的列表筛选、分页和权限配置表单"
+```
+
+图形界面成员的 `taskGuides` 应包含业务页面、数据网格和配置页三份指南。读取指南不会选装列表组件。测试人员按同一组用例走查成品，记录实际结果、失败恢复和未覆盖项，交项目经理安排修复与复测。模板单测通过只证明模板已覆盖的行为。发布阶段再确认本次是否执行 E2E 和语义审查。详见 [业务页面设计与验收](WORKFLOWS.md#业务页面设计与验收)。
+
 ### 测试人员与 QA
 
 在 Harness 根目录运行以下命令。第一条加载成员已锁定的 `qa.verify` 和匹配的专项指南。第二条运行成员登记的单元测试。
