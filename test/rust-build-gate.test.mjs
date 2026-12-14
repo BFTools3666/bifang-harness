@@ -5,7 +5,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { collectionDirectory } from '../scripts/build-artifacts.mjs';
 import { buildPackage } from '../scripts/package-build.mjs';
-import { cargoBuildResource, runUnitTests, spawnStage } from '../scripts/stage-runner.mjs';
+import { loadAcceptance } from '../scripts/qa-capability.mjs';
+import { testCatalog } from './workspace.mjs';
+import { cargoBuildResource, spawnStage } from '../scripts/stage-runner.mjs';
 
 function fixture(t) {
   const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-rust-gate-'));
@@ -24,7 +26,7 @@ function fixture(t) {
   return { directory, write, gate };
 }
 
-test('managed unit routes load the registered Monorepo Cargo gate and pass the workspace scope', t => {
+test('managed unit routes load the registered Monorepo Cargo gate and pass the workspace scope', async t => {
   const { directory, write, gate } = fixture(t);
   const member = path.join(directory, 'desktop');
   write('workspace.json', JSON.stringify({ repository: 'monorepo', projects: [
@@ -39,10 +41,12 @@ test('managed unit routes load the registered Monorepo Cargo gate and pass the w
       projectRoot: directory, buildDirectory: member, args: [],
     })});
     console.log('test result: ok. 1 passed');`);
-  const result = runUnitTests(member, { unit: [{ command: process.execPath, args: [runner], cwd: '.',
-    capability: 'nsh.adapter', reporter: 'cargo' }] }, ['nsh.adapter'], {
-    cargoConfigFile() { throw new Error('current managed helper should take priority'); },
+  const qa = await loadAcceptance([testCatalog().capabilities.get('qa.verify')], () => {
+    throw new Error('current managed helper should take priority');
   });
+  const result = qa.testProjectUnits(member, [{ capability: 'nsh.adapter' }], { unit: [{
+    command: process.execPath, args: [runner], cwd: '.', capability: 'nsh.adapter', reporter: 'cargo',
+  }] });
   assert.deepEqual(result, { stage: 'test', results: [{ capability: 'nsh.adapter', passed: 1 }] });
 });
 

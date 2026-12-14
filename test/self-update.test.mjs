@@ -10,7 +10,7 @@ import { inspectGitRepo } from '../scripts/self-update.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = fileURLToPath(new URL('../', import.meta.url));
-const governance = ['git', 'release', 'version'];
+const governance = ['git', 'qa', 'release', 'version'];
 const governanceRemotes = governance.map(id => ({ id, url: 'https://github.com/fixture/bifang-skills-for-' + id, branch: 'main' }));
 const harnessUpstreamUrl = 'https://github.com/fixture/bifang-harness';
 const fixtureRegistry = [...readPackRegistry().filter(source => !governance.includes(source.id)), ...governanceRemotes];
@@ -164,7 +164,7 @@ function createFixture(t, { realRustPack = false } = {}) {
 
 test('self-update centralizes legacy Rust project guidance with current Harness and Skills', t => {
   const f = createFixture(t, { realRustPack: true });
-  const { cache } = f.harness('packs', 'sync', '--pack', 'rust', '--pack', 'git');
+  const { cache } = f.harness('packs', 'sync', '--pack', 'rust', '--pack', 'git', '--pack', 'qa');
   const root = path.join(f.scratch, 'cargo_project');
   write(root, 'Cargo.toml', '[package]\nname = "cargo_project"\nversion = "0.1.0"\n');
   write(root, 'src/lib.rs', '');

@@ -3,7 +3,7 @@ import { assertFields, readExternalPackIndex, readJson } from './catalog.mjs';
 import { byCodeUnit, resolveRustAdapterBinding, skillResourceFor } from './lifecycle-io.mjs';
 import { verifyReleaseVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
-import { readReleaseGates } from './project-gates.mjs';
+import { loadQaComponent } from './qa-capability.mjs';
 import { releaseStages } from './stage-runner.mjs';
 import { defaultBackendDevUrl, describeAdapterCreationForm, isBackendAdapter } from './shared-creation-fields.mjs';
 import { inspectWorkspaceBackend, validateServiceUrls } from './workspace-backend.mjs';
@@ -419,6 +419,7 @@ export function readCreateRequest(file, plan, member = false, requestModel) {
 export async function readReleaseRequest(request, plan, catalog, options = {}) {
   if (!request) throw new Error('需要 --request <发布 JSON>');
   const { parseReleaseRequest } = await loadReleaseComponent(catalog, 'scripts/release-forms.mjs');
+  const { readReleaseGates } = await loadQaComponent(plan.steps, 'evidence');
   return parseReleaseRequest(typeof request === 'string' ? readJson(request) : request, {
     assertFields,
     readReleaseGates,

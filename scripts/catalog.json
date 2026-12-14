@@ -76,6 +76,13 @@
         "description": "创建运行在 Chrome 或 Firefox 中的浏览器扩展。"
       }
     },
+    "qa": {
+      "url": "https://github.com/BFTools3666/bifang-skills-for-qa",
+      "branch": "main",
+      "title": "毕方 QA 测试与证据验收",
+      "summary": "测试人员按成员执行单元测试和已选 E2E，核验语义审查与现场证据，按目标报告结果和复测范围。",
+      "keywords": ["QA", "qa.verify", "测试人员", "单元测试", "E2E", "语义审查", "验收", "冒烟", "回归", "UI 走查", "故障恢复", "测试报告", "应用更新", "数据库迁移", "app-update check", "migration check"]
+    },
     "react": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-react",
       "branch": "main",
@@ -168,6 +175,7 @@
     {
       "id": "tester",
       "title": "测试人员",
+      "capabilities": ["qa.verify"],
       "skill": ".agents/skills/bifang-role-tester/SKILL.md"
     },
     {

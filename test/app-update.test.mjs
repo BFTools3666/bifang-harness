@@ -99,7 +99,7 @@ test('installed update guides route to the selected members and linked workflow'
     writeTree(directory, files);
     const report = output('load', '--root', project, '--role', 'tester', '--task', '应用更新和整包升级');
     assert.deepEqual(report.selected, [pack + '.adapter']);
-    assert.deepEqual(new Set(report.taskGuides.map(item => item.capability)), new Set([capability, 'workflow.stages']));
+    assert.deepEqual(new Set(report.taskGuides.map(item => item.capability)), new Set([capability, 'qa.verify']));
     for (const guide of report.taskGuides) {
       assert.ok(guide.file.startsWith(directory + path.sep), guide.file);
       assert.match(guide.content, /WORKFLOWS\.md#应用更新与整包升级/u);
@@ -117,7 +117,7 @@ test('installed update guides route to the selected members and linked workflow'
     }
     if (['go-server', 'rust-server'].includes(pack)) {
       const upload = output('load', '--root', project, '--role', 'tester', '--task', '首次上传时上传目录不存在');
-      assert.deepEqual(new Set(upload.taskGuides.map(item => item.capability)), new Set([capability, 'workflow.stages']));
+      assert.deepEqual(new Set(upload.taskGuides.map(item => item.capability)), new Set([capability, 'qa.verify']));
       assert.ok(upload.taskGuides.every(guide => guide.content.includes('#上传文件的存储目录')));
     }
   }

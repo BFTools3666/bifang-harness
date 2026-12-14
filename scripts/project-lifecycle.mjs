@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertIds, readJson } from './catalog.mjs';
-import { planSelection } from './selection.mjs';
+import { planSelection, qaVerifyId } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, readLayer } from './managed-layer.mjs';
 import { appendBlock, digest, hook, importCapabilityScript, jsonBytes, ordinaryPath, projectRoot, projectStatePath, relativeInside, sha256, skillResourceFor,
   writeTree } from './lifecycle-io.mjs';
@@ -11,8 +11,8 @@ import { projectCreationTitle, readCreateRequest } from './workflow-forms.mjs';
 import { acceptsWorkspaceBackend, isBackendAdapter, workspaceBackendClients } from './shared-creation-fields.mjs';
 import { normalizeBackendOptions, splitBackendOptions } from './workspace-backend.mjs';
 import { assertOutsideProject, assertWindowsCanReplaceDirectory, assertWindowsCreationPath, creationRoot } from './project-creation-location.mjs';
-import { testProjectUnits } from './project-gates.mjs';
-import { defaultStageConfiguration, stageConfigPath } from './stage-runner.mjs';
+import { loadAcceptance, loadQaComponent } from './qa-capability.mjs';
+import { stageConfigPath } from './stage-runner.mjs';
 import { adoptionScopeIssues, describeUpgrade, recommendAdoption, workspaceWorkflow } from './project-adoption.mjs';
 import { loadProjectDetectors, scanProject } from './project-scan.mjs';
 import { inspectRustAdoption, rustAdapterBindingEdit } from './rust-adoption.mjs';
@@ -86,7 +86,7 @@ async function verifyInstallation(root, layer, plan, roles, allowWorkflow = fals
   return { inventorySha256: layer.sha256, skills, adapters, managedScripts };
 }
 
-function scaffoldFiles(identity, record, workspace, { creationCommand = workspace ? 'add' : 'create', rustInstructions }) {
+function scaffoldFiles(identity, record, workspace, { creationCommand = workspace ? 'add' : 'create', rustInstructions, stages }) {
   const files = new Map();
   const put = (file, content) => files.set(file, { bytes: Buffer.from(content) });
   put('README.md', '# ' + identity.nameZh + '\n\n' + identity.nameEn + '\n\n' +
@@ -115,7 +115,7 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '[数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' +
     '用 `load --root <项目根> --role <角色> --task <业务描述>` 读取当前成员的现场指南，沿用本次已授权范围。\n', rustInstructions));
   put(creationPath, jsonBytes(record));
-  put(stageConfigPath, jsonBytes(defaultStageConfiguration(record.verified)));
+  put(stageConfigPath, jsonBytes(stages));
   if (!workspace) {
     put('.gitattributes', [
       '/.harness/bifang/** -text',
@@ -281,7 +281,8 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     ...(purpose ? { purpose } : {}), ...(requirements === undefined ? {} : { requirements }),
     identityResources: resources.receipt,
     initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
-  const files = scaffoldFiles(identity, record, workspace, { creationCommand: adapterLayout?.command,
+  const { defaultStageConfiguration } = await loadQaComponent(plan.steps, 'acceptance');
+  const files = scaffoldFiles(identity, record, workspace, { creationCommand: adapterLayout?.command, stages: defaultStageConfiguration(projectChecks),
     rustInstructions: workspace ? undefined : rustAgentInstructions(bundle) });
   const readme = path.join(directory, 'README.md');
   if (adapterLayout?.flatAdapter && fs.lstatSync(readme, { throwIfNoEntry: false })?.isFile()) {
@@ -294,7 +295,7 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
   return record;
 }
 
-function stageEdits(root, scan, checks, core, framework) {
+function stageEdits(root, scan, checks, core, framework, defaultStageConfiguration) {
   const resolved = core ? checks.map(report => ({ ...report, frameworkCore: '../' + core.to + '/Cargo.toml' }))
     : frameworkCoreReports(checks, framework);
   const afterCore = defaultStageConfiguration(resolved);
@@ -441,6 +442,8 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   const nextSelection = [...new Set([...remaining, ...adoptionDefaults, ...additions,
     ...(removeSet.has('workflow.records') ? [] : ['workflow.records'])])];
   let plan = planSelection(catalog, nextSelection);
+  // Workflow-only adoptions have no adapter to pull in project defaults.
+  if (!plan.steps.some(step => step.id === qaVerifyId)) plan = planSelection(catalog, [...plan.selected, qaVerifyId]);
   const rustQuality = 'rust.best-practices';
   if (catalog.capabilities.has(rustQuality) && !removeSet.has(rustQuality) &&
       !plan.steps.some(step => step.id === rustQuality) && scan.projects.some(project => project.technologies.includes('Rust'))) {
@@ -472,8 +475,9 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   }
   const currentFramework = inspectFramework(root, parent?.root, { snapshot: true });
   const bindingsEdit = rustAdapterBindingEdit(rustAdoptionBindings);
+  const { defaultStageConfiguration } = await loadQaComponent(plan.steps, 'acceptance');
   const changes = frameworkChanges(root, parent?.root, values['framework-plan'], {
-    edits: [...(bindingsEdit ? [bindingsEdit] : []), ...stageEdits(root, scan, verified, core, currentFramework),
+    edits: [...(bindingsEdit ? [bindingsEdit] : []), ...stageEdits(root, scan, verified, core, currentFramework, defaultStageConfiguration),
       ...memberFiles.map(rule => ({ path: rule.relative, content: null }))],
   });
   const moves = core ? [...changes.libraries, core] : changes.libraries;
@@ -585,7 +589,8 @@ export async function verifyProject({ catalog, values, installed }) {
 
 export async function testProject(input) {
   const { root, evidence } = await verifyProject(input);
-  return { root, ...testProjectUnits(root, evidence, undefined, input.cargoConfigFile) };
+  const qa = await loadAcceptance([input.catalog.capabilities.get(qaVerifyId)], input.cargoConfigFile);
+  return { root, ...qa.testProjectUnits(root, evidence) };
 }
 
 export function readCreation(root) {

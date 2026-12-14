@@ -11,7 +11,7 @@ import { openCurrentRustCatalog } from '../scripts/pack-sources.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = fileURLToPath(new URL('../', import.meta.url));
-const governance = ['git', 'release', 'version'];
+const governance = ['git', 'qa', 'release', 'version'];
 const governanceRemotes = governance.map(id => ({ id, url: 'https://github.com/fixture/bifang-skills-for-' + id, branch: 'main' }));
 const fixtureRegistry = [...readPackRegistry().filter(source => !governance.includes(source.id)), ...governanceRemotes];
 const reactEntries = ['http-service', 'api-contract', 'api-documentation', 'i18n', 'auth-session',
@@ -220,7 +220,7 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   const scoped = harness('packs', 'sync', '--pack', 'go-server');
   assert.equal(scoped.status, 'synced');
   assert.notEqual(scoped.cache, cache);
-  const scopedIds = ['git', 'go-server', 'release', 'rust', 'version'];
+  const scopedIds = ['git', 'go-server', 'qa', 'release', 'rust', 'version'];
   assert.deepEqual(scoped.sources.map(source => [source.id, source.commit]), scopedIds.map(id => [id, initial.get(id)]));
   assert.equal(fs.readFileSync(fullLock, 'utf8'), full);
   const useScope = ['--cache-dir', scoped.cache];
@@ -252,6 +252,20 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   assert.equal(verified.status, 0, verified.stderr);
   assert.equal(JSON.parse(verified.stdout).evidence[0].status, 'initial');
 
+  const qa = path.join(scratch, 'remotes', 'qa');
+  fs.appendFileSync(path.join(qa, '.agents/skills/bifang-qa/SKILL.md'), '\nNew QA guidance\n');
+  const latestQa = commit(qa);
+  assert.deepEqual(harness('packs', 'sync', '--pack', 'qa').sources.map(source => source.id), ['qa']);
+  assert.equal(harness('discover', '--pack', 'qa', '--query', '验收').matches[0].id, 'qa.verify');
+  assert.equal(harness('load', '--select', 'qa.verify').steps[0].source.commit, latestQa);
+  function testerCommit(...args) {
+    const result = engineRun(['load', '--role', 'tester', ...args], offline);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout).steps.find(step => step.id === 'qa.verify').source.commit;
+  }
+  assert.equal(testerCommit(), latestQa);
+  assert.equal(testerCommit('--root', root, '--focus', 'go-server.adapter'), initial.get('qa'));
+
   const manifest = JSON.parse(fs.readFileSync(path.join(go, 'pack.json'), 'utf8'));
   manifest.capabilities[0].requires = ['rust.missing'];
   write(go, 'pack.json', JSON.stringify(manifest));
@@ -262,7 +276,7 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   assert.deepEqual(fs.readdirSync(path.join(cache, 'snapshots')).filter(name => name.startsWith('.incoming-')), []);
 });
 
-test('a pre-extraction inventory requires upgrade to adopt all three governance pins', t => {
+test('a pre-extraction inventory requires upgrade to adopt all four governance pins', t => {
   const { scratch, env, harness, engineRun } = fixture(t);
   const scoped = harness('packs', 'sync', '--pack', 'go-server');
   const useScope = ['--cache-dir', scoped.cache];
@@ -278,12 +292,14 @@ test('a pre-extraction inventory requires upgrade to adopt all three governance 
   const inventoryFile = path.join(layer, 'inventory.json');
   const { sha256, ...legacy } = JSON.parse(fs.readFileSync(inventoryFile, 'utf8'));
   legacy.packSources = legacy.packSources.filter(source => !governance.includes(source.id));
-  legacy.active = legacy.active.filter(id => id !== 'release.workflow')
+  legacy.active = legacy.active.filter(id => !['release.workflow', 'qa.verify'].includes(id))
     .map(id => id === 'version.project' ? 'workflow.version' : id);
   const map = path.join(layer, 'SKILLS.md');
   fs.writeFileSync(map, fs.readFileSync(map, 'utf8')
+    .replace(/^\| `qa\.verify` \|[^\n]*\n/mu, '')
     .replace(/^\| `release\.workflow` \|[^\n]*\n/mu, '')
     .replace('| `version.project` |', '| `workflow.version` |'));
+  fs.rmSync(path.join(layer, 'skills/bifang-qa'), { recursive: true });
   fs.rmSync(path.join(layer, 'skills/bifang-release-workflow'), { recursive: true });
   fs.rmSync(path.join(layer, 'skills/bifang-workflow-version/scripts'), { recursive: true });
   legacy.files = fileRecords(new Map([...walk(layer)].filter(([name]) => name !== 'inventory.json')
@@ -301,7 +317,7 @@ test('a pre-extraction inventory requires upgrade to adopt all three governance 
   assert.equal(JSON.parse(fs.readFileSync(inventoryFile)).sha256, legacySha);
 
   const synced = harness('packs', 'sync', '--root', root, ...legacyCache);
-  assert.deepEqual(synced.sources.map(source => source.id), ['git', 'go-server', 'release', 'rust', 'version']);
+  assert.deepEqual(synced.sources.map(source => source.id), ['git', 'go-server', 'qa', 'release', 'rust', 'version']);
   const syncArgs = ['--cache-dir', synced.cache];
   const upgrade = harness('upgrade', '--root', root, ...syncArgs);
   assert.equal(JSON.parse(fs.readFileSync(inventoryFile)).sha256, legacySha);
@@ -309,6 +325,7 @@ test('a pre-extraction inventory requires upgrade to adopt all three governance 
   assert.equal(applied.status, 'applied');
   const migrated = JSON.parse(fs.readFileSync(path.join(applied.root, '.harness/bifang/inventory.json')));
   assert.deepEqual(migrated.packSources, synced.sources);
+  assert.ok(migrated.active.includes('qa.verify'));
   assert.ok(migrated.active.includes('version.project'));
   assert.ok(migrated.active.includes('release.workflow'));
   assert.ok(!migrated.active.includes('workflow.version'));

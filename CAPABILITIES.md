@@ -2,22 +2,22 @@
 
 本页由 `node scripts/harness.mjs map --format markdown` 生成。
 使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。
-各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理和源码发布由对应能力包提供。
-项目适配器默认带入 `release.workflow`、`git.commits`、`git.cleanup`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
+各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理、测试验收和源码发布由对应能力包提供。
+项目适配器默认带入 `qa.verify`、`release.workflow`、`git.commits`、`git.cleanup`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。
 “前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。
 
 ## 角色
 
 按 [角色与工作流程](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md) 使用 `load --role <ID>` 读取当前角色。
 
-| 角色 ID | Skill |
-| --- | --- |
-| `product-manager` | [产品经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-product-manager/SKILL.md) |
-| `designer` | [设计人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/SKILL.md) |
-| `project-manager` | [项目经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-project-manager/SKILL.md) |
-| `developer` | [开发人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/SKILL.md) |
-| `tester` | [测试人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-tester/SKILL.md) |
-| `operations` | [运维人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-operations/SKILL.md) |
+| 角色 ID | Skill | 随角色加载 |
+| --- | --- | --- |
+| `product-manager` | [产品经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-product-manager/SKILL.md) | — |
+| `designer` | [设计人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-designer/SKILL.md) | — |
+| `project-manager` | [项目经理](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-project-manager/SKILL.md) | — |
+| `developer` | [开发人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/SKILL.md) | — |
+| `tester` | [测试人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-tester/SKILL.md) | `qa.verify` |
+| `operations` | [运维人员](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-operations/SKILL.md) | — |
 
 ## [Rust CLI](https://github.com/BFTools3666/bifang-skills-for-cli)
 
@@ -87,6 +87,12 @@
 | `plasmo-extension.compatibility` | [Chrome MV3 与 Firefox MV2 兼容性](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/web-review-extension-compatibility/SKILL.md) | 验证 | `plasmo-extension.adapter` | — | — | — |
 | `plasmo-extension.browser-storage` | [浏览器与扩展存储](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/bifang-plasmo-browser-storage/SKILL.md) | 实施 | `plasmo-extension.adapter`、`react.browser-storage` | — | — | — |
 | `plasmo-extension.package` | [打包 Plasmo 浏览器扩展](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/bifang-package-plasmo-extension/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension/blob/main/.agents/skills/bifang-package-plasmo-extension/references/package-form.json) | 交付 | `plasmo-extension.adapter` | — | — | — |
+
+## [毕方 QA 测试与证据验收](https://github.com/BFTools3666/bifang-skills-for-qa)
+
+| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
+| --- | --- | --- | --- | --- | --- | --- |
+| `qa.verify` | [测试人员验收、测试执行与证据复核](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/SKILL.md) | 验证 | — | — | — | — |
 
 ## [共用 React 标准](https://github.com/BFTools3666/bifang-skills-for-react)
 
