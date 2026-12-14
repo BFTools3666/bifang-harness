@@ -232,7 +232,7 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
       assert.doesNotMatch(read(id + '/.harness/' + file), unrelated);
     }
   }
-  assert.ok(knowledge.projects[1].result.taskGuides.some(g => g.file.endsWith('/account-and-team.md')));
+  assert.ok(knowledge.projects[1].result.taskGuides.some(g => path.basename(g.file) === 'account-and-team.md'));
   assert.doesNotMatch(JSON.stringify(harness('form', 'package', ...members)), unrelated);
   assert.deepEqual(harness('discover', ...members, '--query', 'go-server').projects.map(p => p.result.matches), [[], []]);
   const cargo = read('Cargo.toml');
@@ -263,7 +263,8 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
   assert.ok(read(serverStandard).includes('](' + standardLink + ')'));
   const authStandard = harness('load', '--root', root, '--project', 'suite_server', '--role', 'developer',
     '--task', '访问令牌');
-  assert.ok(authStandard.taskGuides.some(item => item.file.endsWith('/references/authentication-and-authorization.md')));
+  const reference = name => item => item.file.endsWith(path.join(path.sep, 'references', name + '.md'));
+  assert.ok(authStandard.taskGuides.some(reference('authentication-and-authorization')));
   const guide = 'references/infrastructure.md';
   assert.ok(fs.existsSync(path.join(root, state, 'skills/rust-server-adapter/', guide)));
   for (const name of ['persistence', 'mongodb', 'cache', 'message-queue', 'object-storage', 'grpc', 'logging', 'http-middleware']) {
@@ -297,11 +298,11 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
   const incidents = harness(...taskArgs, '--task', '数据库备份还原，接收第三方 Webhook');
   assert.equal(expanded.role.id, 'tester');
   assert.deepEqual(ongoing.selected, expanded.selected);
-  assert.ok(ongoing.taskGuides.some(item => item.file.endsWith('/references/task-scheduling.md')));
-  assert.ok(!expanded.taskGuides.some(item => item.file.endsWith('/references/task-scheduling.md')));
-  assert.ok(expanded.taskGuides.some(item => item.file.endsWith('/references/telemetry-export.md')));
-  assert.ok(incidents.taskGuides.some(item => item.file.endsWith('/references/data-recovery.md')));
-  assert.ok(incidents.taskGuides.some(item => item.file.endsWith('/references/webhook-ingress.md')));
+  assert.ok(ongoing.taskGuides.some(reference('task-scheduling')));
+  assert.ok(!expanded.taskGuides.some(reference('task-scheduling')));
+  assert.ok(expanded.taskGuides.some(reference('telemetry-export')));
+  assert.ok(incidents.taskGuides.some(reference('data-recovery')));
+  assert.ok(incidents.taskGuides.some(reference('webhook-ingress')));
   for (const item of [...ongoing.taskGuides, ...expanded.taskGuides, ...incidents.taskGuides]) {
     assert.ok(item.file.startsWith(path.join(root, state, 'skills') + path.sep), item.file);
   }

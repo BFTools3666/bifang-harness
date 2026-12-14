@@ -723,22 +723,31 @@ test('dev establishes a local baseline while test and push require nonempty unit
     'if (process.env.DESLOP_FIXTURE_DEBT && !args.includes("--allow")) { console.error("error[module-cycle]: fixture"); process.exit(1); }\n' +
     'console.error("deslop-please: ok");\n', { mode: 0o755 });
   const deslop = extra => ({ env: { ...process.env, PATH: tools + path.delimiter + process.env.PATH, ...extra } });
-  const pushArgs = [harness, 'push', '--root', root, '--remote', 'fixture'];
-  const structural = invoke(path.dirname(root), process.execPath, pushArgs, deslop({ DESLOP_FIXTURE_DEBT: '1' }));
-  if (process.platform !== 'win32') {
-    assert.notEqual(structural.status, 0);
-    assert.match(structural.stderr, /Rust 代码结构检查未通过[\s\S]*--update-allow deslop-allow\.txt[\s\S]*module-cycle/u);
-    assert.equal(git('ls-remote', 'fixture'), '');
-    fs.writeFileSync(path.join(root, 'deslop-allow.txt'), 'module-cycle fixture\n');
-    git('add', 'deslop-allow.txt');
-    git('commit', '-m', 'chore: 记录 Rust 结构存量基线');
+  const pushArgs = [harness, ...engineArgs(['push', '--root', root, '--remote', 'fixture'])];
+  if (process.platform === 'win32') {
+    // Windows 不按 shebang 启动替身，避免调用本机工具而提前推送到空仓库。
+    const preload = path.join(tools, 'deslop.cjs');
+    fs.writeFileSync(preload, [
+      "const child = require('node:child_process');",
+      "const fixture = require('node:path').join(__dirname, 'deslop-please');",
+      'const spawn = child.spawnSync;',
+      "child.spawnSync = (file, args, options) => file === 'deslop-please'",
+      '  ? spawn(process.execPath, [fixture, ...args], options) : spawn(file, args, options);',
+      "require('node:module').syncBuiltinESMExports();",
+    ].join('\n'));
+    pushArgs.unshift('--require', preload);
   }
+  const structural = invoke(path.dirname(root), process.execPath, pushArgs, deslop({ DESLOP_FIXTURE_DEBT: '1' }));
+  assert.notEqual(structural.status, 0);
+  assert.match(structural.stderr, /Rust 代码结构检查未通过[\s\S]*--update-allow deslop-allow\.txt[\s\S]*module-cycle/u);
+  assert.equal(git('ls-remote', 'fixture'), '');
+  fs.writeFileSync(path.join(root, 'deslop-allow.txt'), 'module-cycle fixture\n');
+  git('add', 'deslop-allow.txt');
+  git('commit', '-m', 'chore: 记录 Rust 结构存量基线');
   const pushedRun = invoke(path.dirname(root), process.execPath, pushArgs, deslop({ DESLOP_FIXTURE_DEBT: '1' }));
   assert.equal(pushedRun.status, 0, pushedRun.stderr);
   const pushed = JSON.parse(pushedRun.stdout);
-  if (process.platform !== 'win32') {
-    assert.deepEqual(pushed.structure, [{ directory: '.', command: 'deslop-please --allow deslop-allow.txt', allow: true, status: 'passed' }]);
-  }
+  assert.deepEqual(pushed.structure, [{ directory: '.', command: 'deslop-please --allow deslop-allow.txt', allow: true, status: 'passed' }]);
   assert.equal(pushed.stage, 'test');
   assert.deepEqual(pushed.refs.map(item => item.ref), ['refs/heads/work/unit']);
   assert.equal(git('ls-remote', 'fixture'), pushed.head + '\trefs/heads/work/unit');
