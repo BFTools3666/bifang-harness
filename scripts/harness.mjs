@@ -6,6 +6,7 @@ import { parseArgs } from 'node:util';
 import { scanSourcePolicy } from './script-policy.mjs';
 import { discoverSkills, readCatalog, readJson, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { orderCapabilities, planSelection, qaVerifyId, readSelection } from './selection.mjs';
+import { packOf, projectDefaults } from './pack-dependencies.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
 import { buildCommitProjects, buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
 import { commitBuildMembers, commitBuildSource, withCommitBuildSource } from './commit-build-source.mjs';
@@ -198,18 +199,25 @@ function installedLayer(command, values) {
   return project && readLayer(project);
 }
 
+let builtInRoles;
+// 按能力选择决定读取哪些能力包的命令。
+const selectionCommands = ['plan', 'load', 'select'];
+
+/** 所选能力、--focus 与角色能力对应的能力包。 */
+function selectedPacks(values, capabilities) {
+  const role = values.role && (builtInRoles ??= readCatalog().roles).get(values.role);
+  return [...capabilities, ...(values.focus ?? []), ...(role?.capabilities ?? [])].map(packOf);
+}
+
 function standaloneCatalog(command, values, chosen, stage) {
   if (values.root !== undefined) return undefined;
   if (values.selection !== undefined && managedSelectionRoot(values.selection)) return undefined;
   const searchPack = command === 'discover' ? values.pack : undefined;
-  if (searchPack === undefined && !['plan', 'load', 'select', 'form'].includes(command)) return undefined;
+  if (searchPack === undefined && ![...selectionCommands, 'form'].includes(command)) return undefined;
   if (command === 'form' && ['release', 'package'].includes(stage) && !chosen?.length) return undefined;
   const catalog = readCatalog();
   const builtIn = new Set(catalog.packs.map(pack => pack.id));
-  const roleCapabilities = catalog.roles.get(values.role)?.capabilities ?? [];
-  const requested = searchPack === undefined
-    ? [...(chosen ?? []), ...(values.focus ?? []), ...roleCapabilities].map(id => id.split('.')[0])
-    : [searchPack];
+  const requested = searchPack === undefined ? selectedPacks(values, chosen ?? []) : [searchPack];
   if (requested.includes('qa') && requested.every(id => builtIn.has(id) || id === 'qa')) {
     const qa = openCurrentQaCatalog(packCache(values['cache-dir']), readPackRegistry());
     if (qa || command === 'discover') return qa;
@@ -224,22 +232,24 @@ function requestedPackIds(command, values, installed, chosen) {
   if (command === 'upgrade') {
     // 升级读取新版能力包，但仅检查原有和本次新增的技术栈。自动接入尚无选择。
     if (!installed && !chosen?.length) return undefined;
-    chosen = [...(installed?.selection.selected ?? []), ...(chosen ?? []), 'git.release', qaVerifyId];
+    chosen = [...(installed?.selection.selected ?? []), ...(chosen ?? []), ...projectDefaults];
   }
   if (!chosen && !installed) {
     if (command === 'discover' && values.pack) return [values.pack];
-    if (!['plan', 'load', 'select'].includes(command)) return undefined;
+    if (!selectionCommands.includes(command)) return undefined;
   }
-  const role = values.role && readCatalog().roles.get(values.role);
-  const ids = [...(chosen ?? installed?.selection.selected ?? []), ...(role?.capabilities ?? [])];
-  return [...new Set(ids.map(id => id.split('.')[0]))].sort();
+  return [...new Set(selectedPacks(values, chosen ?? installed?.selection.selected ?? []))].sort();
 }
 
-/** 同一进程内按能力包来源复用已校验的 catalog，多成员命令不再重复检出校验。 */
-function commandCatalog(command, values, installed, chosen, stage) {
+/**
+ * 同一进程内按能力包来源复用已校验的 catalog，多成员命令不再重复检出校验。
+ * packs 直接指定要读取的能力包；省略时按能力选择和角色推导。
+ */
+function commandCatalog(command, values, { installed, chosen, stage, packs } = {}) {
   const localPacks = values['packs-dir'];
-  const requested = requestedPackIds(command, values, installed, chosen);
+  const requestedPacks = () => packs ?? requestedPackIds(command, values, installed, chosen);
   if (localPacks !== undefined) {
+    const requested = requestedPacks();
     const key = JSON.stringify(['dir', path.resolve(localPacks), requested]);
     if (!openedCatalogs.has(key)) openedCatalogs.set(key, readCatalog(localPacks, undefined, { requestedPacks: requested }));
     return openedCatalogs.get(key);
@@ -247,6 +257,7 @@ function commandCatalog(command, values, installed, chosen, stage) {
   const standalone = standaloneCatalog(command, values, chosen, stage);
   if (standalone) return standalone;
   const cache = packCache(values['cache-dir']);
+  const requested = requestedPacks();
   const pins = command === 'upgrade' ? undefined : installed?.packSources;
   const key = JSON.stringify(['cache', cache, pins, requested]);
   if (!openedCatalogs.has(key)) openedCatalogs.set(key, openPackCatalog(cache, readPackRegistry(), pins, requested));
@@ -256,7 +267,7 @@ function commandCatalog(command, values, installed, chosen, stage) {
 /** 读取 Workspace 成员锁定版本对应的 catalog。 */
 function memberCatalogFor(values) {
   return (directory, installed = readLayer(directory)) =>
-    commandCatalog('verify', { ...values, root: directory, project: undefined }, installed, installed?.selection.selected);
+    commandCatalog('verify', { ...values, root: directory, project: undefined }, { installed, chosen: installed?.selection.selected });
 }
 
 function currentCargoGate(values) {
@@ -265,7 +276,7 @@ function currentCargoGate(values) {
     if (file !== undefined) return file || undefined;
     // The host gate may use the current Rust pack while the release keeps its tagged capability pins.
     const catalog = values['packs-dir'] !== undefined
-      ? commandCatalog('test', values, undefined, ['rust.core'])
+      ? commandCatalog('test', values, { packs: ['rust'] })
       : openCurrentRustCatalog(packCache(values['cache-dir']), readPackRegistry());
     const rust = catalog?.capabilities.get('rust.core');
     file = rust ? path.join(path.dirname(rust.skill), cargoBuildResource) : null;
@@ -319,7 +330,7 @@ async function run([command, ...args]) {
     const member = values.project === undefined ? directory : resolveWorkspaceProjects(directory, [values.project])[0].root;
     const installed = readLayer(member);
     if (values.project !== undefined && !installed) throw new Error('成员缺少受管层：' + values.project);
-    const catalog = installed || values['packs-dir'] !== undefined ? commandCatalog(command, values, installed, [qaVerifyId])
+    const catalog = installed || values['packs-dir'] !== undefined ? commandCatalog(command, values, { installed, packs: [packOf(qaVerifyId)] })
       : openCurrentQaCatalog(packCache(values['cache-dir']), readPackRegistry());
     const qa = await loadQaComponent([catalog?.capabilities.get(qaVerifyId)], command === 'migration' ? 'database-migration' : command);
     const inspect = command === 'migration' ? qa.inspectDatabaseMigration : qa.inspectAppUpdate;
@@ -357,7 +368,7 @@ async function run([command, ...args]) {
   }
   if (command === 'branch' && stage === 'sync') {
     const root = developmentGitRoot(values);
-    const catalog = values['packs-dir'] !== undefined ? commandCatalog(command, values, undefined, ['git.release'])
+    const catalog = values['packs-dir'] !== undefined ? commandCatalog(command, values, { packs: ['git'] })
       : openCurrentGitCatalog(packCache(values['cache-dir']), readPackRegistry());
     return json(await syncDevelopmentBranch({ root, catalog, remote: values.remote, base: values.base }));
   }
@@ -455,7 +466,7 @@ async function runMonorepoOperation(command, workspace, targets, values) {
 async function runSingle(command, values, stage, backend) {
   const members = values['workspace-members'];
   if (command === 'create' && values['empty-workspace']) {
-    const catalog = values.apply ? commandCatalog(command, values, undefined, ['git.release'], stage) : undefined;
+    const catalog = values.apply ? commandCatalog(command, values, { stage, packs: ['git'] }) : undefined;
     return json(await createWorkspace({ values, harnessRoot: root, catalog }));
   }
   if (command === 'form' && ['create', 'add'].includes(stage) && values.root !== undefined) {
@@ -512,7 +523,7 @@ async function runSingle(command, values, stage, backend) {
     let catalog;
     let includeUnsynced = false;
     try {
-      catalog = commandCatalog(command, values, installed, chosen, stage);
+      catalog = commandCatalog(command, values, { installed, chosen, stage });
     } catch (error) {
       if (values['packs-dir'] === undefined && values.root === undefined && /尚未同步远端能力包|能力包版本清单不完整/u.test(error.message)) {
         catalog = readCatalog();
@@ -523,7 +534,7 @@ async function runSingle(command, values, stage, backend) {
     }
     return json({ matches: discoverSkills(catalog, { ...values, includeUnsynced }) });
   }
-  const catalog = commandCatalog(command, values, installed, chosen, stage);
+  const catalog = commandCatalog(command, values, { installed, chosen, stage });
   if (command === 'map') {
     if (!values.format || values.format === 'markdown') return renderMap(catalog, root);
     if (values.format !== 'json') throw new Error('--format 请选择 json 或 markdown');

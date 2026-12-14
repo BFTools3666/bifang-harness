@@ -104,7 +104,7 @@ async function projectPackageForm(step, plan, root) {
   if (packageTargets === undefined) return form;
   if (typeof packageTargets !== 'function') throw new Error(step.id + ' 的 packageTargets 应为函数');
 
-  const rustAdapterBinding = resolveRustAdapterBinding(root, step.id);
+  const rustAdapterBinding = resolveRustAdapterBinding(root, step, plan.steps);
   const targets = await packageTargets({ root, skillResource: skillResourceFor(step, plan),
     ...(rustAdapterBinding ? { rustAdapterBinding } : {}) });
   const declared = new Set(step.packageForm.targets.map(target => target.value));

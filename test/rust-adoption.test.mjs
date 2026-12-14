@@ -6,8 +6,13 @@ import test from 'node:test';
 import { resolveRustAdapterBinding, validateRustAdapterBindings } from '../scripts/lifecycle-io.mjs';
 import { scanProject } from '../scripts/project-scan.mjs';
 import { inspectRustAdoption } from '../scripts/rust-adoption.mjs';
+import { testCatalog } from './workspace.mjs';
 
-const detectors = new Map([['cli.adapter', {}], ['mcp.adapter', {}]]);
+// 识别规则来自 CLI 与 MCP 能力包的 cargoBinary 声明。
+const catalog = testCatalog();
+const steps = [...catalog.capabilities.values()];
+const step = id => catalog.capabilities.get(id);
+const detectors = new Map(['cli.adapter', 'mcp.adapter'].map(id => [id, { step: step(id) }]));
 
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-rust-adoption-'));
@@ -48,7 +53,7 @@ test('Cargo metadata identifies nested CLI and stdio MCP binaries while leaving 
   assert.equal(bindings.adapters['cli.adapter'].binary, 'public-cli');
   assert.equal(bindings.adapters['mcp.adapter'].manifestPath, 'bins/toolhost/Cargo.toml');
   assert.deepEqual(scan.projects.find(project => project.directory === 'bins/http').candidates, []);
-  const resolved = resolveRustAdapterBinding(root, 'cli.package', bindings);
+  const resolved = resolveRustAdapterBinding(root, step('cli.package'), steps, bindings);
   assert.equal(resolved.member.name, 'terminal-tool');
   assert.equal(resolved.member.version, '1.2.3');
   assert.equal(resolved.binary, 'public-cli');
@@ -88,5 +93,5 @@ test('explicit MCP mapping accepts a module wrapper only when rmcp declares the 
   write(root, 'src/server.rs', 'use rmcp::transport::stdio;\npub fn run() { let _ = stdio(); }\n');
   assert.equal(inspect(root).bindings, undefined);
   assert.deepEqual(inspect(root, requestPath).bindings, request);
-  assert.equal(resolveRustAdapterBinding(root, 'mcp.package', request).binary, 'wrapped-mcp');
+  assert.equal(resolveRustAdapterBinding(root, step('mcp.package'), steps, request).binary, 'wrapped-mcp');
 });

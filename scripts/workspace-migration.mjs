@@ -7,6 +7,14 @@ import { readWorkspace } from './workspace-runner.mjs';
 import { agentsPath, planWorkspaceAgentRules, verifyMemberAgentRules, workspaceEditRecords } from './workspace-agent-rules.mjs';
 import { assertWindowsCanReplaceDirectory } from './project-creation-location.mjs';
 
+/** 本次适配器声明的环境变量合集，用于不由适配器报告的入口。 */
+function declaredDevelopmentEnv(verified) {
+  const declared = verified.map(report => report.developmentEnv).filter(Boolean);
+  const env = Object.assign({}, ...declared.map(item => item.env));
+  const debugEnv = Object.assign({}, ...declared.map(item => item.debug));
+  return { env, ...(Object.keys(debugEnv).length ? { debugEnv } : {}) };
+}
+
 function developmentEntries(scan, verified) {
   const routes = [];
   const assigned = new Set();
@@ -26,11 +34,13 @@ function developmentEntries(scan, verified) {
       covered.add(route.cwd);
     }
   }
+  // 适配器未覆盖的脚本入口沿用本次适配器声明的开发环境变量。
+  const declaredEnv = declaredDevelopmentEnv(verified);
   for (const project of scan.projects) {
     if (covered.has(project.directory)) continue;
     const scripts = project.scripts.filter(script => script.command && /^dev(?:$|:)/u.test(script.name));
     if (!scripts.length) scripts.push(...project.scripts.filter(script => script.command && script.name === 'start'));
-    for (const { name, command, args } of scripts) append(name, { cwd: project.directory, command, args });
+    for (const { name, command, args } of scripts) append(name, { cwd: project.directory, command, args, ...declaredEnv });
   }
   if (routes.filter(route => route.default).length > 1) {
     for (const route of routes) delete route.default;
@@ -38,8 +48,23 @@ function developmentEntries(scan, verified) {
   return routes;
 }
 
-function refreshRustDevelopment(member, verified) {
-  const reports = verified.filter(report => report.capability === 'cli.adapter' || report.capability === 'mcp.adapter');
+/** 旧版登记的入口按适配器报告补上能力包声明的环境变量，入口已有的设置保持不变。 */
+function backfillDevelopmentEnv(member, verified) {
+  if (!verified.length) return member;
+  const reported = new Map(verified.flatMap(report => report.workspace?.development ?? []).map(route => [route.id, route]));
+  const fallback = declaredDevelopmentEnv(verified);
+  const development = member.development.map(entry => {
+    if (entry.env) return entry;
+    const match = reported.get(entry.id);
+    const route = match && match.cwd === entry.cwd && match.command === entry.command ? match : fallback;
+    return { ...entry, env: route.env ?? {}, ...(route.debugEnv && !entry.debugEnv ? { debugEnv: route.debugEnv } : {}) };
+  });
+  return { ...member, development };
+}
+
+function refreshDevelopment(member, verified) {
+  member = backfillDevelopmentEnv(member, verified);
+  const reports = verified.filter(report => report.adoptsCargoBinary);
   if (!reports.length) return member;
   const offered = developmentEntries({ projects: [] }, reports);
   const existing = new Set(member.development.map(entry => entry.id));
@@ -64,7 +89,7 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
   const moving = !parent;
   const workspace = parent?.root ?? root;
   const projects = parent?.manifest.projects ?? [];
-  const member = parent?.member ? refreshRustDevelopment(parent.member, verified) : {
+  const member = parent?.member ? refreshDevelopment(parent.member, verified) : {
     id: workspaceMemberId(directory, projects),
     directory, name: directory, purpose: '既有项目',
     technologies: [...new Set(scan.projects.flatMap(project => project.technologies))],
@@ -96,6 +121,10 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
   }
   const beforeGit = repositoryIdentity(root, moving);
   const projectRoot = path.join(workspace, member.directory);
+  // runner 只读取入口登记的环境变量。其他成员的旧入口在各自升级时才按其能力包声明补上。
+  const runnerChanged = workspaceEdits.some(edit => workspaceRuntimeFiles.includes(edit.relative));
+  const pendingDevelopmentEnv = runnerChanged ? manifest.projects.filter(project => project.id !== member.id &&
+    project.development.some(route => route.env === undefined)).map(project => project.id) : [];
   const summary = {
     action: moving ? 'wrap' : parent.member ? 'upgrade-member' : 'register',
     sourceRoot: root, workspaceRoot: workspace, projectRoot, member,
@@ -103,6 +132,8 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
     ...(moving ? { workspaceFiles: fileRecords(files) } : { updateWorkspaceManifest: manifestChanged,
       workspaceFiles: workspaceEditRecords(workspaceEdits) }),
     agentRules: { path: agentsPath, sha256: sha256(agents.after), sources: memberFiles.map(rule => rule.relative) },
+    ...(pendingDevelopmentEnv.length ? { pendingDevelopmentEnv: { members: pendingDevelopmentEnv,
+      message: '这些成员的开发入口由旧版登记，请用 self-update 或逐个 upgrade 一并升级以补上能力包声明的环境变量' } } : {}),
     workspaceSha256: digest(manifest), git: beforeGit,
   };
   return { summary, parent, source, beforeGit, repositoryIdentity, files, nextManifest, manifestChanged, workspaceEdits, memberFiles };

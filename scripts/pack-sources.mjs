@@ -74,6 +74,7 @@ export function currentSources(cache) {
   return lock.sources;
 }
 
+const verifiedCheckouts = new Set();
 const packDir = id => 'bifang-skills-for-' + id;
 const snapshotDir = (cache, sources) => ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots/' + digest(sources));
 
@@ -99,7 +100,13 @@ function resolveSnapshot(cache, sources) {
   const exact = snapshotDir(cache, sources);
   if (fs.existsSync(exact)) {
     // 完整快照可以服务单端任务。每个实际依赖必须在读取清单前核对提交和工作树。
-    return { directory: exact, verifySource: source => verifyCheckout(exact, source) };
+    return { directory: exact, verifySource: source => {
+      // 同一进程按成员多次打开快照时，每个包只核对一次。
+      const key = exact + '\0' + source.id + '\0' + source.commit;
+      if (verifiedCheckouts.has(key)) return;
+      verifyCheckout(exact, source);
+      verifiedCheckouts.add(key);
+    } };
   }
   const snapshotsRoot = ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots');
   if (!fs.existsSync(snapshotsRoot)) return null;

@@ -14,7 +14,7 @@ import { assertOutsideProject, assertWindowsCanReplaceDirectory, assertWindowsCr
 import { loadAcceptance, loadQaComponent } from './qa-capability.mjs';
 import { stageConfigPath } from './stage-runner.mjs';
 import { adoptionScopeIssues, describeUpgrade, recommendAdoption, workspaceWorkflow } from './project-adoption.mjs';
-import { loadProjectDetectors, scanProject } from './project-scan.mjs';
+import { loadProjectDetectors, scanProbesFor, scanProject } from './project-scan.mjs';
 import { inspectRustAdoption, rustAdapterBindingEdit } from './rust-adoption.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt } from './workspace-layout.mjs';
 import { applyWorkspaceMigration, planWorkspaceMigration, replaceWorkspaceFile } from './workspace-migration.mjs';
@@ -40,7 +40,25 @@ function projectEntries(plan, operation, allowWorkflow = false) {
 
 async function checkProjectEntry(root, plan, step, rustAdoptionBindings) {
   if (!step?.hooks.check) throw new Error('所选能力缺少项目接线检查入口');
-  return { capability: step.id, ...(await (await hook(step, 'check'))({ root, plan, rustAdoptionBindings })) };
+  const report = { capability: step.id, ...(step.cargoBinary ? { adoptsCargoBinary: true } : {}),
+    ...(await (await hook(step, 'check'))({ root, plan, rustAdoptionBindings })) };
+  return withDevelopmentEnv(report, step.developmentEnv);
+}
+
+/**
+ * 把能力包声明的开发环境变量写入该适配器报告的开发入口，入口自带的设置优先。
+ * 新登记的入口总带 env（未声明时为空对象），没有 env 的入口即旧版登记、尚待升级补齐。
+ */
+function withDevelopmentEnv(report, declared = {}) {
+  const development = report.workspace?.development;
+  const withDeclared = { ...report, developmentEnv: declared };
+  if (!Array.isArray(development)) return withDeclared;
+  const merged = development.map(route => ({
+    ...route,
+    env: { ...declared.env, ...route.env },
+    ...(declared.debug || route.debugEnv ? { debugEnv: { ...declared.debug, ...route.debugEnv } } : {}),
+  }));
+  return { ...withDeclared, workspace: { ...report.workspace, development: merged } };
 }
 
 export async function checkProject(root, plan, allowWorkflow = false, rustAdoptionBindings) {
@@ -302,7 +320,7 @@ function stageEdits(root, scan, checks, core, framework, defaultStageConfigurati
   const afterCore = defaultStageConfiguration(resolved);
   const file = projectStatePath(root, 'stages.json');
   if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) {
-    const rustAdapters = resolved.filter(report => ['cli.adapter', 'mcp.adapter'].includes(report.capability));
+    const rustAdapters = resolved.filter(report => report.adoptsCargoBinary);
     const supplemental = resolved.filter(report => report.frameworkCore && report.unit.includeFrameworkCore);
     if (!core && !rustAdapters.length) return [];
     const config = readJson(file);
@@ -396,7 +414,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot, ins
     return { status: 'needs-review', workflow: 'upgrade', action: 'upgrade', root, scan: scanProject(root), issues: [issue] };
   }
   const parent = parentWorkspace(root);
-  const current = installed === undefined ? readLayer(root) : installed;
+  const current = installed ?? readLayer(root);
   if (!current && !values.adopt) {
     throw new Error('目标缺少受管清单。已有项目接入使用 upgrade --adopt 查看 Plan');
   }
@@ -413,14 +431,15 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot, ins
     ...(current?.active ?? []), ...orderCapabilities(catalog, chosen ?? []).map(step => step.id),
   ]);
   const detectors = await loadProjectDetectors(catalog, activeIds);
-  const scanAt = target => scanProject(target, detectors, activeIds);
+  const probes = scanProbesFor(catalog, activeIds);
+  const scanAt = target => scanProject(target, detectors, probes);
   const requestPath = values['adoption-bindings'];
   if (current && requestPath !== undefined && !chosen?.length) {
     throw new Error('为已有受管项目设置 Rust 适配器映射时，请用 --select 指定要接入的能力');
   }
   const inspectAdoption = () => {
     const scan = scanAt(root);
-    return automatic || chosen?.some(id => id === 'cli.adapter' || id === 'mcp.adapter') || requestPath !== undefined
+    return automatic || chosen?.some(id => catalog.capabilities.get(id)?.cargoBinary) || requestPath !== undefined
       ? inspectRustAdoption({ root, scan, detectors, selection: chosen, requestPath }) : { scan, issues: [] };
   };
   const adoption = inspectAdoption();
@@ -449,11 +468,12 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot, ins
   let plan = planSelection(catalog, nextSelection);
   // Workflow-only adoptions have no adapter to pull in project defaults.
   if (!plan.steps.some(step => step.id === qaVerifyId)) plan = planSelection(catalog, [...plan.selected, qaVerifyId]);
-  const rustQuality = 'rust.best-practices';
-  if ((automatic || plan.steps.some(step => step.pack === 'rust')) && catalog.capabilities.has(rustQuality) && !removeSet.has(rustQuality) &&
-      !plan.steps.some(step => step.id === rustQuality) && scan.projects.some(project => project.technologies.includes('Rust'))) {
-    plan = planSelection(catalog, [...plan.selected, rustQuality]);
-  }
+  // 能力用 addWhenDetected 声明扫描到哪些技术时自动纳入。自更新传入完整目录，只考虑成员已使用的能力包。
+  const detected = new Set(scan.projects.flatMap(project => project.technologies));
+  const usedPacks = new Set(plan.steps.map(step => step.pack));
+  const additionsForScan = [...catalog.capabilities.values()].filter(item => item.addWhenDetected?.some(tech => detected.has(tech)) &&
+    (automatic || usedPacks.has(item.pack)) && !removeSet.has(item.id) && !plan.steps.some(step => step.id === item.id));
+  if (additionsForScan.length) plan = planSelection(catalog, [...plan.selected, ...additionsForScan.map(item => item.id)]);
   for (const id of removeSet) {
     if (plan.steps.some(step => step.id === id)) {
       throw new Error('能力 ' + id + ' 仍被其他已保留能力依赖，无法移除');

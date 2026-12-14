@@ -1,25 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { readCatalog } from '../scripts/catalog.mjs';
-import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
+import { loadProjectDetectors, scanProbesFor, scanProject } from '../scripts/project-scan.mjs';
 import { planSelection } from '../scripts/selection.mjs';
-import { engineArgs, engineFile, packRoot, testCatalog } from './workspace.mjs';
+import { harnessJson as harness, packRoot, temporaryDirectory, testCatalog } from './workspace.mjs';
 
-function harness(...args) {
-  const result = spawnSync(process.execPath, [engineFile, ...engineArgs(args)], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
-  assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout);
-}
-
-function temporary(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bifang-scope-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
+const temporary = t => temporaryDirectory(t, 'bifang-scope-');
 
 test('each selected host loads only its own adapter, shared dependencies and applicable task guides', () => {
   const hosts = {
@@ -85,7 +73,7 @@ test('member scans skip unselected detector imports even with the full self-upda
     const active = new Set(planSelection(catalog, ids).steps.map(step => step.id));
     const detectors = await loadProjectDetectors(catalog, active);
     assert.deepEqual([...detectors.keys()].sort(), ids);
-    return scanProject(root, detectors, active);
+    return scanProject(root, detectors, scanProbesFor(catalog, active));
   };
   const go = await scan('go-server.adapter');
   assert.deepEqual(go.projects[0].technologies, ['Go', 'Gin']);
@@ -97,4 +85,7 @@ test('member scans skip unselected detector imports even with the full self-upda
   assert.deepEqual((await scan('react-web.adapter')).evidence.map(item => item.path), ['package.json']);
   assert.deepEqual((await scan('rust-server.adapter')).evidence.map(item => item.path), ['Cargo.toml']);
   await assert.rejects(loadProjectDetectors(catalog), /missing\.mjs/u);
+  // 线索由能力包声明，未知线索直接报错。
+  catalog.packs.find(pack => pack.id === 'go-server').scanProbes = ['cobol'];
+  assert.throws(() => scanProbesFor(catalog, new Set(['go-server.adapter'])), /未知扫描线索 cobol/u);
 });

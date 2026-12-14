@@ -91,9 +91,17 @@ function readJsonIfExists(file) {
   }
 }
 
+const readCreation = memberRoot => readJsonIfExists(projectStatePath(memberRoot, 'creation.json'));
+
 function recordedServerMode(memberRoot) {
-  const creation = readJsonIfExists(projectStatePath(memberRoot, 'creation.json'));
-  return creation?.initialized?.find(item => typeof item?.serverMode === 'string')?.serverMode;
+  return readCreation(memberRoot)?.initialized?.find(item => typeof item?.serverMode === 'string')?.serverMode;
+}
+
+/** 服务端成员未在本次范围内检查时，从其创建记录读取适配器，不加载范围外的能力包。 */
+function recordedServerAdapter(workspace, memberId) {
+  const project = workspace.manifest.projects.find(item => item.id === memberId);
+  const verified = readCreation(ordinaryPath(workspace.root, project.directory))?.verified;
+  return verified?.length === 1 ? verified[0].capability : undefined;
 }
 
 const posixPath = value => value.split(path.sep).join('/');
@@ -128,22 +136,15 @@ async function inspectMemberBackend(workspaceRoot, project, catalogFor) {
 }
 
 /** 追加成员时沿用 Workspace 共享配置。只有显式选中的存量成员才需要加载适配器。 */
-export async function inspectWorkspaceBackend(workspaceRoot, catalogFor, requiredProjectIds = []) {
+export async function inspectWorkspaceBackend(workspaceRoot, catalogFor, inspectedIds = []) {
   const workspace = workspaceAt(workspaceRoot);
-  if (!workspace) return null;
-  const info = await inspectBackendOf(workspace, catalogFor, requiredProjectIds);
-  if (!requiredProjectIds.length && info.member) {
-    const server = workspace.manifest.projects.find(project => project.id === info.member);
-    const root = ordinaryPath(workspaceRoot, server.directory);
-    const creation = readJsonIfExists(projectStatePath(root, 'creation.json'));
-    if (creation?.verified?.length === 1) info.adapterId = creation.verified[0].capability;
-  }
-  return info;
+  return workspace && inspectBackendOf(workspace, catalogFor, inspectedIds);
 }
 
-async function inspectBackendOf(workspace, catalogFor, requiredProjectIds) {
+/** inspectedIds 列出本次加载适配器检查的成员。 */
+async function inspectBackendOf(workspace, catalogFor, inspectedIds) {
   const { manifest } = workspace;
-  const projects = requiredProjectIds ? manifest.projects.filter(project => requiredProjectIds.includes(project.id)) : manifest.projects;
+  const projects = manifest.projects.filter(project => inspectedIds.includes(project.id));
   const complete = projects.length === manifest.projects.length;
   // 局部查询沿用根清单，不能调用范围外的 hook 或将单个成员的覆盖值推断为全局设置。
   const members = (await Promise.all(projects.map(project =>
@@ -183,7 +184,9 @@ async function inspectBackendOf(workspace, catalogFor, requiredProjectIds) {
     workspaceRoot: workspace.root,
     hasServer: Boolean(member),
     member,
-    adapterId: members.find(item => item.id === member && item.role === 'server')?.adapterId,
+    adapterId: member && (projects.some(project => project.id === member)
+      ? members.find(item => item.id === member && item.role === 'server')?.adapterId
+      : recordedServerAdapter(workspace, member)),
     recordedMember: recordedMember ?? null,
     recordedBaseUrls,
     baseUrls,
@@ -305,8 +308,9 @@ export async function syncWorkspaceBackend({ root, stage, url, projects, apply =
   const workspace = workspaceAt(workspaceRoot);
   if (!workspace) throw new Error('--root 必须为 Harness Workspace 根');
   const workspaceWide = !projects?.length;
-  if (!workspaceWide) resolveWorkspaceProjects(workspaceRoot, projects, workspace.manifest);
-  const info = await inspectBackendOf(workspace, catalogFor, workspaceWide ? undefined : projects);
+  const selectedIds = (workspaceWide ? workspace.manifest.projects
+    : resolveWorkspaceProjects(workspaceRoot, projects, workspace.manifest)).map(item => item.id);
+  const info = await inspectBackendOf(workspace, catalogFor, selectedIds);
   if (stage === undefined && url === undefined) {
     if (apply) throw new Error('配置服务地址需要 --stage <dev|test|beta|release> 与 --url <地址>');
     return {

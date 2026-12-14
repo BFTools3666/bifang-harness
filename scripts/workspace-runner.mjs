@@ -15,6 +15,15 @@ const safePart = part => text(part) && part !== '.' && part !== '..' && !/[\\/:*
 const reservedDirectories = new Set(['framework', '.git', '.harness', 'agents.md', 'package.json', workspaceManifest]);
 const backendStages = new Set(['dev', 'test', 'beta', 'release']);
 const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+const envVariable = /^[A-Z][A-Z0-9_]*$/u;
+const envMap = value => value === undefined || (value && typeof value === 'object' && !Array.isArray(value) &&
+  Object.entries(value).every(([name, text]) => envVariable.test(name) && typeof text === 'string' && !text.includes('\0')));
+
+/** 入口登记时由能力包声明：env 始终注入，debugEnv 仅在 debug 模式注入且宿主环境已设置时保留宿主值。 */
+function developmentEnvFor(entry, mode) {
+  const debug = mode === 'debug' ? Object.entries(entry.debugEnv ?? {}).map(([key, value]) => [key, process.env[key] ?? value]) : [];
+  return { ...entry.env, ...Object.fromEntries(debug) };
+}
 
 function validateWorkspaceBackend(backend, ids) {
   if (backend === undefined) return;
@@ -81,7 +90,7 @@ export function validateWorkspace(manifest) {
           !routeDirectory(entry.cwd) || typeof entry.command !== 'string' || !executable.test(entry.command) ||
           !Array.isArray(entry.args) || !entry.args.every(arg => typeof arg === 'string' && !arg.includes('\0')) ||
           (entry.default !== undefined && typeof entry.default !== 'boolean') || (entry.default && hasDefault) ||
-          (entry.forwardArgs !== undefined && typeof entry.forwardArgs !== 'boolean')) {
+          (entry.forwardArgs !== undefined && typeof entry.forwardArgs !== 'boolean') || !envMap(entry.env) || !envMap(entry.debugEnv)) {
         throw new Error(project.id + ' 的开发入口无效或重复：' + entry?.id);
       }
       entries.add(entry.id);
@@ -168,13 +177,7 @@ function run(root, [mode, id, route, ...extra]) {
   if (!project.development.length) throw new Error(project.id + ' 的开发入口待登记');
   if (!entry) throw new Error(project.id + ' 的可选开发入口：' + project.development.map(item => item.id).join('、'));
   if (extra.length && !entry.forwardArgs) throw new Error(entry.id + ' 未启用开发参数透传');
-  const env = {};
-  if (entry.command === 'go') {
-    env.APP_ENV = 'dev';
-    if (mode === 'debug') env.GOTRACEBACK = process.env.GOTRACEBACK ?? 'all';
-  } else if (mode === 'debug' && (entry.command === 'cargo' || project.technologies.includes('Rust'))) {
-    env.RUST_BACKTRACE = process.env.RUST_BACKTRACE ?? '1';
-  }
+  const env = developmentEnvFor(entry, mode);
   const invocation = extra.length ? { ...entry, args: [...entry.args, ...extra.slice(1)] } : entry;
   return launch(workingDirectory(root, project, entry), invocation, 'dev', env, member);
 }

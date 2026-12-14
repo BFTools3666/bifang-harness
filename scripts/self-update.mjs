@@ -10,6 +10,7 @@ import { auditTargetCompliance } from './project-compliance.mjs';
 import { upgradeProject, verifyProject } from './project-lifecycle.mjs';
 import { scanSourcePolicy } from './script-policy.mjs';
 import { orderCapabilities } from './selection.mjs';
+import { packOf } from './pack-dependencies.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt, workspaceFiles, workspaceLock, workspaceRuntimeFiles } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 
@@ -234,7 +235,7 @@ function memberExternalPackIds(layer, registeredIds) {
     if (registeredIds.has(source.id)) ids.add(source.id);
   }
   for (const capability of [...(layer.selection?.selected ?? []), ...(layer.active ?? [])]) {
-    const pack = capability.split('.')[0];
+    const pack = packOf(capability);
     if (registeredIds.has(pack)) ids.add(pack);
   }
   return [...ids].sort();

@@ -1,4 +1,5 @@
 import { planSelection } from './selection.mjs';
+import { packOf } from './pack-dependencies.mjs';
 
 export const workspaceWorkflow = 'workflow.workspace';
 
@@ -82,8 +83,9 @@ export async function recommendAdoption(scan, catalog, check) {
     }
   }
   const active = new Set(planSelection(catalog, [...new Set(selection)]).steps.map(step => step.id));
-  for (const [technology, id] of [['React', 'react.foundation'], ['Rust', 'rust.best-practices']]) {
-    if (technologies.has(technology) && catalog.capabilities.has(id) && !active.has(id)) selection.push(id);
+  // 能力包用 addWhenDetected 声明扫描到哪些技术时随接入纳入。
+  for (const item of catalog.capabilities.values()) {
+    if (item.addWhenDetected?.some(technology => technologies.has(technology)) && !active.has(item.id)) selection.push(item.id);
   }
   return { selected: [...new Set(selection)], decisions };
 }
@@ -101,7 +103,7 @@ export function describeUpgrade(scan, plan, verified, automaticDecisions) {
   const lifecycle = verified.map(report => {
     const member = checkedMember(report);
     const project = scan.projects.find(item => item.directory === member);
-    const pack = report.capability.split('.')[0];
+    const pack = packOf(report.capability);
     const delivery = plan.steps.filter(step => step.pack === pack && step.hooks.ship).map(step => step.id);
     const version = plan.steps.filter(step => step.pack === pack && step.hooks.version).map(step => step.id);
     const pnpmReady = !pnpmGap(scan, report);

@@ -472,7 +472,7 @@ Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，�
 
 `--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
 
-既有 Rust CLI 或 MCP 项目有多个候选，或 MCP 的二进制入口将 stdio 启动委托给子模块时，用 `--adoption-bindings <映射.json>` 指定 Cargo 清单、包名、实际 `bin` 和目标平台。MCP 的 `rmcp` 依赖须启用 `transport-io`。预览只读取源码和 Cargo 元数据，应用后将映射随成员状态登记。版本更新以所选 Cargo 包为单位。选中包使用继承版本时，升版会把该包明确写为新版本，以便其他包保留自己的版本。
+既有 Rust CLI 或 MCP 项目有多个候选，或 MCP 的二进制入口将 stdio 启动委托给子模块时，用 `--adoption-bindings <映射.json>` 指定 Cargo 清单、包名、实际 `bin` 和目标平台。二进制的识别规则由各适配器在 `pack.json` 的 `cargoBinary` 中声明，例如 MCP 的 `rmcp` 依赖须启用 `transport-io`。预览只读取源码和 Cargo 元数据，应用后将映射随成员状态登记。版本更新以所选 Cargo 包为单位。选中包使用继承版本时，升版会把该包明确写为新版本，以便其他包保留自己的版本。
 
 ```json
 {
@@ -739,7 +739,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 | `requiresSelection` | 需要显式选择的前置能力，排在本能力之前 |
 | `conflicts` | 组合在同一次计划中会被拒绝的能力 ID。目标包已安装时校验其 ID |
 
-适配器声明 `projectEntry: true`，并必须同时声明 `memberSuffix`（成员目录后缀）、`workspaceLayout`（`flat` 或 `nested`）、`hooks.initialize`、`hooks.check`、`hooks.detect`；可选 `workspaceRole: "backend"`（后端成员）、`memberProjectId: true`（初始化时以成员 ID 作为项目 ID）、`supersedes`（接入扫描时本宿主命中后不再检测的适配器，例如桌面宿主覆盖其内置的 Web 前端）和相对 Skill 的 `creationForm`，提供该框架的平台选项、专属字段和适用条件；互斥能力须在两端 `pack.json` 中对称声明 `conflicts`（`validate` 会自动校验）。成员后缀、布局、角色与互斥只以 `pack.json` 为准，Harness 的 `catalog.json` 仅登记同步前展示用的 `order`、`adapter`、`label` 和 `description`。Harness 在 `form create` 或 `form add` 的详情中按成员合成共用字段，按包 ID 把答案放入 `adapterOptions`。包可用 `sharedFields` 声明下列能力。
+适配器声明 `projectEntry: true`，并必须同时声明 `memberSuffix`（成员目录后缀）、`workspaceLayout`（`flat` 或 `nested`）、`hooks.initialize`、`hooks.check`、`hooks.detect`；可选 `workspaceRole: "backend"`（后端成员）、`memberProjectId: true`（初始化时以成员 ID 作为项目 ID）、`supersedes`（接入扫描时本宿主命中后不再检测的适配器，例如桌面宿主覆盖其内置的 Web 前端）和相对 Skill 的 `creationForm`，提供该框架的平台选项、专属字段和适用条件；互斥能力须在两端 `pack.json` 中对称声明 `conflicts`（`validate` 会自动校验）。包级可选 `scanProbes` 声明已选成员接入扫描需要的线索（`node`、`rust`、`go`、`tauri`、`nsh`、`axum`、`plasmo`），所用能力包都未声明时读取全部线索；`developmentEnv` 用 `env` 和 `debug` 声明开发入口的环境变量，Harness 登记入口时写入 `workspace.json` 的 `env` 与 `debugEnv`，升级成员时为旧入口补上，`debug` 的值可由宿主环境覆盖；单独升级一个成员而刷新运行脚本时，预览的 `pendingDevelopmentEnv` 列出仍需升级的成员。能力可用 `addWhenDetected` 声明接入扫描发现哪些技术时自动纳入该能力，仅在成员已使用其能力包或首次自动接入时生效。可按 Cargo 二进制接入的适配器用 `cargoBinary` 声明 Cargo 依赖名、所需 `features`、源码特征 `source`（配合 `sourceRequiredWith` 时仅在存在这些依赖时检查）和 `priority`，打包能力用 `cargoBinaryOf` 指向同包适配器以复用其映射。成员后缀、布局、角色与互斥只以 `pack.json` 为准，Harness 的 `catalog.json` 仅登记同步前展示用的 `order`、`adapter`、`label` 和 `description`。Harness 在 `form create` 或 `form add` 的详情中按成员合成共用字段，按包 ID 把答案放入 `adapterOptions`。包可用 `sharedFields` 声明下列能力。
 
 | 声明 | Harness 合成的字段 |
 | --- | --- |
