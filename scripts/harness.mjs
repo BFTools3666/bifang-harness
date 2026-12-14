@@ -4,15 +4,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { scanSourcePolicy } from './script-policy.mjs';
-import { discoverSkills, readCatalog, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
-import { orderCapabilities, planSelection, readSelection } from './selection.mjs';
+import { discoverSkills, readCatalog, readJson, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
+import { orderCapabilities, planSelection, qaVerifyId, readSelection } from './selection.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
 import { buildCommitProjects, buildProject, prepareRelease, pushProject, pushWorkspaceProjects, shipRelease } from './release-lifecycle.mjs';
 import { commitBuildMembers, commitBuildSource, withCommitBuildSource } from './commit-build-source.mjs';
 import { finalizeProject, finalizeWorkspace, verificationSnapshot, verificationWorkspaceSnapshot } from './finalize-project.mjs';
 import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
-import { openCurrentGitCatalog, openCurrentRustCatalog, openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
+import { openCurrentGitCatalog, openCurrentQaCatalog, openCurrentRustCatalog, openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readNextVersion, readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
 import { manageDevelopmentBranch, syncDevelopmentBranch } from './git-capability.mjs';
 import { describeBatchForm, describeForm, describeProjectSelection, formStages, resolveFormPhase } from './workflow-forms.mjs';
@@ -26,8 +26,7 @@ import { resolveWorkspaceProjects } from './workspace-runner.mjs';
 import { writeWorkspaceRecord } from './workspace-records.mjs';
 import { inspectWorkspaceBackend, syncWorkspaceBackend } from './workspace-backend.mjs';
 import { renderSelfUpdateReport, runSelfUpdate } from './self-update.mjs';
-import { inspectDatabaseMigration } from './database-migration.mjs';
-import { inspectAppUpdate } from './app-update.mjs';
+import { loadQaComponent } from './qa-capability.mjs';
 import { loadTaskGuides, validateTaskGuides } from './task-guides.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
@@ -56,8 +55,8 @@ const commands = {
   create: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' }, 'empty-workspace': { type: 'boolean' } },
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
   verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
-  migration: { ...project, request: string },
-  'app-update': { ...project, request: string },
+  migration: { ...project, project: string, request: string },
+  'app-update': { ...project, project: string, request: string },
   test: workspaceScope,
   push: { ...workspaceScope, remote: string, base: string, 'pr-title': string, 'pr-body': string,
     preview: { type: 'boolean' }, apply: string },
@@ -96,8 +95,8 @@ const help = `用法
   node scripts/harness.mjs create --empty-workspace --root <Workspace> [--request <Workspace JSON>] [--apply]
   node scripts/harness.mjs create --root <独立项目根> --request <项目 JSON> --select <能力 ID> ... [--apply]
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
-  node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据 JSON 文件>
-  node scripts/harness.mjs app-update check --root <规则所在仓库根> --request <证据 JSON 文件>
+  node scripts/harness.mjs migration check --root <规则所在仓库根> [--project <ID>] --request <证据 JSON 文件>
+  node scripts/harness.mjs app-update check --root <规则所在仓库根> [--project <ID>] --request <证据 JSON 文件>
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
   node scripts/harness.mjs test --root <项目根>
   node scripts/harness.mjs push --root <项目根> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview | --apply <摘要>]  # 默认直接执行，无需 --apply
@@ -175,7 +174,7 @@ async function packsCommand([action, ...args]) {
   }
   if (action === 'sync' && (values.pack || resolved)) {
     const pinnedIds = resolved ? resolved.targets.flatMap(target => readPins(target.root).map(source => source.id)) : [];
-    const requested = [...new Set([...pinnedIds, ...(values.pack ?? [])])];
+    const requested = [...new Set([...pinnedIds, ...(resolved ? ['qa'] : []), ...(values.pack ?? [])])];
     return json(await syncScopedPacks(cache, registry, requested));
   }
   const pins = action === 'restore' ? readPins(resolved.targets[0].root) : undefined;
@@ -205,9 +204,15 @@ function standaloneCatalog(command, values, chosen, stage) {
   if (command === 'form' && ['release', 'package'].includes(stage) && !chosen?.length) return undefined;
   const catalog = readCatalog();
   const builtIn = new Set(catalog.packs.map(pack => pack.id));
+  const roleCapabilities = catalog.roles.get(values.role)?.capabilities ?? [];
   const requested = searchPack === undefined
-    ? [...(chosen ?? []), ...(values.focus ?? [])].map(id => id.split('.')[0])
+    ? [...(chosen ?? []), ...(values.focus ?? []), ...roleCapabilities].map(id => id.split('.')[0])
     : [searchPack];
+  if (requested.includes('qa') && requested.every(id => builtIn.has(id) || id === 'qa')) {
+    const qa = openCurrentQaCatalog(packCache(values['cache-dir']), readPackRegistry());
+    if (qa || command === 'discover') return qa;
+    return catalog;
+  }
   return requested.every(id => builtIn.has(id)) ? catalog : undefined;
 }
 
@@ -285,8 +290,19 @@ async function run([command, ...args]) {
   if (values['packs-dir'] !== undefined && values['cache-dir'] !== undefined) {
     throw new Error('--packs-dir 与 --cache-dir 请选择一种');
   }
-  if (command === 'migration') return json(inspectDatabaseMigration(values.root, values.request));
-  if (command === 'app-update') return json(inspectAppUpdate(values.root, values.request));
+  if (command === 'migration' || command === 'app-update') {
+    const directory = projectRoot(values.root);
+    if (!values.request?.trim()) throw new Error(command + ' check 需要 --request <证据 JSON 文件>');
+    // The rules may live at the repository root while the member pins its QA version.
+    const member = values.project === undefined ? directory : resolveWorkspaceProjects(directory, [values.project])[0].root;
+    const installed = readLayer(member);
+    if (values.project !== undefined && !installed) throw new Error('成员缺少受管层：' + values.project);
+    const catalog = installed || values['packs-dir'] !== undefined ? commandCatalog(command, values, installed)
+      : openCurrentQaCatalog(packCache(values['cache-dir']), readPackRegistry());
+    const qa = await loadQaComponent([catalog?.capabilities.get(qaVerifyId)], command === 'migration' ? 'database-migration' : command);
+    const inspect = command === 'migration' ? qa.inspectDatabaseMigration : qa.inspectAppUpdate;
+    return json(inspect(directory, readJson(values.request)));
+  }
   if (command === 'form' && (values.commit !== undefined || values.stage !== undefined)) {
     if (stage !== 'package' || values.commit === undefined || values.stage !== 'release' ||
         values.phase || values.select || values.selection || values['workspace-members']) {
@@ -475,7 +491,7 @@ async function runSingle(command, values, stage, backend) {
     try {
       catalog = commandCatalog(command, values, installed, chosen, stage);
     } catch (error) {
-      if (values['packs-dir'] === undefined && values.root === undefined && /尚未同步远端能力包/u.test(error.message)) {
+      if (values['packs-dir'] === undefined && values.root === undefined && /尚未同步远端能力包|能力包版本清单不完整/u.test(error.message)) {
         catalog = readCatalog();
         includeUnsynced = true;
       } else {
@@ -541,7 +557,9 @@ async function runSingle(command, values, stage, backend) {
   }
   if (command === 'build') return json(await buildProject(lifecycle));
   if (command === 'ship') return json(await shipRelease(lifecycle));
-  const plan = members ? planWorkspaceMembers(catalog, chosen ?? []) : planSelection(catalog, chosen ?? [], values.focus);
+  const role = catalog.roles.get(values.role);
+  if (values.role !== undefined && !role) throw new Error(`未知角色 ${values.role}，请查看能力地图`);
+  const plan = members ? planWorkspaceMembers(catalog, chosen ?? []) : planSelection(catalog, chosen ?? [], values.focus, role?.capabilities);
   if (command === 'branch') {
     const directory = projectRoot(values.root);
     return json(await manageDevelopmentBranch({ root: monorepoMember(directory)?.root ?? directory, plan, action: stage, values }));
@@ -565,9 +583,7 @@ async function runSingle(command, values, stage, backend) {
     }
     return json({ root: projectDirectory, stage, ...report });
   }
-  if (values.role !== undefined) {
-    const role = catalog.roles.get(values.role);
-    if (!role) throw new Error(`未知角色 ${values.role}，请查看能力地图`);
+  if (role) {
     plan.role = command === 'load' ? { ...role, ...readSkill(role, catalog) } : role;
   }
   if (command === 'select') {
@@ -578,7 +594,7 @@ async function runSingle(command, values, stage, backend) {
   if (command === 'load') {
     plan.steps = plan.steps.map(item => ({ ...item, ...readSkill(item, catalog) }));
     if (values.task !== undefined) {
-      if (!values.task.trim() || !plan.selected.length) throw new Error('--task 需要业务描述及已选项目能力');
+      if (!values.task.trim() || !plan.steps.length) throw new Error('--task 需要业务描述及已选项目能力');
       const project = values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root);
       plan.taskGuides = loadTaskGuides(catalog, plan, values.task, project, installed);
     }

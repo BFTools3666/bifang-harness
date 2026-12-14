@@ -241,13 +241,15 @@ function readRoles(definitions, repository) {
   if (!Array.isArray(definitions) || !definitions.length) throw new Error('目录须登记角色');
   const roles = new Map();
   for (const item of definitions) {
-    assertFields(item, ['id', 'title', 'skill'], 'roles');
-    const { id, title, skill } = item;
+    assertFields(item, ['id', 'title', 'skill', 'capabilities'], 'roles');
+    const { id, title, skill, capabilities } = item;
     if (typeof id !== 'string' || !/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u.test(id) || roles.has(id)) {
       throw new Error('角色 ID 无效或重复：' + id);
     }
     assertTitle(title, id);
+    if (capabilities !== undefined) assertIds(capabilities, id + ' 的工作能力');
     roles.set(id, { id, title, skill: skillFile(harnessRoot, skill, id),
+      ...(capabilities && { capabilities }),
       source: sourceLocation(repository, skill) });
   }
   return roles;
@@ -553,6 +555,13 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
 export function validateCatalog(catalog) {
   const installedPacks = new Set(catalog.packs.map(pack => pack.id));
   const optionalPacks = new Set(readPackRegistry().map(pack => pack.id).filter(id => !installedPacks.has(id)));
+  for (const role of catalog.roles.values()) {
+    for (const id of role.capabilities ?? []) {
+      if (!catalog.capabilities.has(id) && !optionalPacks.has(id.split('.')[0])) {
+        throw new Error(role.id + ' 的工作能力不存在：' + id);
+      }
+    }
+  }
   const names = new Set();
   const registered = new Set();
   function checkReferences(owner, content) {
@@ -645,8 +654,8 @@ export function renderMap(catalog, harnessRoot) {
     '',
     '本页由 `node scripts/harness.mjs map' + (catalog.packs.some(pack => !pack.repository) ? ' --packs-dir ..' : '') + ' --format markdown` 生成。',
     '使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。',
-    '各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理和源码发布由对应能力包提供。',
-    '项目适配器默认带入 `release.workflow`、`git.commits`、`git.cleanup`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
+    '各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理、测试验收和源码发布由对应能力包提供。',
+    '项目适配器默认带入 `qa.verify`、`release.workflow`、`git.commits`、`git.cleanup`、`git.release`、`version.project` 和 `ui.identity`。选定一个或多个方案后，读取各所选端的创建表单。',
     '“前置”和“随附”会自动加载。“显式同选”需要写入选择。“互斥”按本次实际加载集合检查；多成员创建（--workspace-members）按单个成员分别检查。',
     '',
     '## 角色',
@@ -654,10 +663,10 @@ export function renderMap(catalog, harnessRoot) {
     '按 [角色与工作流程](' + sourceLocation(catalog.repository, 'WORKFLOWS.md').url +
       ') 使用 `load --role <ID>` 读取当前角色。',
     '',
-    '| 角色 ID | Skill |',
-    '| --- | --- |',
+    '| 角色 ID | Skill | 随角色加载 |',
+    '| --- | --- | --- |',
   ];
-  for (const role of catalog.roles.values()) lines.push(`| \`${role.id}\` | [${role.title}](${role.source.url}) |`);
+  for (const role of catalog.roles.values()) lines.push(`| \`${role.id}\` | [${role.title}](${role.source.url}) | ${ids(role.capabilities ?? [])} |`);
   lines.push('');
   for (const pack of catalog.packs) {
     const heading = pack.repository ? `[${pack.title}](${pack.repository.url})` : pack.title;

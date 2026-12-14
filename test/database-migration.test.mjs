@@ -52,7 +52,7 @@ function fixture(t) {
   const request = path.join(root, 'request.json');
   function run(overrides) {
     fs.writeFileSync(request, JSON.stringify({ target, rules, backup, authorization, ...overrides }));
-    return spawnSync(process.execPath, [engine, 'migration', 'check', '--root', root, '--request', request], { encoding: 'utf8' });
+    return spawnSync(process.execPath, [engine, ...engineArgs(['migration', 'check', '--root', root, '--request', request])], { encoding: 'utf8' });
   }
   function check(overrides) {
     const result = run(overrides);
@@ -349,10 +349,11 @@ test('a created Workspace member and its loaded tester role reach the managed mi
   assert.equal(path.resolve(path.dirname(promptFile), promptLink[1]), sop);
   const loaded = harness('load', '--root', root, '--project', id, '--role', 'tester');
   assert.equal(loaded.role.id, 'tester');
-  assert.match(loaded.role.content, /精确版本或地点要求须引用工程条款/u);
-  assert.match(loaded.role.content, /候选不合格时继续检查授权范围内的替代资源/u);
+  const qa = loaded.steps.find(item => item.id === 'qa.verify');
+  assert.match(qa.content, /精确版本或地点要求须引用工程条款/u);
+  assert.match(qa.content, /候选不合格时继续检查授权范围内的替代资源/u);
   assert.ok(loaded.steps.some(step => step.id === 'react-web.adapter'));
-  const testerFile = path.join(managed, 'skills/bifang-role-tester/SKILL.md');
+  const testerFile = path.join(managed, 'skills/bifang-qa/SKILL.md');
   const tester = fs.readFileSync(testerFile, 'utf8');
   const link = /\[数据库迁移 SOP\]\(([^)#]+)#数据库迁移\)/u.exec(tester);
   assert.ok(link);
@@ -364,4 +365,13 @@ test('a created Workspace member and its loaded tester role reach the managed mi
   const serverState = projectStateDirectory(path.join(root, server.directory));
   assert.equal(guidance.file, path.join(serverState, 'bifang/skills/go-implement-persistence/references/migration.md'));
   assert.match(guidance.content, /database\.auto_migrate/u);
+  const format = migration.taskGuides.find(guide => guide.capability === 'qa.verify');
+  assert.equal(format.file, path.join(serverState, 'bifang/skills/bifang-qa/references/database-migration-check.md'));
+  const clause = { file: 'MIGRATIONS.md', line: 1, text: '核对目标实例的可恢复备份。' };
+  fs.writeFileSync(path.join(root, clause.file), clause.text);
+  const evidence = path.join(scratch, 'evidence.json');
+  fs.writeFileSync(evidence, JSON.stringify({ target, rules: { backup: clause }, backup }));
+  const checked = harness('migration', 'check', '--root', root, '--project', server.id, '--request', evidence);
+  assert.equal(checked.backup.status, 'verified');
+  assert.equal(checked.production.status, 'hold');
 });

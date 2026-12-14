@@ -144,6 +144,7 @@ function openCurrentPackCatalog(cache, registry, id) {
 
 export const openCurrentRustCatalog = (cache, registry) => openCurrentPackCatalog(cache, registry, 'rust');
 export const openCurrentGitCatalog = (cache, registry) => openCurrentPackCatalog(cache, registry, 'git');
+export const openCurrentQaCatalog = (cache, registry) => openCurrentPackCatalog(cache, registry, 'qa');
 
 export async function packStatus(cache, registry, pins) {
   const scope = cacheScope(cache);

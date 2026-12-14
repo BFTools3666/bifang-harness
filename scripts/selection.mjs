@@ -2,7 +2,8 @@ import { assertFields, assertIds, phases, readJson } from './catalog.mjs';
 
 const phaseOrder = new Map(phases.map((phase, index) => [phase, index]));
 export const releaseWorkflowId = 'release.workflow';
-const projectDefaultCapabilities = ['git.release', 'ui.identity', 'version.project', releaseWorkflowId];
+export const qaVerifyId = 'qa.verify';
+const projectDefaultCapabilities = ['git.release', 'ui.identity', 'version.project', releaseWorkflowId, qaVerifyId];
 
 export function projectDefaultsFor() {
   return projectDefaultCapabilities;
@@ -20,7 +21,7 @@ function getCapability(catalog, id, owner) {
   const item = catalog.capabilities.get(id);
   if (!item) {
     const message = owner ? `${owner} 需要缺失的能力 ${id}` : `未知能力 ${id}，请查看能力地图`;
-    throw new Error(message);
+    throw new Error(id === qaVerifyId ? message + '。请同步 qa 能力包（packs sync --pack qa），已有项目请同步成员依赖并预览 upgrade' : message);
   }
   return item;
 }
@@ -82,16 +83,16 @@ function activate(catalog, roots, selected, includeProjectDefaults = false) {
 }
 
 /** 前置关系确定加载顺序。随附关系只展开选择，可以回指基础能力。 */
-export function planSelection(catalog, selectedIds, focus = []) {
+export function planSelection(catalog, selectedIds, focus = [], roleCapabilities = []) {
   assertIds(selectedIds, '能力选择');
   assertIds(focus, '本次关注能力');
   const selected = new Set(selectedIds);
   const focused = [...new Set(focus)];
-  const active = activate(catalog, selected, selected, true);
+  const active = activate(catalog, [...selected, ...roleCapabilities], selected, true);
   for (const id of focused) {
     if (!active.has(id)) throw new Error(`${id} 未启用，请先在能力选择中确认`);
   }
-  const scoped = focused.length ? activate(catalog, focused, selected) : active;
+  const scoped = focused.length ? activate(catalog, [...focused, ...roleCapabilities], selected) : active;
   return {
     schemaVersion: 1,
     selected: [...selected],

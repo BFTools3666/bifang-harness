@@ -3,10 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { releaseGateConfiguration, releaseGateResults } from '../scripts/project-gates.mjs';
-import { defaultStageConfiguration, releaseStages, spawnStage, stages } from '../scripts/stage-runner.mjs';
+import { loadAcceptance, loadQaComponent } from '../scripts/qa-capability.mjs';
+import { testCatalog } from './workspace.mjs';
+import { releaseStages, spawnStage, stages } from '../scripts/stage-runner.mjs';
 
-test('test releases read their own optional E2E routes, including on older stage configurations', t => {
+test('test releases read their own optional E2E routes, including on older stage configurations', async t => {
+  const steps = [testCatalog().capabilities.get('qa.verify')];
+  const { defaultStageConfiguration } = await loadQaComponent(steps, 'acceptance');
+  const { releaseGateConfiguration, releaseGateResults } = await loadAcceptance(steps);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bifang-test-gates-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   fs.mkdirSync(path.join(root, '.harness'));

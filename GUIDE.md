@@ -34,23 +34,24 @@ Rust 共用 Core 带入 BeautifulRust 写法指引。专项审查与迁移可通
 
 ## 共用治理能力包
 
-Git、版本和发布流程均已拆分并登记为独立远端能力包，属于所有项目的强制内置默认项（初始化表单不再询问），随所选适配器通过 `packs sync` 自动定向同步并锁定提交（`packs sync` 只读远端；本地联调时跳过它，直接给其他命令传 `--packs-dir ..`）：
+Git、测试验收、版本和发布流程分别由独立远端能力包提供。同步适配器时，`packs sync` 自动获取这些包，成员受管层锁定对应提交。初始化表单无需选择。本地联调时直接给命令传 `--packs-dir ..`。
 
 | 能力包 | 职责 |
 | --- | --- |
 | [bifang-skills-for-git](https://github.com/BFTools3666/bifang-skills-for-git) | 仓库身份、提交模板和基线，以及编码前同步主线、下游主分支保护、工作分支推送建 PR 和远端引用复核 |
+| [bifang-skills-for-qa](https://github.com/BFTools3666/bifang-skills-for-qa) | 测试执行、验收计划、证据复核与逐目标报告 |
 | [bifang-skills-for-version](https://github.com/BFTools3666/bifang-skills-for-version) | 产品版本格式校验、阶段版本读取和跨适配器一致性 |
 | [bifang-skills-for-release](https://github.com/BFTools3666/bifang-skills-for-release) | 从最新远端主分支执行检查并发布源码，同步目标渠道和标签 |
 
 ```sh
-node scripts/harness.mjs packs sync --pack git --pack version --pack release
+node scripts/harness.mjs packs sync --pack git --pack qa --pack version --pack release
 ```
 
 `react-web.adapter`、`react-web.list-view`、`react-web.build` 是 Web 专用入口。需要真实 HTTP、会话或事件流时按能力地图选择对应的 `react.*` 能力。
 
 ## 角色协作
 
-产品经理提出并澄清需求，设计人员交付可审阅的原型，项目经理把规划、原型和实施材料提交用户确认。确认后由开发人员按各端 Skill 实施，发布阶段由测试人员验收。项目经理根据测试反馈组织修正和复测。用户明确要求打包时，运维通过 Harness `build` 从已发布标签构建所选目标，交回最终制品和清单。 [角色与工作流程](WORKFLOWS.md)
+产品经理提出并澄清需求，设计人员交付可审阅的原型，项目经理把规划、原型和实施材料提交用户确认。确认后由开发人员按各端 Skill 实施，测试和发布阶段由测试人员通过 QA 验收。项目经理根据测试反馈组织修正和复测。用户明确要求打包时，运维通过 Harness `build` 从已发布标签构建所选目标，交回最终制品和清单。 [角色与工作流程](WORKFLOWS.md)
 
 ```sh
 node scripts/harness.mjs load --role project-manager
@@ -59,16 +60,30 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 `map` 列出六个角色 ID。`plan --role <ID>` 返回角色入口和本次能力步骤，`load --role <ID>` 还返回 Skill 正文。指定多个成员时，Harness 分别读取每个成员自己的能力选择与锁定版本。`--focus` 用于已安装相应能力的成员。
 
+### 测试人员与 QA
+
+在 Harness 根目录运行以下命令。第一条加载成员已锁定的 `qa.verify` 和匹配的专项指南。第二条运行成员登记的单元测试。
+
+```sh
+node scripts/harness.mjs load --role tester --root /path/to/workspace --project portal --task "专项回归和测试报告"
+node scripts/harness.mjs test --root /path/to/workspace --project portal
+```
+
+`--focus` 可以收窄端侧能力范围，测试人员仍会加载 QA。查看 `steps` 中 `qa.verify` 的 `skill` 和 `resources`，从该 Skill 目录使用 `node scripts/qa.mjs discover` 盘点成员、`preflight` 核对资源预算或 `evaluate` 复核已有批次。测试人员按 [QA 工作能力](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/SKILL.md) 报告实测、缺口和复测范围。报告与发布请求中本次选定的门禁分别记录。
+
+单独加载测试人员时，先用 `node scripts/harness.mjs packs sync --pack qa`，再用 `node scripts/harness.mjs load --role tester`。已有项目缺少 QA 时按 [检查与更新 Skill](#检查与更新-skill) 同步成员依赖并预览升级，确认后应用。仅接入工作流程且不选适配器时，定向同步请同时指定 `--pack git --pack qa`。执行 `app-update check` 或 `migration check` 时，规则在 Workspace 根的项目可加 `--project <ID>` 使用该成员锁定的 QA 版本，规则路径仍按 Workspace 根解析。独立规则目录使用已同步的 QA 包或指定的能力包缓存。
+
 ## Harness 工程规则
 
-含项目适配器（`projectEntry: true`）的计划自动加载 `release.workflow`、`version.project`、`git.release`（含 `git.commits` 和 `git.cleanup`）、`ui.identity` 以及表单和阶段前置能力，初始化时不询问。Workspace 成员创建和 `upgrade` 自动纳入 `workflow.records`，`workflow.workspace` 在 `upgrade --adopt` 或按需选择时加载。
+含项目适配器（`projectEntry: true`）的计划自动加载 `qa.verify`、`release.workflow`、`version.project`、`git.release`（含 `git.commits` 和 `git.cleanup`）、`ui.identity` 以及表单和阶段前置能力，初始化时不询问。Workspace 成员创建和 `upgrade` 自动纳入 `workflow.records`，`workflow.workspace` 在 `upgrade --adopt` 或按需选择时加载。
 
 | 能力 | 加载方式 | 能力职责 | 项目与适配器提供 |
 | --- | --- | --- | --- |
 | `workflow.forms` | 随适配器自动加载 | 基础信息、开发能力多选、详细表单、Logo 和创建汇总，以及发布和打包表单 | 选定框架提供平台、功能、适配参数和交付目标 |
 | `workflow.workspace` | `adopt` 或按需加载 | 创建 Monorepo、登记子项目、解析本轮成员范围，生成接入和升级 Plan | 各项目的用途、技术栈、开发入口及已确认的接入范围 |
 | `workflow.records` | 成员创建/升级自动加载 | 为所选成员生成 Plan、ADR 与 ChangeLog | 实施步骤、决策证据、用户确认和验收结果 |
-| `workflow.stages` | 随适配器自动加载 | 四阶段配置、单元测试及发布门禁 | 各子项目的测试入口和当次门禁选择 |
+| `workflow.stages` | 随适配器自动加载 | 四阶段调度与门禁选择 | 各子项目的阶段配置和当次门禁选择 |
+| `qa.verify` | 随适配器和测试人员角色加载 | 执行单元测试和已选 E2E，复核初始化、审查、更新与迁移证据 | 测试命令、目标环境、验收标准和实测记录 |
 | `workflow.self-update` | 按需加载（「更新Harness」触发，兼容「检查更新」） | 检查上游 Harness 与全部 Skills 版本并升级；升级后依据最新 Skills 与门禁检查项目结构、脚本合规性与引用关系，整改通过后由新版 Skill 二次复检 | 上游仓库、能力包缓存或本地包目录、现有 Workspace/项目路径 |
 | `version.project` | 强制内置自动加载 | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
 | `git.commits`、`git.release`、`git.cleanup` | 强制内置自动加载 | 下游 Workspace 根 Git、提交模板、基线、非空远端主分支保护、工作分支推送创建 PR、发布分支与标签的引用复核 | 实际仓库状态、远端主分支和发布渠道 |
@@ -121,7 +136,7 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 0. **更新 Harness 与全量合规复检（`self-update`）**：当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update` 检查上游 `bifang-harness` 工程版本与各登记 Skills 能力包（默认远端缓存，传 `--packs-dir ..` 检查并更新本地同级包仓库），并在提供 `--root <Workspace或项目根>` 时同步检查 Workspace 运行脚本、成员受管层、项目结构、脚本合规性（含 Python 脚本及私自修改 Rust 构建目录检测）和文件引用关系。预览返回确定性 `sha256` 摘要；凭 `--apply <sha256>` 执行安全快进替换（Harness 更新后自动拉起新进程加载新版脚本与 `catalog.json`）、同步全部 Skills、升级现有受管项目并执行 `verify`、运行合规检查并触发新版 Harness 的自动二次复检。若检出不合规脚本、私自修改 Rust 构建目录、结构偏差或失效引用，需先完成清理/转换与文件引用重构并重新通过 `self-update --recheck` 二次复检，方算升级完成。本地工作区脏、分支不匹配、分叉或受管层被手动修改时会安全阻断并如实报告。 [更新 Harness Skill](.agents/skills/bifang-workflow-self-update/SKILL.md)
 1. `packs status` 比对已缓存的提交与登记分支的最新提交，报告可更新、缺失或远端不可达的包。传入 `--root <Workspace> --project <ID>`（或独立项目根）时只核对该成员实际锁定的能力包。
-2. `packs sync` 检出各包的精确提交，核对仓库身份、Skill 入口、表单和依赖关系，通过后激活缓存并自动复用本地已验证快照。新建项目用 `packs sync --pack <包 ID>` 同步所选包及前置包；已有项目用 `packs sync --root <Workspace> --project <ID>` 按需同步该项目依赖的包（可同时加 `--pack` 追加新包）；查看全量地图时用 `packs sync`。将命令输出的 `cache` 路径传给后续命令的 `--cache-dir`，同步后的缓存支持离线加载（默认位于 `~/.cache/bifang-harness/packs`，可用 `--cache-dir` 或 `BIFANG_PACKS_CACHE` 指定）。内置角色和能力可直接使用 `plan`、`load` 或 `discover`。
+2. `packs sync` 检出各包的精确提交，核对仓库身份、Skill 入口、表单和依赖关系，通过后激活缓存并自动复用本地已验证快照。新建项目用 `packs sync --pack <包 ID>` 同步所选包及前置包；已有项目用 `packs sync --root <Workspace> --project <ID>` 按需同步该项目依赖的包（可同时加 `--pack` 追加新包）；查看全量地图时用 `packs sync`。将命令输出的 `cache` 路径传给后续命令的 `--cache-dir`，同步后的缓存支持离线加载（默认位于 `~/.cache/bifang-harness/packs`，可用 `--cache-dir` 或 `BIFANG_PACKS_CACHE` 指定）。无外部依赖的角色和能力可直接使用 `plan`、`load` 或 `discover`。
 3. 已有项目的受管清单（`inventory.json`）仅锁定本成员实际使用的能力包提交，默认从 `--root <Workspace> --project <ID>` 识别。`upgrade` 支持 `--select` 追加能力与 `--deselect` 移除不再需要的可选能力，预览列出文件差异和提交变更，确认后按摘要应用并复核实际安装与接线。
 4. 换设备或缺少项目锁定版本时，执行 `packs restore --root /path/to/workspace --project <ID>` 仅取回该项目实际依赖的原提交。
 
@@ -571,7 +586,7 @@ GitHub 使用已登录的 `gh` 创建 PR，HTTPS Gitea 使用 Git 已保存的 H
 
 渠道分支通常按快进更新。若渠道包含远端主分支尚未合入的代码改动，先通过保留提交历史的 PR 处理，再重新预览发布。
 
-阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，Harness 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
+阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，QA 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
 
 在 `test.e2e`、`beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。源码发布只执行源码 E2E，`BIFANG_ARTIFACTS` 为 JSON 空数组。依赖制品的检查通过独立的 `build --e2e` 执行。源码检查通过后才更新渠道和标签。若检查发现需修改源码，从最新远端主分支建立 `fixed` 分支（同时对齐本地主分支），修复、复测并提交，再直接运行 `push` 拉取主分支、推送、创建 PR 并尝试自动合并，随后切回主分支并清理业务分支。PR 已自动合并时可直接重新运行发布；未自动合并时本次发布结束，用户合并后重新运行发布。网络、凭据或环境问题按其实际原因处理。
 
@@ -587,17 +602,17 @@ GitHub 使用已登录的 `gh` 创建 PR，HTTPS Gitea 使用 Git 已保存的 H
 
 对已明确请求的发布，直接核对预览中的源提交、目标渠道和标签，再用 `release --apply <摘要>` 执行。如果命令以非零状态退出并返回 `needs-fix`，使用返回的 `fixed` 分支。若通过人工审查发现需改代码，用 `branch start --type fixed --remote <远端> --base <主分支>` 创建修复分支（同时对齐本地主分支）。修改前用 `branch sync` 指定同一仓库、远端和主分支。提 PR 时将该主分支传给 `push --base`，完成后会自动尝试合并、切回主分支并清理业务分支。修复 PR 合入后（自动或人工合并），重新预览并执行发布。
 
-表单用一个问题收齐 E2E 和语义审查选择，复用本轮已明确的答案。用户可启用两项、只启用一项，或明确跳过两项。将这次回答分别写入所有所选成员的 `gates.e2e.enabled` 和 `gates.semanticReview.enabled`。每个成员执行已选检查并提供自己的证据。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。Harness 复核文件和源码身份，从发布回执的 `verification` 查看结果。
+表单用一个问题收齐 E2E 和语义审查选择，复用本轮已明确的答案。用户可启用两项、只启用一项，或明确跳过两项。将这次回答分别写入所有所选成员的 `gates.e2e.enabled` 和 `gates.semanticReview.enabled`。每个成员执行已选检查并提供自己的证据。可在选择中附 `reason` 和 `risk`。启用语义审查时，`gates.semanticReview.evidence` 提供审查文件绝对路径 `file`、`sha256`、被审查的源码提交 `sourceHead` 及 `summary`。QA 复核文件和源码身份，从发布回执的 `verification` 查看结果。
 
 Monorepo 发布使用 Workspace 根 Git 提交和所选成员的版本与门禁。同一提交包括该成员源码及其引用的共享库。换机器或在 CI 构建时，可直接检出发布标签。按提交 SHA 或发布渠道检出时，确保对应标签已取回且指向当前提交。存量独立仓库按原布局提供成员源码和共享库。
 
 ### 应用更新与整包升级
 
-先按实际受影响的客户端、更新服务和管理端成员运行 `load --root <Workspace> --project <ID> --role <角色> --task <业务描述>`。已有项目沿用自身的上传、安装、更新和部署入口。用 `app-update check --root <规则所在仓库根> --request <证据JSON文件>` 复核规则出处、实际证据和正式发布授权。服务端公开验证资源按适用能力的打包指南随二进制归档交付。 [应用更新流程](WORKFLOWS.md#应用更新与整包升级) · [检查请求格式](.agents/skills/bifang-workflow-stages/references/app-update-check.md)
+先按实际受影响的客户端、更新服务和管理端成员运行 `load --root <Workspace> --project <ID> --role <角色> --task <业务描述>`。已有项目沿用自身的上传、安装、更新和部署入口。用 `app-update check --root <规则所在仓库根> --request <证据JSON文件>` 复核规则出处、实际证据和正式发布授权。服务端公开验证资源按适用能力的打包指南随二进制归档交付。 [应用更新流程](WORKFLOWS.md#应用更新与整包升级) · [检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/app-update-check.md)
 
 ### 数据库迁移证据检查
 
-涉及生产数据库迁移时，按项目规则和本次授权收集证据。用 `node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据JSON文件>` 复核第二版请求中的只读目标核对、规则出处、备份、隔离演练、授权、切换和上线后证据。实际变更使用项目的部署或迁移入口。 [数据库迁移 SOP](WORKFLOWS.md#数据库迁移) · [检查请求格式](.agents/skills/bifang-workflow-stages/references/database-migration-check.md)
+涉及生产数据库迁移时，按项目规则和本次授权收集证据。用 `node scripts/harness.mjs migration check --root <规则所在仓库根> --request <证据JSON文件>` 复核第二版请求中的只读目标核对、规则出处、备份、隔离演练、授权、切换和上线后证据。实际变更使用项目的部署或迁移入口。 [数据库迁移 SOP](WORKFLOWS.md#数据库迁移) · [检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/database-migration-check.md)
 
 ### 打包指引表单
 

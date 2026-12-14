@@ -57,7 +57,7 @@ test('published map matches all discoverable capability entries', () => {
   assert.equal(map.roles.length, result.roles);
   assert.deepEqual(map.roles.map(role => role.id), roleIds);
   assert.deepEqual(map.packs.filter(pack => pack.root === harnessRoot).map(pack => pack.id), ['ui', 'workflow']);
-  for (const id of ['git', 'release', 'version']) assert.equal(map.packs.find(pack => pack.id === id).builtIn, false);
+  for (const id of ['git', 'qa', 'release', 'version']) assert.equal(map.packs.find(pack => pack.id === id).builtIn, false);
   for (const id of ['cli.adapter', 'cli.package', 'mcp.adapter', 'mcp.package', 'rust-server.adapter', 'rust-server.package']) {
     assert.ok(map.capabilities.some(item => item.id === id), id);
   }
@@ -237,20 +237,30 @@ test('Rust writing is shared while reviews and migration load on demand', () => 
   assert.match(port.steps.at(-1).content, /共享 Cargo 目标目录/u);
 });
 
-test('developer and tester can load and discover the bundled Ponytail guides offline', t => {
+test('the tester role requires QA and QA resolves the bundled Ponytail review guide', t => {
   const cache = path.join(temporary(t), 'empty-cache');
   const cold = ['--cache-dir', cache];
   const developer = harness('load', '--role', 'developer', ...cold);
-  const tester = harness('load', '--role', 'tester', ...cold);
+  const missing = invoke(engine, ['load', '--role', 'tester', ...cold]);
+  assert.equal(missing.status, 1);
+  assert.match(missing.stderr, /packs sync --pack qa/u);
+  const discovery = harness('discover', '--query', '测试人员', '--pack', 'qa', ...cold);
+  assert.equal(discovery.matches[0].syncCommand, 'node scripts/harness.mjs packs sync --pack qa');
+  const tester = harness('load', '--role', 'tester', '--task', '应用更新和数据库迁移');
+  assert.deepEqual(tester.selected, []);
+  assert.deepEqual(ids(tester), ['qa.verify']);
+  assert.equal(tester.steps[0].explicit, false);
+  assert.ok(tester.role.resources.some(resource => resource.file === tester.steps[0].skill));
+  assert.deepEqual(tester.taskGuides.map(guide => [guide.capability, path.basename(guide.file)]),
+    [['qa.verify', 'app-update-check.md'], ['qa.verify', 'database-migration-check.md']]);
+  assert.deepEqual(ids(developer), []);
   const source = path.dirname(developer.role.skill);
-  for (const [plan, skills] of [[developer, ponytailSkills], [tester, ['ponytail-review']]]) {
-    assert.deepEqual(plan.selected, []);
-    assert.deepEqual(ids(plan), []);
+  for (const [entry, skills] of [[developer.role, ponytailSkills], [tester.steps[0], ['ponytail-review']]]) {
     for (const skill of skills) {
       const relative = `${ponytailReference}/${skill}/SKILL.md`;
       const url = new URL(relative, developer.role.source.url).href;
       const file = path.join(source, relative);
-      assert.ok(plan.role.resources.some(resource => resource.url === url && resource.file === file), relative);
+      assert.ok(entry.resources.some(resource => resource.url === url && resource.file === file), relative);
       assert.ok(fs.readFileSync(file, 'utf8').split(/\r?\n/u).includes(`name: ${skill}`), relative);
     }
   }
@@ -267,7 +277,7 @@ test('a default Workspace member installs the Ponytail guides and resolves both 
   const request = path.join(scratch, 'create.json');
   fs.writeFileSync(request, JSON.stringify({ projectId: 'ponytail_fixture', nameZh: '开发验收', nameEn: 'Ponytail Fixture',
     owner: 'Tester', adapterPlatforms: { 'go-server': ['server'] }, ...createLogoFixture(scratch) }));
-  const { status, projects: [{ directory }] } = JSON.parse(output(engine, ['create', '--root', root, '--workspace-members',
+  const { status, projects: [{ id, directory }] } = JSON.parse(output(engine, ['create', '--root', root, '--workspace-members',
     '--select', 'go-server.adapter', '--request', request, '--apply'], scratch));
   assert.equal(status, 'created');
   const managed = projectStatePath(path.join(root, directory), 'bifang');
@@ -290,7 +300,24 @@ test('a default Workspace member installs the Ponytail guides and resolves both 
   const developerRole = fs.readFileSync(path.join(managed, developer, 'SKILL.md'), 'utf8');
   for (const skill of ponytailSkills) assert.ok(developerRole.includes(`](./${ponytailReference}/${skill}/SKILL.md)`), skill);
   const testerRole = fs.readFileSync(path.join(managed, tester, 'SKILL.md'), 'utf8');
-  assert.ok(testerRole.includes(`](../bifang-role-developer/${review})`));
+  assert.ok(testerRole.includes('](../bifang-qa/SKILL.md)'));
+  const qa = path.join(managed, 'skills/bifang-qa');
+  assert.ok(fs.readFileSync(path.join(qa, 'SKILL.md'), 'utf8').includes(`](../bifang-role-developer/${review})`));
+  assert.equal(active.filter(item => item === 'qa.verify').length, 1);
+  const member = ['--root', root, '--project', id];
+  const focused = harness('load', ...member, '--role', 'tester', '--focus', 'go-server.adapter', '--task', '专项回归和测试报告');
+  assert.equal(ids(focused).filter(item => item === 'qa.verify').length, 1);
+  assert.ok(ids(focused).includes('go-server.adapter'));
+  const guides = focused.taskGuides.filter(guide => guide.capability === 'qa.verify');
+  assert.deepEqual(guides.map(guide => guide.file), ['journeys', 'input'].map(name => path.join(qa, 'references', name + '.md')));
+  const cli = path.join(qa, 'scripts/qa.mjs');
+  const inventory = JSON.parse(output(cli, ['discover', ...member, '--mode', 'focus'], scratch));
+  assert.deepEqual(inventory.projects.map(item => item.id), [id]);
+  assert.ok(inventory.projects[0].capabilities.includes('qa.verify'));
+  assert.ok(inventory.projects[0].stages.unit > 0);
+  const report = path.join(scratch, 'replay');
+  output(cli, ['evaluate', '--input', path.join(packRoot('qa'), 'examples/a-fixed'), '--out', report], scratch);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(report, 'decision.json'), 'utf8')).code, 0);
 });
 
 test('designer can find ECC and Taste Skill offline and combine them with native platform guidance', t => {
@@ -393,8 +420,8 @@ test('a created Web project can load its designer and run the installed ECC evid
   const foundation = fs.readFileSync(path.join(managed, ui, 'SKILL.md'), 'utf8');
   assert.ok(inventory.files.some(item => item.path === ui + '/references/task-guides.json'));
   assert.ok(workflow.includes('### 业务页面设计与验收'));
-  for (const role of ['product-manager', 'designer', 'project-manager', 'developer', 'tester']) {
-    const entry = fs.readFileSync(path.join(managed, 'skills/bifang-role-' + role, 'SKILL.md'), 'utf8');
+  for (const role of ['role-product-manager', 'role-designer', 'role-project-manager', 'role-developer', 'qa']) {
+    const entry = fs.readFileSync(path.join(managed, 'skills/bifang-' + role, 'SKILL.md'), 'utf8');
     assert.ok(entry.includes('](../../WORKFLOWS.md#业务页面设计与验收)'), role);
   }
   for (const file of ['business-pages.md', 'data-grid.md', 'configuration-pages.md']) {
@@ -439,10 +466,10 @@ test('roles load independently and can share the current capability plan', t => 
   const selection = path.join(root, 'capabilities.json');
   const roles = harness('map', '--format', 'json', '--packs-dir', root).roles;
   for (const entry of roles) {
-    const loaded = harness('load', '--packs-dir', root, '--role', entry.id);
+    const loaded = harness('load', '--role', entry.id);
     assert.equal(loaded.role.content, fs.readFileSync(entry.skill, 'utf8'));
     assert.deepEqual(loaded.selected, []);
-    assert.deepEqual(loaded.steps, []);
+    assert.deepEqual(ids(loaded), entry.capabilities ?? []);
   }
   const invalid = invoke(engine, ['load', '--packs-dir', root, '--role', 'unknown']);
   assert.notEqual(invalid.status, 0);
@@ -944,7 +971,7 @@ test('selected desktop, web and server capabilities can create one combined proj
 test('Git, version and release load from independent directories without an adapter', t => {
   const root = temporary(t);
   for (const id of ['ui', 'workflow']) fs.mkdirSync(path.join(root, 'bifang-skills-for-' + id));
-  for (const id of ['git', 'release', 'version']) fs.cpSync(packRoot(id), path.join(root, 'bifang-skills-for-' + id), {
+  for (const id of ['git', 'qa', 'release', 'version']) fs.cpSync(packRoot(id), path.join(root, 'bifang-skills-for-' + id), {
     recursive: true,
     filter: file => path.basename(file) !== '.git',
   });

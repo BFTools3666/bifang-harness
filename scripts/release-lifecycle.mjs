@@ -7,10 +7,10 @@ import { digest, hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath, r
 import { commitBuildMembers, commitBuildSource, withCommitBuildSource } from './commit-build-source.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { checkProject } from './project-lifecycle.mjs';
-import { releaseGateConfiguration, releaseGateResults, testProjectUnits } from './project-gates.mjs';
+import { loadAcceptance } from './qa-capability.mjs';
 import { readProjectVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
-import { planSelection } from './selection.mjs';
+import { planSelection, qaVerifyId } from './selection.mjs';
 import { releaseStages, spawnStage, stageEnvironment } from './stage-runner.mjs';
 import { readReleaseRequest, requireShipTarget } from './workflow-forms.mjs';
 import { gitDriver, workspaceGitDriver } from './git-capability.mjs';
@@ -82,7 +82,7 @@ async function resolvePackageRoute(catalog, root, plan, { capability, target, ve
     skill: delivery.skill, form: delivery.packageForm?.file };
 }
 
-async function applyPackage({ catalog, root, release, preview, checks, config, driver, cargoConfigFile }) {
+async function applyPackage({ catalog, root, release, preview, checks, config, driver, cargoConfigFile, qa }) {
   const verifySource = () => {
     const ownSource = release.schemaVersion === 3;
     const now = ownSource ? driver.inspectTaggedSource(release.tag) :
@@ -95,14 +95,14 @@ async function applyPackage({ catalog, root, release, preview, checks, config, d
   };
   return driver.withLock(async () => {
     verifySource();
-    const unit = testProjectUnits(root, checks, config, cargoConfigFile);
+    const unit = qa.testProjectUnits(root, checks, config);
     verifySource();
     const result = await buildPackage({
       catalog, root, route: preview.route, cargoConfigFile,
       identity: { stage: release.channel, version: release.version, tag: release.tag, releaseHead: preview.releaseHead },
       verify(artifacts) {
         verifySource();
-        const verification = releaseGateResults(root, config, release, unit, artifacts, cargoConfigFile);
+        const verification = qa.releaseGateResults(root, config, release, unit, artifacts);
         verifySource();
         return verification;
       },
@@ -150,14 +150,15 @@ export function releaseStateHost(releaseGit) {
 async function releaseWorkflow(catalog, cargoConfigFile) {
   const { createReleaseWorkflow } = await loadReleaseComponent(catalog, 'scripts/release-workflow.mjs');
   if (typeof createReleaseWorkflow !== 'function') throw new Error('release.workflow 缺少发布流程入口');
+  const qa = await loadAcceptance([catalog.capabilities.get(qaVerifyId)], cargoConfigFile);
   const workflow = createReleaseWorkflow({
     digest, jsonBytes, ...releaseStateHost(releaseGit), projectRoot, readJson, sha256,
     readLayer, releaseProject, projectFramework, verifyFramework, projectChecks, readProjectVersion, startReleaseFix,
-    readReleaseRequest, releaseStages, workspaceChannels, releaseGateConfiguration,
-    releaseGateResults: (root, config, release, unit, artifacts) => releaseGateResults(root, config, release, unit, artifacts, cargoConfigFile),
+    readReleaseRequest, releaseStages, workspaceChannels,
+    testProjectUnits: qa.testProjectUnits, releaseGateConfiguration: qa.releaseGateConfiguration,
+    releaseGateResults: qa.releaseGateResults,
     spawnStage, resolvePackageRoute, loadArtifactCollector, parentWorkspace,
-    testProjectUnits: (root, reports, config) => testProjectUnits(root, reports, config, cargoConfigFile),
-    applyPackage: context => applyPackage({ ...context, cargoConfigFile }),
+    applyPackage: context => applyPackage({ ...context, cargoConfigFile, qa }),
   });
   if (!workflow.usesRemoteSource || !workflow.buildsWithHarness) {
     throw new Error('release.workflow 版本过旧，请先预览并应用成员 upgrade');
@@ -298,12 +299,13 @@ export async function buildCommitProjects({ values, catalogFor, cargoConfigFile 
     }
     const checks = await projectChecks(root, plan, projectFramework(root));
     const release = { channel: identity.stage, gates };
-    const config = releaseGateConfiguration(root, checks, release);
+    const qa = await loadAcceptance(plan.steps, cargoConfigFile);
+    const config = qa.releaseGateConfiguration(root, checks, release);
     const adapter = catalog.capabilities.get(capability).hooks.ship;
     const preview = { project: destination.project, version, inventorySha256: layer.sha256,
       adapterSha256: sha256(fs.readFileSync(adapter)), workspaceInputs: inputs,
       route: displaySnapshotRoute({ ...route, skill: resolved.skill, form: resolved.form }, snapshot) };
-    return { catalog, root, route, destination, checks, release, config, preview };
+    return { catalog, root, route, destination, checks, release, config, preview, qa };
   }
 
   const ids = targets[0].project === undefined ? undefined : [...new Set(targets.map(target => target.project))];
@@ -323,13 +325,13 @@ export async function buildCommitProjects({ values, catalogFor, cargoConfigFile 
     try {
       const result = await withCommitBuildSource(source, async context => {
         const [member] = commitBuildMembers(context.scope, target.project === undefined ? undefined : [target.project]);
-        const { catalog, root, route, destination, checks, release, config, preview } = await prepare(context, member, target);
+        const { catalog, root, route, destination, checks, release, config, preview, qa } = await prepare(context, member, target);
         if (digest(preview) !== digest(projects[completed.length])) throw new Error('成员打包输入已改变，请重新预览');
         let unit;
         return buildPackage({ catalog, root, route, destination, snapshot: context.snapshot, cargoConfigFile,
           identity: { ...identity, version: preview.version, workspaceInputs: preview.workspaceInputs },
-          beforeBuild() { unit = testProjectUnits(root, checks, config, cargoConfigFile); },
-          verify: artifacts => releaseGateResults(root, config, release, unit, artifacts, cargoConfigFile),
+          beforeBuild() { unit = qa.testProjectUnits(root, checks, config); },
+          verify: artifacts => qa.releaseGateResults(root, config, release, unit, artifacts),
         });
       });
       completed.push({ ...projects[completed.length], ...result });
@@ -454,7 +456,8 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
       verifyFramework(root, preview.framework);
     };
     verifySource();
-    const verification = testProjectUnits(root, checks, undefined, cargoConfigFile);
+    const qa = await loadAcceptance(plan.steps, cargoConfigFile);
+    const verification = qa.testProjectUnits(root, checks);
     const structure = checkRustStructure({ gateRoot: root, members: [{ root, plan }], cargoConfigFile });
     verifySource();
     const { refs, pr, merge, cleanup } = finalizePushDelivery(driver, remote, position, pullRequest);
@@ -528,7 +531,8 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     for (const { member, layer, plan } of states) {
       const framework = projectFramework(member.root);
       const checks = await projectChecks(member.root, plan, framework, true);
-      tests.push({ member, checks, identity: { id: member.id, inventorySha256: layer.sha256,
+      const qa = await loadAcceptance(plan.steps, cargoConfigFile);
+      tests.push({ member, checks, qa, identity: { id: member.id, inventorySha256: layer.sha256,
         ...(framework.libraries.length ? { framework: framework.libraries } : {}) } });
     }
     const preview = { root, stage: 'test', ...position, remote, remoteHead,
@@ -551,8 +555,8 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
       for (const { member, identity } of tests) verifyFramework(member.root, identity.framework);
     };
     verifySource();
-    const verification = tests.map(({ member, checks }) => ({
-      id: member.id, unit: testProjectUnits(member.root, checks, undefined, cargoConfigFile),
+    const verification = tests.map(({ member, checks, qa }) => ({
+      id: member.id, unit: qa.testProjectUnits(member.root, checks),
     }));
     const structure = checkRustStructure({ gateRoot: root,
       members: states.map(({ member, plan }) => ({ root: member.root, plan })), cargoConfigFile });

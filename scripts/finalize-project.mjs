@@ -3,10 +3,11 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertFields, readJson } from './catalog.mjs';
 import { gitDriver, workspaceGitDriver } from './git-capability.mjs';
-import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, projectStateDirectory, projectStatePath, readEntry, sha256 } from './lifecycle-io.mjs';
+import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, projectStateDirectory, projectStatePath, readEntry } from './lifecycle-io.mjs';
 import { checkInstalledSkills, readLayer } from './managed-layer.mjs';
 import { checkProject, readCreation } from './project-lifecycle.mjs';
 import { planSelection } from './selection.mjs';
+import { loadQaComponent } from './qa-capability.mjs';
 import { stageEnvironment } from './stage-runner.mjs';
 import { dependencyReferences, inspectFramework, isDependencyDeclaration } from './workspace-framework.mjs';
 import { checkProjectFramework, monorepoMember, workspaceFiles } from './workspace-layout.mjs';
@@ -34,36 +35,15 @@ export async function verificationSnapshot({ catalog, values }) {
     checks: await checkProject(root, prepared.plan) };
 }
 
-function evidenceFiles(supplied, expected) {
-  assertFields(supplied, ['sourceSha256', 'checks'], '初始化证据');
-  if (supplied.sourceSha256 !== expected.sourceSha256 || !Array.isArray(supplied.checks)) {
-    throw new Error('初始化证据未绑定当前源码快照');
-  }
-  const capabilities = expected.plan.steps.filter(item => item.projectEntry).map(item => item.id);
-  const visited = new Set();
-  const records = supplied.checks.map(item => {
-    assertFields(item, ['capability', 'kind', 'file', 'sha256', 'summary'], '证据条目');
-    const key = item.capability + ':' + item.kind;
-    if (!capabilities.includes(item.capability) || !['tests', 'native'].includes(item.kind) || visited.has(key) ||
-        typeof item.file !== 'string' || !path.isAbsolute(item.file) ||
-        typeof item.summary !== 'string' || !item.summary.trim()) throw new Error('无效或重复的证据：' + key);
-    const stat = fs.lstatSync(item.file);
-    if (!stat.isFile() || !stat.size || stat.size > 16 * 1024 * 1024 || sha256(fs.readFileSync(item.file)) !== item.sha256) {
-      throw new Error('证据文件缺失、为空或摘要不匹配：' + item.file);
-    }
-    visited.add(key);
-    return { capability: item.capability, kind: item.kind, sha256: item.sha256, summary: item.summary };
-  });
-  for (const id of capabilities) {
-    for (const kind of ['tests', 'native']) if (!visited.has(id + ':' + kind)) throw new Error('缺少初始化证据：' + id + ':' + kind);
-  }
-  return records;
+async function evidenceFiles(supplied, { sourceSha256, plan }) {
+  const qa = await loadQaComponent(plan.steps, 'evidence');
+  return qa.evidenceFiles(supplied, { sourceSha256, plan });
 }
 
 export async function finalizeProject({ catalog, values }) {
   const root = projectRoot(values.root);
   const prepared = await state(catalog, root);
-  const checks = values.evidence ? evidenceFiles(readJson(values.evidence), prepared) : [];
+  const checks = values.evidence ? await evidenceFiles(readJson(values.evidence), prepared) : [];
   await checkProject(root, prepared.plan);
   const record = { schemaVersion: 1, stage: 'dev', sourceSha256: prepared.sourceSha256,
     inventorySha256: prepared.layer.sha256, evidence: values.evidence ? 'recorded' : 'deferred', checks };
@@ -339,18 +319,22 @@ export async function verificationWorkspaceSnapshot({ root: input, targets, cata
     projects: projects.map(({ plan, ...project }) => project) };
 }
 
-function workspaceEvidence(file, sourceSha256, projects) {
+async function workspaceEvidence(file, sourceSha256, projects) {
   if (!file) return new Map();
   const supplied = readJson(file);
   if (projects.length === 1 && Object.hasOwn(supplied ?? {}, 'checks')) {
     const only = projects[0];
-    return new Map([[only.id, evidenceFiles(supplied, { sourceSha256, plan: only.plan })]]);
+    return new Map([[only.id, await evidenceFiles(supplied, { sourceSha256, plan: only.plan })]]);
   }
   const ids = projects.map(project => project.id);
   assertFields(supplied, ['sourceSha256', 'projects'], 'Workspace 初始化证据');
   assertFields(supplied.projects, ids, 'Workspace 初始化项目证据');
-  return new Map(projects.map(project => [project.id, evidenceFiles({ sourceSha256: supplied.sourceSha256,
-    checks: supplied.projects[project.id] }, { sourceSha256, plan: project.plan })]));
+  const records = new Map();
+  for (const { id, plan } of projects) {
+    const input = { sourceSha256: supplied.sourceSha256, checks: supplied.projects[id] };
+    records.set(id, await evidenceFiles(input, { sourceSha256, plan }));
+  }
+  return records;
 }
 
 export async function finalizeWorkspace({ root: input, targets, catalogFor, values }) {
@@ -358,7 +342,7 @@ export async function finalizeWorkspace({ root: input, targets, catalogFor, valu
   const { driver, scope, projects } = await prepareWorkspace(root, targets, catalogFor);
   const { sourceSha256, position, affectedProjects } = scope;
   const verificationPaths = scope.initializing.map(member => workspaceStatePath(root, member, 'verification.json'));
-  const evidence = workspaceEvidence(values.evidence, sourceSha256, projects);
+  const evidence = await workspaceEvidence(values.evidence, sourceSha256, projects);
   const records = projects.map(({ id, inventorySha256 }) => ({ id, record: { schemaVersion: 1, stage: 'dev',
     sourceSha256, inventorySha256, evidence: evidence.has(id) ? 'recorded' : 'deferred', checks: evidence.get(id) ?? [] } }));
   const body = { root, stage: 'dev', sourceSha256, ...position, projects: records,
