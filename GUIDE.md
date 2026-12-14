@@ -14,6 +14,7 @@
 | NSH | [bifang-skills-for-nsh](https://github.com/BFTools3666/bifang-skills-for-nsh) |
 | Plasmo Extension | [bifang-skills-for-plasmo-extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension) |
 | React Web | [bifang-skills-for-react-web](https://github.com/BFTools3666/bifang-skills-for-react-web) |
+| 门户网站 | [bifang-skills-for-web-portal](https://github.com/BFTools3666/bifang-skills-for-web-portal) |
 | Tauri | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) |
 | Rust CLI | [bifang-skills-for-cli](https://github.com/BFTools3666/bifang-skills-for-cli) |
 | Rust stdio MCP | [bifang-skills-for-mcp](https://github.com/BFTools3666/bifang-skills-for-mcp) |
@@ -161,17 +162,21 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 ## Workspace 创建与追加
 
-新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。NSH、Tauri、Web、扩展、Go Server、Rust Server、Rust CLI 与 Rust stdio MCP 各有自己的子目录、依赖和版本，能力选择以成员状态目录中的 `bifang/capabilities.json` 为准。
+新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。各成员有自己的子目录、依赖和版本，能力选择以成员状态目录中的 `bifang/capabilities.json` 为准。
 
-创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli` 或 `_mcp`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `example-app`。
+创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli`、`_mcp` 或 `_portal`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `example-app`。
 
 用户说「创建项目」时从 `form create --workspace-members` 开始，新建包含所选成员的 Workspace。用户指定已有下游 Workspace，或继续之前已为同一请求创建 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。仅在用户明确要求创建空 Workspace 时使用 `form workspace`。名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。再单独收集用户指定的保存位置。每轮只问一个适用且尚未确认的问题。
 
 三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 时，填写已有项目之外的最终目录。如果用户只给了上级目录，把建议的目录名接在该目录下。追加子项目时，填写用户指定的已有下游 Workspace 根目录。在最终汇总中展示 Workspace 和各端的实际目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
 
-创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展、Go 后端服务、Rust 后端服务、Rust CLI 与 Rust stdio MCP，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
+创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展、Go 后端服务、Rust 后端服务、Rust CLI、Rust stdio MCP 与门户网站，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
 
 选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，展示各端可用的起步能力并补齐适用配置。用途和需求只记录用户主动提供的内容，省略用途时用各端的开发能力名称登记。NSH 可选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建，并各自选择暂不接入后端、接入已有服务或接入同批新建的 Go Server 或 Rust Server。已有服务填写可访问的 HTTP(S) 开发地址。React Web 默认生成空白页面，可选身份认证接入指导和列表与表格能力，支付暂无创建预设。
+
+门户网站适合企业官网、营销型网站、产品网站、博客站和营销单页。选择 `web-portal.adapter` 后，按 [门户表单](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-initialize/references/creation-form.json) 设置 `adapterPlatforms` 中的 `"web-portal": ["web"]`，在 `adapterOptions` 中记录已确认的选项，例如 `"web-portal": {"siteType":"corporate","method":"hugo"}`。纯静态用 `plain-static`，未定的建站方式可省略。建站工具依赖 Python 3.10+。同选 React Web 会分别生成 `_portal` 和 `_web` 两个成员。
+
+创建后从门户成员的 `site/WEBSITE.md` 继续配置、内容规划、设计与实现。按站点的 `docs/site/runtime.md` 构建后，在 Workspace 根运行 `pnpm run dev <成员 ID>` 预览。工程检查通过后，仍须按 `website-verify` 检查页面和交互，完成本地验收。
 
 创建或追加实际成员时，用 `--phase logo` 读取选图步骤。结合已确认的双语项目名、设计规划及用户主动提供的需求、用途和品牌视觉偏好，调用图像生成能力分别生成三张不同的正方形 PNG。Codex 中优先使用内置图像生成工具。按 `candidate-1`、`candidate-2`、`candidate-3` 的顺序一次展示三张完整预览，请用户选定一张或重新生成。图像生成能力不可用时，创建停在 Logo 阶段。只创建服务成员也经过选图，同批成员共用一张选中的母版。
 
