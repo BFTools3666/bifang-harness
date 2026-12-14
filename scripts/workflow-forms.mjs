@@ -290,8 +290,8 @@ async function describeCreationForm(header, plan, phase, members, workspaceRoot,
       instructions('先用 load 读取所选 Skill。依次展示各端当前能创建的功能，只收集适用的能力、平台和配置。' +
         '在所选成员只有一个可用平台时直接填入。保留各端各自的平台和适配参数。' +
         '已确认的能力型表单字段写入 --select，再读取更新后的详情。' +
-        '存在待选目标能力（如 NSH 目标）时先确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
-        '同一 Workspace 的服务端地址（dev、test、beta、release）只需配置一次：只要 Workspace 或同批已有成员配置过，NSH、Tauri、Web、Extension 等其他端及后续新增成员默认直接沿用，不再重复询问，除非用户明确要求更换。' +
+        '存在待选目标能力时先确认至少一个适用目标，将其能力 ID 加入 --select，再核对对应字段和平台。' +
+        '同一 Workspace 的服务端地址（dev、test、beta、release）只需配置一次：只要 Workspace 或同批已有成员配置过，其他接入端及后续新增成员默认直接沿用，不再重复询问，除非用户明确要求更换。' +
         '接入同 Workspace 或本次创建的后端时，开发地址默认使用已有配置或 ' + defaultBackendDevUrl + '。' +
         '未配置的 test、beta、release 地址在创建时跳过，后续按需在工作分支统一配置并通过 PR 合入。按当前成员的 when 和 requiredWhen 判定后续问题。' +
         (usesBrandSupport ? '品牌资料默认直接使用内置毕方预设，不单独询问。' : '') +

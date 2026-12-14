@@ -276,6 +276,10 @@ test('upgrading a legacy Workspace refreshes its launchers and registers a direc
   const workspace = path.join(temporary, 'existing-workspace');
   fs.mkdirSync(workspace);
   writeTree(workspace, workspaceFiles({ schemaVersion: 1, name: 'Legacy Workspace', projects: [] }));
+  const agents = path.join(workspace, 'AGENTS.md');
+  const legacy = fs.readFileSync(agents, 'utf8').replace(/从成员打包表单的 .*?从当前工作树构建。/u,
+    '使用已启用的本机开发构建能力时，加 `--local go-server.local-build` 或 `--local rust-server.local-build` 从当前工作树构建。');
+  fs.writeFileSync(agents, legacy + '\n用户保留的说明。\n');
   const runner = '.harness/run-workspace.mjs';
   write(workspace, runner, "throw new Error('legacy launcher');\n");
   fs.unlinkSync(path.join(workspace, '.harness/workspace-framework.mjs'));
@@ -285,7 +289,12 @@ test('upgrading a legacy Workspace refreshes its launchers and registers a direc
   assert.equal(preview.migration.action, 'register');
   assert.equal(preview.migration.member.id, 'my_second_app');
   assert.ok(preview.migration.workspaceFiles.some(file => file.path === runner && file.before));
+  assert.ok(preview.migration.workspaceFiles.some(file => file.path === 'AGENTS.md' && file.before));
+  assert.match(fs.readFileSync(agents, 'utf8'), /go-server\.local-build/u);
   const applied = run(member, 'upgrade', '--adopt', '--apply', preview.sha256);
+  const upgraded = fs.readFileSync(agents, 'utf8');
+  assert.doesNotMatch(upgraded, /go-server|rust-server/u);
+  assert.match(upgraded, /localBuilds[\s\S]+用户保留的说明/u);
   assert.equal(applied.root, member);
   assert.equal(read(workspace, 'workspace.json').framework, 'framework');
   assert.match(command(workspace, process.execPath, [runner, 'list']), /My second-app.*my_second_app/u);

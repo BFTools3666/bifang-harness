@@ -5,7 +5,8 @@ import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { assertFields, readCatalog, readJson, validateCatalog } from './catalog.mjs';
 import { byCodeUnit, digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
-import { orderCapabilities, projectDefaultsFor } from './selection.mjs';
+import { orderCapabilities } from './selection.mjs';
+import { dependencyPacks } from './pack-dependencies.mjs';
 
 const runGit = promisify(execFile);
 const oid = /^[a-f0-9]{40}$/u;
@@ -97,8 +98,8 @@ function headMatches(directory, source) {
 function resolveSnapshot(cache, sources) {
   const exact = snapshotDir(cache, sources);
   if (fs.existsSync(exact)) {
-    for (const source of sources) verifyCheckout(exact, source);
-    return exact;
+    // 完整快照可以服务单端任务。每个实际依赖必须在读取清单前核对提交和工作树。
+    return { directory: exact, verifySource: source => verifyCheckout(exact, source) };
   }
   const snapshotsRoot = ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots');
   if (!fs.existsSync(snapshotsRoot)) return null;
@@ -108,13 +109,13 @@ function resolveSnapshot(cache, sources) {
     if (!sources.every(source => headMatches(candidate, source))) continue;
     try {
       for (const source of sources) verifyCheckout(candidate, source);
-      return candidate;
+      return { directory: candidate };
     } catch { /* ignore mismatched snapshot */ }
   }
   return null;
 }
 
-export function openPackCatalog(cache, registry, pins) {
+export function openPackCatalog(cache, registry, pins, requestedPacks) {
   const scope = cacheScope(cache);
   const requested = pins ?? currentSources(cache);
   if (!requested) throw new Error('尚未同步远端能力包，请先运行 packs sync');
@@ -122,12 +123,12 @@ export function openPackCatalog(cache, registry, pins) {
   if (pins === undefined && scope && !checkedPackIds(registry, scope.ids).every(id => sources.some(source => source.id === id))) {
     throw new Error('定向能力包版本清单不完整，请运行 packs sync');
   }
-  const directory = resolveSnapshot(cache, sources);
-  if (!directory) {
+  const snapshot = resolveSnapshot(cache, sources);
+  if (!snapshot) {
     throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>'
       : '已登记的能力包缓存缺失，请运行 packs sync');
   }
-  const catalog = readCatalog(directory, sources);
+  const catalog = readCatalog(snapshot.directory, sources, { requestedPacks, verifySource: snapshot.verifySource });
   if (pins === undefined && scope) {
     const missing = missingDependencies(catalog, new Map(registry.map(source => [source.id, source])));
     if (missing.length) throw new Error('定向能力包缺少依赖：' + missing.join('、') + '，请运行 packs sync');
@@ -138,7 +139,7 @@ export function openPackCatalog(cache, registry, pins) {
 function openCurrentPackCatalog(cache, registry, id) {
   const scoped = ordinaryPath(cacheScope(cache)?.root ?? cache, scopesDirectory + '/' + id);
   for (const candidate of fs.existsSync(path.join(scoped, 'current.json')) ? [scoped, cache] : [cache]) {
-    if (currentSources(candidate)?.some(source => source.id === id)) return openPackCatalog(candidate, registry);
+    if (currentSources(candidate)?.some(source => source.id === id)) return openPackCatalog(candidate, registry, undefined, [id]);
   }
 }
 
@@ -300,11 +301,7 @@ function missingDependencies(catalog, registry) {
   const loaded = new Set(catalog.packs.map(pack => pack.id));
   const missing = new Set();
   for (const entry of catalog.capabilities.values()) {
-    const packageTargets = entry.packageForm?.targets ?? [];
-    for (const id of [...entry.requires, ...entry.includes, ...entry.requiresSelection,
-      ...(entry.projectEntry ? projectDefaultsFor(catalog) : []),
-      ...packageTargets.flatMap(target => target.requires ?? [])]) {
-      const pack = id.split('.')[0];
+    for (const pack of dependencyPacks(entry)) {
       if (!loaded.has(pack) && registry.has(pack)) missing.add(pack);
     }
   }

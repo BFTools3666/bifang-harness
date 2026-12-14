@@ -47,8 +47,7 @@ export function validateTaskGuides(catalog) {
 /** 业务检索只读取同一项目已选择能力包的知识。读取参考不会激活能力。 */
 export function loadTaskGuides(catalog, plan, task, project, installed) {
   const query = normalize(task);
-  const packs = new Set(plan.selected.map(id => catalog.capabilities.get(id).pack));
-  for (const step of plan.steps) packs.add(step.pack);
+  const packs = new Set(plan.steps.map(step => step.pack));
   const files = new Set(installed?.files.map(record => record.path));
   const guides = [];
   for (const capability of catalog.capabilities.values()) {

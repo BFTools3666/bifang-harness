@@ -11,11 +11,11 @@ description: 以开发人员角色按已确认的 Plan、原型和接口合同�
   - 使用 `branch start --root <Workspace> --project <ID> --type <feature|fixed|reconstructor> [--summary <简述>] [--remote <远端名>] [--base <main|master>]` 建分支，同时将本地主分支与远端对齐。用户要求清理时用 `branch clean --root <Workspace> --project <ID> [--remote <远端名>]`，根据摘要应用。
   - 每轮改动源码前执行 `branch sync --root <Workspace 或项目根> [--project <ID> ...] [--remote <远端名>] [--base <main|master>]`，获取远端最新主线并合入当前分支。Monorepo 可直接指定根或选择多个成员，分仓 Workspace 每次指定一个成员。
   - 开发运行：`pnpm run projects`、`pnpm run dev <项目 ID> [入口 ID]`、`pnpm run debug <项目 ID> [入口 ID]`、`pnpm run test <项目 ID>`。
-  - 使用 `verify --root <Workspace> --project <ID> [--snapshot]`、`finalize --root <Workspace> --project <ID> [--evidence <文件>] [--apply <摘要>]` 和 `test --root <Workspace> --project <ID>` 核验、提交基线和测试。使用 `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` 先拉取主分支最新代码，检查通过后推送并创建或更新 PR、尝试自动合并（无权限时略过），完成后切回主分支并清理业务分支。Rust 成员在提交前先运行 `deslop-please` 检查代码结构，`push` 会在推送前再次检查，存在 `deslop-allow.txt` 时只拦新增问题。
+  - 使用 `verify --root <Workspace> --project <ID> [--snapshot]`、`finalize --root <Workspace> --project <ID> [--evidence <文件>] [--apply <摘要>]` 和 `test --root <Workspace> --project <ID>` 核验、提交基线和测试。使用 `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` 先拉取主分支最新代码，检查通过后推送并创建或更新 PR、尝试自动合并（无权限时略过），完成后切回主分支并清理业务分支。提交前按成员的项目规则完成适用的代码结构检查，`push` 会在推送前复查。
   - 使用 `form release --root <Workspace> [--project <ID> ...]` 读取源码发布表单，使用 `release --root <Workspace> --project <ID> --request <发布.json> [--apply <摘要>]` 预览与执行发布。
 - **核心职责**：
   1. 从 Workspace 的 `workspace.json` 核对本轮成员范围；跨项目变更重复传入 `--project`，共享库 `framework/` 变更同时纳入受影响的消费方。
-  2. 按需加载对应成员的 Skill 和前置标准（跨宿主 Rust 与 React 使用对应共用包，专项能力见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)）。
+  2. 按需加载对应成员的 Skill 和前置标准（专项能力见 [能力地图](https://github.com/BFTools3666/bifang-harness/blob/main/CAPABILITIES.md)）。
      按本轮 Plan 的业务事实传入 `load --task`，读取匹配的参考，范围变化时重新加载。 [按业务加载知识](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#按业务加载知识)
      实现[业务页面](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#业务页面设计与验收)时，先查现有页面、共享组件和已选宿主标准。按已确认的角色与用例接入真实数据和权限判断，核对返回路径、失败恢复与同模块影响。报告缺少的能力或合同，交接实际验证证据。
      涉及应用更新时，沿用项目上传、客户端查询及安装或 OTA 入口，向测试人员交接实际更新协议、受支持的宿主和制品及验证入口。 [应用更新与整包升级](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#应用更新与整包升级)

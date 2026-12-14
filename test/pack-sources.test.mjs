@@ -205,6 +205,16 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   harness('packs', 'sync');
   const fullLock = path.join(cache, 'current.json');
   const full = fs.readFileSync(fullLock, 'utf8');
+  const snapshot = path.join(cache, 'snapshots', fs.readdirSync(path.join(cache, 'snapshots'))[0]);
+  const unrelatedFile = path.join(snapshot, 'bifang-skills-for-plasmo-extension', 'untracked.txt');
+  const requiredFile = path.join(snapshot, 'bifang-skills-for-rust', 'untracked.txt');
+  fs.writeFileSync(unrelatedFile, 'unrelated host');
+  assert.equal(engineRun(['load', '--select', 'go-server.adapter']).status, 0);
+  assert.match(engineRun(['validate']).stderr, /缓存发生改动.*plasmo-extension/u);
+  fs.writeFileSync(requiredFile, 'required dependency');
+  assert.match(engineRun(['load', '--select', 'go-server.adapter']).stderr, /缓存发生改动.*for-rust/u);
+  fs.unlinkSync(requiredFile);
+  fs.unlinkSync(unrelatedFile);
   const unrelated = path.join(scratch, 'remotes', 'plasmo-extension');
   fs.renameSync(unrelated, unrelated + '-offline');
 

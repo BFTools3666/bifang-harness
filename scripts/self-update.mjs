@@ -8,7 +8,6 @@ import { readLayer } from './managed-layer.mjs';
 import { currentSources, gitOptions, openPackCatalog, packCache, packStatus, remoteHead, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { auditTargetCompliance } from './project-compliance.mjs';
 import { upgradeProject, verifyProject } from './project-lifecycle.mjs';
-import { scanProject } from './project-scan.mjs';
 import { scanSourcePolicy } from './script-policy.mjs';
 import { orderCapabilities } from './selection.mjs';
 import { checkProjectFramework, parentWorkspace, workspaceAt, workspaceFiles, workspaceLock, workspaceRuntimeFiles } from './workspace-layout.mjs';
@@ -229,7 +228,7 @@ function applyWorkspaceRuntimeUpdates(workspaceRoot, manifest) {
   }
 }
 
-function memberExternalPackIds(layer, registeredIds, root) {
+function memberExternalPackIds(layer, registeredIds) {
   const ids = new Set(['git']);
   for (const source of layer.packSources ?? []) {
     if (registeredIds.has(source.id)) ids.add(source.id);
@@ -238,8 +237,6 @@ function memberExternalPackIds(layer, registeredIds, root) {
     const pack = capability.split('.')[0];
     if (registeredIds.has(pack)) ids.add(pack);
   }
-  if (registeredIds.has('rust') && !ids.has('rust') &&
-      scanProject(root).projects.some(project => project.technologies.includes('Rust'))) ids.add('rust');
   return [...ids].sort();
 }
 
@@ -289,7 +286,7 @@ function collectProjectPackIds(targets, registeredIds) {
       try {
         const layer = readLayer(member.root);
         if (!layer) continue;
-        for (const id of memberExternalPackIds(layer, registeredIds, member.root)) ids.add(id);
+        for (const id of memberExternalPackIds(layer, registeredIds)) ids.add(id);
       } catch { /* reported during member inspection */ }
     }
   }
@@ -367,7 +364,7 @@ async function inspectMemberPreview(member, { harness, packInfo, previewCatalog,
   if (!layer) {
     return { id: member.id, root: member.root, status: 'unmanaged', message: '该项目尚未接入受管层，如需接入请运行 upgrade --adopt' };
   }
-  const requiredPacks = memberExternalPackIds(layer, registeredIds, member.root);
+  const requiredPacks = memberExternalPackIds(layer, registeredIds);
   const byId = new Map(packInfo.packs.map(pack => [pack.id, pack]));
   const upstreamPackUpdates = [];
   for (const id of requiredPacks) {

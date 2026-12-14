@@ -6,6 +6,8 @@ import { appendRustAgentInstructions } from './rust-project-agents.mjs';
 
 export const agentsPath = 'AGENTS.md';
 export const workspaceAgentEntry = '[Workspace 入口](../AGENTS.md)';
+export const localBuildHelp = '从成员打包表单的 `localBuilds` 读取已启用的本机开发构建能力，用 `--local <能力 ID>` 从当前工作树构建。';
+const previousBuildHelp = '使用已启用的本机开发构建能力时，加 `--local go-server.local-build` 或 `--local rust-server.local-build` 从当前工作树构建。';
 
 const ignored = new Set(['.git', '.harness', '.deja', '.nsh', '.next', '.gradle', 'node_modules', 'vendor']);
 const buildOutputs = new Set(['target', 'dist', 'build', 'out', 'coverage']);
@@ -131,7 +133,11 @@ function existingGroup(content, opener, closer, newline) {
 function mergeScopedRules(content, rules, rustInstructions) {
   const newline = content.match(/\r?\n/u)?.[0] ?? '\n';
   const start = content.indexOf(section);
-  const shared = start < 0 ? content : content.slice(0, start);
+  let shared = start < 0 ? content : content.slice(0, start);
+  // 只迁移旧模板的原句，不改成员专属规则或用户自定义的打包说明。
+  if (shared.startsWith('# Workspace') && shared.includes(previousBuildHelp + 'Harness 将制品收集至根目录')) {
+    shared = shared.replace(previousBuildHelp, localBuildHelp);
+  }
   content = appendRustAgentInstructions(shared, rustInstructions, newline) + (start < 0 ? '' : content.slice(start));
   const commonRust = normalized(rustInstructions ?? '');
   for (const { source, scope, text } of rules) {

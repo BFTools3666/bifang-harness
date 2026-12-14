@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { inspectWorkspaceBackend } from '../scripts/workspace-backend.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile as engine } from './workspace.mjs';
 
@@ -136,6 +137,9 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   assert.deepEqual(releaseForm.workspaceBackend.baseUrls, expectedUrls);
   const packageForm = harness('form', 'package', '--root', root, '--project', 'suite_nsh');
   assert.deepEqual(packageForm.workspaceBackend.baseUrls, expectedUrls);
+  const scopedBackend = harness('backend', '--root', root, '--project', 'suite_web');
+  assert.deepEqual(scopedBackend.members.map(item => item.id), ['suite_web']);
+  assert.deepEqual(scopedBackend.baseUrls, expectedUrls);
 
   // 7. Changing beta URL once syncs across ALL connected clients (Web, NSH, Tauri, Extension).
   const synced = harness('backend', '--root', root, '--stage', 'beta', '--url', 'https://beta2.api.example.test', '--apply');
@@ -157,7 +161,7 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/backend.config.json'), 'utf8')).dev, 'http://127.0.0.1:8080');
 });
 
-test('React Web uses the selected Rust backend even when an additional Go backend is created later', t => {
+test('React Web uses the selected Rust backend even when an additional Go backend is created later', async t => {
   const { root, harness, writeRequest } = fixture(t);
   const created = writeRequest({
     adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] },
@@ -184,6 +188,11 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   harness('add', '--workspace-members', '--root', root, '--request', added, ...selection, '--apply');
   const saved = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
   assert.equal(saved.backend.member, 'suite_server');
+  const shared = await inspectWorkspaceBackend(root, () => assert.fail('adding members must not open any existing pack'));
+  assert.equal(shared.adapterId, 'rust-server.adapter');
+  assert.deepEqual(shared.baseUrls, saved.backend.baseUrls);
+  const scoped = harness('backend', '--root', root, '--project', 'suite_web', '--project', 'suite_server');
+  assert.deepEqual(scoped.members.map(item => item.id).sort(), ['suite_server', 'suite_web']);
   assert.doesNotMatch(getRuntime('extra_web'), /fetch:/u);
   assert.match(fs.readFileSync(path.join(root, 'extra_web/.env.dev'), 'utf8'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
 });
@@ -206,6 +215,26 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
   assert.equal(created.status, 'created');
 
   const read = file => fs.readFileSync(path.join(root, file), 'utf8');
+  const unrelated = /\bGo\b|go-server|go-json|GOTRACEBACK/u;
+  for (const file of ['AGENTS.md', 'suite_web/docs/DATA_ACCESS.md', 'workspace.json']) {
+    assert.doesNotMatch(read(file), unrelated, file);
+  }
+  const members = ['--root', root, '--project', 'suite_web', '--project', 'suite_server'];
+  const knowledge = harness('load', ...members, '--role', 'developer', '--task', '团队权限 数据库迁移 验收用例 Go Server');
+  assert.equal(knowledge.projects.length, 2);
+  for (const { id, result } of knowledge.projects) {
+    const own = id === 'suite_web' ? 'react-web' : 'rust-server';
+    const other = id === 'suite_web' ? 'rust-server' : 'react-web';
+    assert.ok(result.steps.some(s => s.pack === own));
+    assert.ok(!result.steps.some(s => s.pack === other));
+    assert.doesNotMatch(JSON.stringify(result), unrelated);
+    for (const file of ['stages.json', 'bifang/inventory.json', 'bifang/SKILLS.md']) {
+      assert.doesNotMatch(read(id + '/.harness/' + file), unrelated);
+    }
+  }
+  assert.ok(knowledge.projects[1].result.taskGuides.some(g => g.file.endsWith('/account-and-team.md')));
+  assert.doesNotMatch(JSON.stringify(harness('form', 'package', ...members)), unrelated);
+  assert.deepEqual(harness('discover', ...members, '--query', 'go-server').projects.map(p => p.result.matches), [[], []]);
   const cargo = read('Cargo.toml');
   assert.match(cargo, /^sea-orm-migration = /mu);
   const serverCargo = read('suite_server/server/Cargo.toml');

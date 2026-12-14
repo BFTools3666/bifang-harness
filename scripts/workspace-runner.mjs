@@ -168,8 +168,13 @@ function run(root, [mode, id, route, ...extra]) {
   if (!project.development.length) throw new Error(project.id + ' 的开发入口待登记');
   if (!entry) throw new Error(project.id + ' 的可选开发入口：' + project.development.map(item => item.id).join('、'));
   if (extra.length && !entry.forwardArgs) throw new Error(entry.id + ' 未启用开发参数透传');
-  const env = mode === 'debug' ? { RUST_BACKTRACE: '1', GOTRACEBACK: 'all', ...process.env } : {};
-  if (entry.command === 'go') env.APP_ENV = 'dev';
+  const env = {};
+  if (entry.command === 'go') {
+    env.APP_ENV = 'dev';
+    if (mode === 'debug') env.GOTRACEBACK = process.env.GOTRACEBACK ?? 'all';
+  } else if (mode === 'debug' && (entry.command === 'cargo' || project.technologies.includes('Rust'))) {
+    env.RUST_BACKTRACE = process.env.RUST_BACKTRACE ?? '1';
+  }
   const invocation = extra.length ? { ...entry, args: [...entry.args, ...extra.slice(1)] } : entry;
   return launch(workingDirectory(root, project, entry), invocation, 'dev', env, member);
 }

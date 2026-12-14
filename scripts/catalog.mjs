@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { byCodeUnit } from './lifecycle-io.mjs';
 import { backendFieldIds } from './shared-creation-fields.mjs';
+import { dependencyPacks } from './pack-dependencies.mjs';
 
 export const phases = ['prepare', 'implement', 'verify', 'deliver'];
 const packName = /^(?:bifang-skills-for-)([a-z0-9]+(?:-[a-z0-9]+)*)$/u;
@@ -349,24 +350,29 @@ export function sourceReference(target, catalog) {
 }
 
 /** 能力包只提供数据和文件路径，读取地图时不执行包内代码。 */
-export function readCatalog(directory, packSources) {
+export function readCatalog(directory, packSources, { requestedPacks, verifySource } = {}) {
   const root = directory === undefined ? undefined : fs.realpathSync(directory);
   const { roles, builtInPacks, harnessRepository } = readBuiltInCatalog();
   const ownRepository = readRepository(harnessRepository, catalogFile);
   const managedIds = new Set(builtInPacks.map(pack => pack.id));
   const sources = builtInPacks.map(manifest => ({ id: manifest.id, packRoot: harnessRoot, file: catalogFile, manifest }));
-  const localIds = root ? fs.readdirSync(root, { withFileTypes: true })
+  const available = new Set(packSources?.map(source => source.id) ?? (root ? fs.readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory()).map(entry => packName.exec(entry.name)?.[1])
-    .filter(id => id && !managedIds.has(id)) : [];
-  for (const id of packSources?.map(source => source.id) ?? localIds) {
+    .filter(id => id && !managedIds.has(id)) : []));
+  function enqueue(id) {
+    if (!available.delete(id)) return;
+    const revision = packSources?.find(source => source.id === id);
+    if (revision) verifySource?.(revision);
     const packRoot = ordinaryPackPath(root, 'bifang-skills-for-' + id, id);
     const file = ordinaryPackPath(packRoot, 'pack.json', id);
-    sources.push({ id, packRoot, file, manifest: readJson(file) });
+    sources.push({ id, packRoot, file, manifest: readJson(file), revision });
   }
+  for (const id of requestedPacks ?? available) enqueue(id);
 
   const packs = [];
   const capabilities = new Map();
-  for (const { id, packRoot, file, manifest } of sources.sort((a, b) => byCodeUnit(a.id, b.id))) {
+  // 处理完一个包再追加实际依赖，未选端的清单、表单和脚本均不打开。
+  for (const { id, packRoot, file, manifest, revision } of sources) {
     assertFields(manifest, ['schemaVersion', 'id', 'title', 'repository', 'capabilities'], file);
     if (manifest.schemaVersion !== 1 || manifest.id !== id ||
         !Array.isArray(manifest.capabilities) || !manifest.capabilities.length) {
@@ -374,7 +380,6 @@ export function readCatalog(directory, packSources) {
     }
     assertTitle(manifest.title, `${file} title`);
     const repository = file === catalogFile ? ownRepository : readRepository(manifest.repository, file);
-    const revision = packSources?.find(source => source.id === id);
     if (revision && (revision.url !== repository?.url || revision.branch !== repository.branch)) {
       throw new Error(id + ' 的 pack.json 仓库声明与 Harness 登记不一致');
     }
@@ -462,12 +467,17 @@ export function readCatalog(directory, packSources) {
         omitFromDownstream, downstreamSkill, ...(creationForm ? { creationForm } : {}), ...(packageForm ? { packageForm } : {}),
         ...(repository ? { source: sourceLocation(repository, item.skill, revision?.commit) } : {}) });
       ids.push(item.id);
+      if (requestedPacks && file !== catalogFile) {
+        for (const pack of dependencyPacks(capabilities.get(item.id))) enqueue(pack);
+      }
     }
     packs.push({ id: manifest.id, title: manifest.title, root: packRoot, capabilities: ids,
       builtIn: file === catalogFile,
       ...(repository ? { repository } : {}), ...(revision ? { commit: revision.commit } : {}) });
   }
-  return { packs, capabilities, roles: readRoles(roles, ownRepository), packSources, repository: ownRepository };
+  packs.sort((a, b) => byCodeUnit(a.id, b.id));
+  return { packs, capabilities, roles: readRoles(roles, ownRepository),
+    packSources: packSources?.filter(source => packs.some(pack => pack.id === source.id)), repository: ownRepository };
 }
 
 function skillMetadata(capability, content) {

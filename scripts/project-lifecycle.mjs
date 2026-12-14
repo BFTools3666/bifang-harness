@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { assertIds, readJson } from './catalog.mjs';
-import { planSelection, qaVerifyId } from './selection.mjs';
+import { orderCapabilities, planSelection, qaVerifyId } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, readLayer } from './managed-layer.mjs';
 import { appendBlock, digest, hook, importCapabilityScript, jsonBytes, ordinaryPath, projectRoot, projectStatePath, relativeInside, sha256, skillResourceFor,
   writeTree } from './lifecycle-io.mjs';
@@ -386,7 +386,7 @@ export async function createProject(input) {
   }
 }
 
-export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
+export async function upgradeProject({ catalog, chosen, values, harnessRoot, installed }) {
   const root = projectRoot(values.root);
   assertDownstreamLocation(root, catalog, harnessRoot);
   const workspace = workspaceAt(root);
@@ -396,7 +396,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     return { status: 'needs-review', workflow: 'upgrade', action: 'upgrade', root, scan: scanProject(root), issues: [issue] };
   }
   const parent = parentWorkspace(root);
-  const current = readLayer(root);
+  const current = installed === undefined ? readLayer(root) : installed;
   if (!current && !values.adopt) {
     throw new Error('目标缺少受管清单。已有项目接入使用 upgrade --adopt 查看 Plan');
   }
@@ -407,21 +407,25 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
     if (!current) throw new Error('--deselect 仅适用于已接入受管层的项目升级');
     assertIds(deselected, '移除能力选择');
   }
-  const detectors = await loadProjectDetectors(catalog);
-  const scanAt = target => scanProject(target, detectors);
+  // 自更新也会传入完整目录。先按成员限定检测器，再导入 hook。
+  const automatic = !current && chosen === undefined;
+  const activeIds = automatic ? undefined : new Set([
+    ...(current?.active ?? []), ...orderCapabilities(catalog, chosen ?? []).map(step => step.id),
+  ]);
+  const detectors = await loadProjectDetectors(catalog, activeIds);
+  const scanAt = target => scanProject(target, detectors, activeIds);
   const requestPath = values['adoption-bindings'];
   if (current && requestPath !== undefined && !chosen?.length) {
     throw new Error('为已有受管项目设置 Rust 适配器映射时，请用 --select 指定要接入的能力');
   }
   const inspectAdoption = () => {
     const scan = scanAt(root);
-    return !current || chosen?.some(id => id === 'cli.adapter' || id === 'mcp.adapter') || requestPath !== undefined
+    return automatic || chosen?.some(id => id === 'cli.adapter' || id === 'mcp.adapter') || requestPath !== undefined
       ? inspectRustAdoption({ root, scan, detectors, selection: chosen, requestPath }) : { scan, issues: [] };
   };
   const adoption = inspectAdoption();
   const { scan, bindings: rustAdoptionBindings } = adoption;
   if (!current && !scan.existing) throw new Error('需要既有项目。空目录请通过 create 或 add 创建');
-  const automatic = !current && chosen === undefined;
   const issues = [...adoption.issues, ...adoptionScopeIssues(scan, automatic, catalog)];
   if (issues.length) {
     if (values.apply !== undefined) throw new Error(issues.join('\n'));
@@ -446,7 +450,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot }) {
   // Workflow-only adoptions have no adapter to pull in project defaults.
   if (!plan.steps.some(step => step.id === qaVerifyId)) plan = planSelection(catalog, [...plan.selected, qaVerifyId]);
   const rustQuality = 'rust.best-practices';
-  if (catalog.capabilities.has(rustQuality) && !removeSet.has(rustQuality) &&
+  if ((automatic || plan.steps.some(step => step.pack === 'rust')) && catalog.capabilities.has(rustQuality) && !removeSet.has(rustQuality) &&
       !plan.steps.some(step => step.id === rustQuality) && scan.projects.some(project => project.technologies.includes('Rust'))) {
     plan = planSelection(catalog, [...plan.selected, rustQuality]);
   }

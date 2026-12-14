@@ -127,25 +127,27 @@ async function inspectMemberBackend(workspaceRoot, project, catalogFor) {
   return { ...base, role: 'client', connected, baseUrls, sources, memberRoot, client, plan };
 }
 
-/** 汇总 Workspace 后端成员与各端已配置地址；端的文件布局由各自的 inspectBackend hook 读取。 */
-export async function inspectWorkspaceBackend(workspaceRoot, catalogFor, requiredProjectIds) {
+/** 追加成员时沿用 Workspace 共享配置。只有显式选中的存量成员才需要加载适配器。 */
+export async function inspectWorkspaceBackend(workspaceRoot, catalogFor, requiredProjectIds = []) {
   const workspace = workspaceAt(workspaceRoot);
-  return workspace && inspectBackendOf(workspace, catalogFor, requiredProjectIds);
+  if (!workspace) return null;
+  const info = await inspectBackendOf(workspace, catalogFor, requiredProjectIds);
+  if (!requiredProjectIds.length && info.member) {
+    const server = workspace.manifest.projects.find(project => project.id === info.member);
+    const root = ordinaryPath(workspaceRoot, server.directory);
+    const creation = readJsonIfExists(projectStatePath(root, 'creation.json'));
+    if (creation?.verified?.length === 1) info.adapterId = creation.verified[0].capability;
+  }
+  return info;
 }
 
 async function inspectBackendOf(workspace, catalogFor, requiredProjectIds) {
   const { manifest } = workspace;
-  let complete = true;
-  const members = (await Promise.all(manifest.projects.map(async project => {
-    try {
-      return await inspectMemberBackend(workspace.root, project, catalogFor);
-    } catch (error) {
-      if (!requiredProjectIds || requiredProjectIds.includes(project.id)) throw error;
-      // 未选成员的锁或 hook 不可用时，仍可读取 Workspace 显式配置和所选成员。
-      complete = false;
-      return null;
-    }
-  }))).filter(Boolean);
+  const projects = requiredProjectIds ? manifest.projects.filter(project => requiredProjectIds.includes(project.id)) : manifest.projects;
+  const complete = projects.length === manifest.projects.length;
+  // 局部查询沿用根清单，不能调用范围外的 hook 或将单个成员的覆盖值推断为全局设置。
+  const members = (await Promise.all(projects.map(project =>
+    inspectMemberBackend(workspace.root, project, catalogFor)))).filter(Boolean);
   const projectIds = new Set(manifest.projects.map(project => project.id));
   const recordedMember = manifest.backend?.member && projectIds.has(manifest.backend.member) ? manifest.backend.member : undefined;
   const member = recordedMember ?? members.find(item => item.role === 'server')?.id ?? null;
@@ -302,7 +304,9 @@ export async function syncWorkspaceBackend({ root, stage, url, projects, apply =
   const workspaceRoot = projectRoot(root);
   const workspace = workspaceAt(workspaceRoot);
   if (!workspace) throw new Error('--root 必须为 Harness Workspace 根');
-  const info = await inspectBackendOf(workspace, catalogFor);
+  const workspaceWide = !projects?.length;
+  if (!workspaceWide) resolveWorkspaceProjects(workspaceRoot, projects, workspace.manifest);
+  const info = await inspectBackendOf(workspace, catalogFor, workspaceWide ? undefined : projects);
   if (stage === undefined && url === undefined) {
     if (apply) throw new Error('配置服务地址需要 --stage <dev|test|beta|release> 与 --url <地址>');
     return {
@@ -321,9 +325,6 @@ export async function syncWorkspaceBackend({ root, stage, url, projects, apply =
     throw new Error('--stage 请选择 ' + serviceStages.join('、'));
   }
   const normalizedUrl = parseServiceUrl(url, stageOptionKeys[stage], requiresHttps(stage));
-  const workspaceWide = !projects?.length;
-  const selectedIds = workspaceWide ? null
-    : new Set(resolveWorkspaceProjects(workspaceRoot, projects, workspace.manifest).map(item => item.id));
 
   const edits = [];
   const skippedMembers = [];
@@ -339,7 +340,7 @@ export async function syncWorkspaceBackend({ root, stage, url, projects, apply =
 
   const targetMembers = workspaceWide
     ? info._detailedMembers.filter(item => item.role === 'client')
-    : info._detailedMembers.filter(item => selectedIds.has(item.id));
+    : info._detailedMembers;
 
   for (const member of targetMembers) {
     if (member.role === 'server') throw new Error(member.id + ' 是服务端成员，无需同步客户端服务地址');

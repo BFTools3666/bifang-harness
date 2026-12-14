@@ -62,7 +62,7 @@ node scripts/harness.mjs self-update [--packs-dir .. | --cache-dir <缓存目录
    - 将偏离最新 Skills 规范的文件重构至规范位置。
    - 同步更新 `package.json`、`workspace.json`、`stages.json`、Cargo/前端依赖清单、测试与文档中的路径引用，消除失效引用（`brokenReferences`）。测试路由中的 `node --test` 文件通配符按路由的工作目录核对实际匹配结果。零个匹配文件或缺失的显式文件仍会阻断复检。
 4. **运行项目校验与受影响测试**：
-   - 对每个受影响成员运行 `node scripts/harness.mjs verify --root <Workspace> --project <ID>` 及直接受影响的单元测试（含 Rust/前端/Go 测试），确认重构后行为无回归。
+   - 对每个受影响成员运行 `node scripts/harness.mjs verify --root <Workspace> --project <ID>` 及直接受影响的单元测试（按成员实际技术栈执行），确认重构后行为无回归。
 
 ## 5. 由新版升级 Skill 执行二次复检（升级完成门禁）
 

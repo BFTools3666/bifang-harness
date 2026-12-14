@@ -1,5 +1,6 @@
 import { assertIds } from './catalog.mjs';
-import { orderCapabilities, planSelection, projectDefaultsFor } from './selection.mjs';
+import { orderCapabilities, planSelection } from './selection.mjs';
+import { projectDefaults } from './pack-dependencies.mjs';
 
 export function planWorkspaceMembers(catalog, chosen = []) {
   assertIds(chosen, '能力选择');
@@ -31,7 +32,7 @@ export function planWorkspaceMembers(catalog, chosen = []) {
   }
 
   const sharedPacks = new Set(catalog.packs.filter(pack => pack.builtIn).map(pack => pack.id));
-  for (const step of orderCapabilities(catalog, projectDefaultsFor(catalog))) sharedPacks.add(step.pack);
+  for (const step of orderCapabilities(catalog, projectDefaults)) sharedPacks.add(step.pack);
   const assigned = new Set();
   const members = [...adapters.values()].map(adapter => {
     const relevantPacks = new Set(choices.filter(({ capability }) => capability.pack === adapter.pack)

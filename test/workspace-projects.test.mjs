@@ -909,17 +909,19 @@ test('root development scripts dispatch to the registered member directory and p
   harness('create', '--empty-workspace', '--root', root, '--apply');
   harness('add', ...member('api', '业务接口', '提供管理业务 API', 'go-server.adapter', ['server']), '--apply');
   harness('add', ...member('desktop', 'NSH 桌面', '用于管理业务', 'nsh.desktop', ['macos']), '--apply');
+  harness('add', ...member('portal', '网页', '网页入口', 'react-web.adapter', ['web']), '--apply');
   const tools = path.join(scratch, 'bin');
   fs.mkdirSync(tools);
   for (const tool of ['go', 'pnpm']) {
     fs.writeFileSync(path.join(tools, tool), '#!/usr/bin/env node\n' +
       'console.log(JSON.stringify({args:process.argv.slice(2), cwd:process.cwd(), rust:process.env.RUST_BACKTRACE, ' +
-      'stage:process.env.BIFANG_STAGE, app:process.env.APP_ENV}));\n' +
+      'go:process.env.GOTRACEBACK, stage:process.env.BIFANG_STAGE, app:process.env.APP_ENV}));\n' +
       'process.exitCode=Number(process.env.BIFANG_TEST_EXIT ?? 0);\n', { mode: 0o755 });
   }
   const runner = path.join(root, '.harness/run-workspace.mjs');
   const launch = (args, override = {}) => spawnSync(process.execPath, [runner, ...args], { cwd: root, encoding: 'utf8',
-    env: { ...process.env, PATH: tools + path.delimiter + process.env.PATH, ...override } });
+    env: { ...process.env, PATH: tools + path.delimiter + process.env.PATH,
+      RUST_BACKTRACE: undefined, GOTRACEBACK: undefined, APP_ENV: undefined, ...override } });
   const listing = launch(['list']);
   assert.equal(listing.status, 0, listing.stderr);
   assert.match(listing.stdout, /api_server\/[\s\S]+提供管理业务 API[\s\S]+Go \/ Gin[\s\S]+desktop_nsh\//u);
@@ -931,6 +933,15 @@ test('root development scripts dispatch to the registered member directory and p
   assert.equal(JSON.parse(api.stdout).cwd, path.join(root, 'api_server'));
   assert.equal(JSON.parse(api.stdout).stage, 'dev');
   assert.equal(JSON.parse(api.stdout).app, 'dev');
+  const apiDebug = JSON.parse(launch(['debug', 'api_server']).stdout);
+  assert.equal(apiDebug.go, 'all');
+  assert.equal(apiDebug.rust, undefined);
+  assert.equal(JSON.parse(launch(['debug', 'api_server'], { GOTRACEBACK: 'system' }).stdout).go, 'system');
+  const web = JSON.parse(launch(['debug', 'portal_web']).stdout);
+  assert.equal(web.go, undefined);
+  assert.equal(web.rust, undefined);
+  assert.equal(web.app, undefined);
+  assert.equal(JSON.parse(launch(['debug', 'desktop_nsh']).stdout).rust, '1');
   const desktop = launch(['debug', 'desktop_nsh'], { RUST_BACKTRACE: 'full', APP_ENV: 'fixture' });
   assert.equal(desktop.status, 0, desktop.stderr);
   assert.deepEqual(JSON.parse(desktop.stdout), {

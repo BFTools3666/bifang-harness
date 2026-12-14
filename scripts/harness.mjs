@@ -192,7 +192,7 @@ function managedSelectionRoot(file) {
 }
 
 function installedLayer(command, values) {
-  if (['create', 'add', 'upgrade'].includes(command)) return undefined;
+  if (['create', 'add'].includes(command)) return undefined;
   if (values.root !== undefined) return readLayer(projectRoot(values.root));
   const project = managedSelectionRoot(values.selection);
   return project && readLayer(project);
@@ -220,19 +220,36 @@ function standaloneCatalog(command, values, chosen, stage) {
 
 const openedCatalogs = new Map();
 
+function requestedPackIds(command, values, installed, chosen) {
+  if (command === 'upgrade') {
+    // 升级读取新版能力包，但仅检查原有和本次新增的技术栈。自动接入尚无选择。
+    if (!installed && !chosen?.length) return undefined;
+    chosen = [...(installed?.selection.selected ?? []), ...(chosen ?? []), 'git.release', qaVerifyId];
+  }
+  if (!chosen && !installed) {
+    if (command === 'discover' && values.pack) return [values.pack];
+    if (!['plan', 'load', 'select'].includes(command)) return undefined;
+  }
+  const role = values.role && readCatalog().roles.get(values.role);
+  const ids = [...(chosen ?? installed?.selection.selected ?? []), ...(role?.capabilities ?? [])];
+  return [...new Set(ids.map(id => id.split('.')[0]))].sort();
+}
+
 /** 同一进程内按能力包来源复用已校验的 catalog，多成员命令不再重复检出校验。 */
 function commandCatalog(command, values, installed, chosen, stage) {
   const localPacks = values['packs-dir'];
+  const requested = requestedPackIds(command, values, installed, chosen);
   if (localPacks !== undefined) {
-    const key = 'dir:' + path.resolve(localPacks);
-    if (!openedCatalogs.has(key)) openedCatalogs.set(key, readCatalog(localPacks));
+    const key = JSON.stringify(['dir', path.resolve(localPacks), requested]);
+    if (!openedCatalogs.has(key)) openedCatalogs.set(key, readCatalog(localPacks, undefined, { requestedPacks: requested }));
     return openedCatalogs.get(key);
   }
   const standalone = standaloneCatalog(command, values, chosen, stage);
   if (standalone) return standalone;
   const cache = packCache(values['cache-dir']);
-  const key = 'cache:' + cache + ':' + JSON.stringify(installed?.packSources ?? null);
-  if (!openedCatalogs.has(key)) openedCatalogs.set(key, openPackCatalog(cache, readPackRegistry(), installed?.packSources));
+  const pins = command === 'upgrade' ? undefined : installed?.packSources;
+  const key = JSON.stringify(['cache', cache, pins, requested]);
+  if (!openedCatalogs.has(key)) openedCatalogs.set(key, openPackCatalog(cache, readPackRegistry(), pins, requested));
   return openedCatalogs.get(key);
 }
 
@@ -248,7 +265,7 @@ function currentCargoGate(values) {
     if (file !== undefined) return file || undefined;
     // The host gate may use the current Rust pack while the release keeps its tagged capability pins.
     const catalog = values['packs-dir'] !== undefined
-      ? commandCatalog('test', values)
+      ? commandCatalog('test', values, undefined, ['rust.core'])
       : openCurrentRustCatalog(packCache(values['cache-dir']), readPackRegistry());
     const rust = catalog?.capabilities.get('rust.core');
     file = rust ? path.join(path.dirname(rust.skill), cargoBuildResource) : null;
@@ -302,7 +319,7 @@ async function run([command, ...args]) {
     const member = values.project === undefined ? directory : resolveWorkspaceProjects(directory, [values.project])[0].root;
     const installed = readLayer(member);
     if (values.project !== undefined && !installed) throw new Error('成员缺少受管层：' + values.project);
-    const catalog = installed || values['packs-dir'] !== undefined ? commandCatalog(command, values, installed)
+    const catalog = installed || values['packs-dir'] !== undefined ? commandCatalog(command, values, installed, [qaVerifyId])
       : openCurrentQaCatalog(packCache(values['cache-dir']), readPackRegistry());
     const qa = await loadQaComponent([catalog?.capabilities.get(qaVerifyId)], command === 'migration' ? 'database-migration' : command);
     const inspect = command === 'migration' ? qa.inspectDatabaseMigration : qa.inspectAppUpdate;
@@ -340,7 +357,7 @@ async function run([command, ...args]) {
   }
   if (command === 'branch' && stage === 'sync') {
     const root = developmentGitRoot(values);
-    const catalog = values['packs-dir'] !== undefined ? commandCatalog(command, values)
+    const catalog = values['packs-dir'] !== undefined ? commandCatalog(command, values, undefined, ['git.release'])
       : openCurrentGitCatalog(packCache(values['cache-dir']), readPackRegistry());
     return json(await syncDevelopmentBranch({ root, catalog, remote: values.remote, base: values.base }));
   }
@@ -485,7 +502,8 @@ async function runSingle(command, values, stage, backend) {
   if (['plan', 'load'].includes(command) && values.root !== undefined && !installed && !values.selection && !values.select) {
     throw new Error('该项目缺少受管选择，请指定 --selection 或 --select');
   }
-  const chosen = values.selection !== undefined ? readSelection(values.selection) : values.select ?? installed?.selection.selected;
+  const chosen = values.selection !== undefined ? readSelection(values.selection)
+    : values.select ?? (command === 'upgrade' ? undefined : installed?.selection.selected);
   const phase = command === 'form' ? resolveFormPhase(stage, values, chosen) : undefined;
   if (phase === 'base') {
     return json(await describeForm(stage, { selected: [], steps: [] }, { phase, members }));

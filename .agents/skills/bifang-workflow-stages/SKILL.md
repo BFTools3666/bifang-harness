@@ -23,8 +23,8 @@ Harness 调度阶段命令并传入成员状态目录和宿主环境。测试人
 
 数据库迁移使用 `migration check` 分开记录只读目标核对、备份、隔离演练、生产执行授权和切换证据。 [数据库迁移 SOP](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#数据库迁移) · [检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/database-migration-check.md)
 
-凡受管阶段命令需要编译 Rust，先通过 `rust.core` 的共用 Cargo 配置门禁：严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置及所有宿主配置选项，按脚本指定的 Cargo 清单和执行目录核对共享输出路径，禁止任何辅助脚本、项目 `.cargo/config(.toml)`、环境变量或命令行 `--target-dir` 私自修改构建目录。需要隔离源码或产物暂存目录时，启动编译子进程前先完整继承宿主配置。宿主全局配置缺失或解析结果冲突时立即停止。
+受管阶段按已选技术栈的构建指南核对工具链、全局配置和输出目录。隔离源码或暂存制品时也须继承宿主配置，缺少必需配置或解析结果冲突时停止。
 
-同一 Workspace 接入同一服务端时，各阶段（`dev`、`test`、`beta`、`release`）服务地址只需配置一次。NSH、Tauri、Web、Extension 等各端及后续新增成员默认沿用已有配置。首次配置或更换阶段地址时，在工作分支用 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 统一写入 `workspace.json` 并同步到所有已接入端（仅需单独覆盖某个成员时加 `--project <ID>`），再通过 PR 合入主分支。
+同一 Workspace 接入同一服务端时，各阶段（`dev`、`test`、`beta`、`release`）服务地址只需配置一次。已接入的各端及后续新增成员默认沿用已有配置。首次配置或更换阶段地址时，在工作分支用 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 统一写入 `workspace.json` 并同步到所有已接入端（仅需单独覆盖某个成员时加 `--project <ID>`），再通过 PR 合入主分支。
 
 [阶段与门禁配置](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)

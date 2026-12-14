@@ -4,7 +4,7 @@
 
 当前 Agent 默认依次承担相应职责，交接时沿用目标项目和已确认的范围、资料及证据。接手进行中的任务时，从最后一个有证据的阶段继续。
 
-Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、通用表单、工程记录、Logo 和跨平台设计，通过能力地图调用独立能力包。共用 Git 包负责仓库操作，共用版本包负责按合并历史计算版本和校验镜像，共用 QA 包负责测试执行与证据核验，Harness 编排对应的命令与门禁。通用问法由 Harness 按成员合成，后端等配置按成员分别确认。各端提供可用能力、平台限制、宿主接线、验证、版本读取及原生打包命令。Harness 统一运行构建、收集制品和生成清单。Rust 与 React 共用包提供跨宿主实现标准。Harness 源码维护和下游项目按各自入口确定验证范围。 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)
+Harness 是下游 Monorepo 的主入口。它维护角色、交接、门禁、通用表单、工程记录、Logo 和跨平台设计，通过能力地图调用独立能力包。共用 Git 包负责仓库操作，共用版本包负责按合并历史计算版本和校验镜像，共用 QA 包负责测试执行与证据核验，Harness 编排对应的命令与门禁。通用问法由 Harness 按成员合成，后端等配置按成员分别确认。各端提供可用能力、平台限制、宿主接线、验证、版本读取及原生打包命令。Harness 统一运行构建、收集制品和生成清单。按所选技术栈加载对应的共用实现标准。Harness 源码维护和下游项目按各自入口确定验证范围。 [阶段与门禁](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#阶段与门禁)
 
 | 角色 | 工作 | 交接内容 |
 | --- | --- | --- |
@@ -47,7 +47,7 @@ Agent 逐项将本轮业务事实与返回的 `taskGuides` 对照，结合项目
 ## 项目创建
 
 1. 产品经理按 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) 启动 `form create --workspace-members`（新建 Workspace）或 `form add --workspace-members`（追加已有 Workspace），按单问制先确认展示名（名称尚未确认时问「您要创建的项目名称叫什么？」）、外部不含中文的保存位置、负责人及 `--phase capabilities` 多选开发能力；仅用户明确要求空 Workspace 时走 `form workspace` 与 `create --empty-workspace`（初始化空根 Git 仓库，首个提交在追加成员并 `finalize` 后建立，跳过 Logo）。
-2. 对所选能力包去重后执行 `packs sync --pack <包 ID>`（会自动带入内置的 `git`、`qa`、`version`、`release` 远端包；本地联调可用 `--packs-dir <共同父目录>`）。按成员 `load` Skill 并读取 `--workspace-members --phase details` 补齐各端目标、平台与适配参数。互斥约束按单个成员检查，同一 Workspace 可同时创建 Tauri 和 NSH。服务端地址按 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) 的 Workspace 共用规则配置。Git、测试验收、版本管理与发布流程均为默认项，初始化表单不再询问。
+2. 对所选能力包去重后执行 `packs sync --pack <包 ID>`（会自动带入内置的 `git`、`qa`、`version`、`release` 远端包；本地联调可用 `--packs-dir <共同父目录>`）。按成员 `load` Skill 并读取 `--workspace-members --phase details` 补齐各端目标、平台与适配参数。互斥约束按单个成员检查，同一 Workspace 可分别创建不同宿主。服务端地址按 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) 的 Workspace 共用规则配置。Git、测试验收、版本管理与发布流程均为默认项，初始化表单不再询问。
 3. 设计人员通过 `--phase logo` 与 `ui.identity` 同轮展示三张正方形 PNG 候选供用户选定或重做；图像生成不可用或用户未选定时停在 Logo 阶段。
 4. 项目经理通过 `--phase review` 生成创建请求，运行 `create --workspace-members` 或 `add --workspace-members` 预览校验（全量适配器在预览期校验选项、URL 与平台），以「创建项目」向用户展示完整汇总、Workspace 路径与各成员实际路径；获用户明确确认后，将返回的绝对路径作为 `--root` 加 `--apply` 执行创建，并核对根层成员目录、入口、Logo 摘要与 `workspace.json` 登记。
 5. 开发人员接手已创建的成员（业务核心与业务测试放在根 `framework/`），在 `dev` 阶段用 `verify` 校验接线，再通过 `finalize --root <Workspace> --project <ID>` 提交初始化基线；已有测试或宿主证据可通过 `verify --snapshot` 绑定源码后附上，`dev` 阶段允许延后单测与宿主验收。
@@ -60,7 +60,7 @@ Agent 逐项将本轮业务事实与返回的 `taskGuides` 对照，结合项目
 
 接入、升级和自更新时，Plan 一并列出所选成员的 Agent 规则迁移。保留根文件已有内容，按适用路径合入成员规则。相同内容合写并保留全部适用路径，规则内的相对路径仍按原目录理解。根规则写入并核对后，清理成员中已迁移的文件及其大小写变体。失败时随升级回退。
 
-当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update` 检查上游 Harness 与 Skills 能力包。凭预览摘要加 `--apply <sha256>` 安全快进，同步能力包并更新指定项目的受管层和 Workspace 运行脚本。处理结构问题、Rust 构建目录覆盖和失效引用后，运行 `self-update --recheck` 确认升级完成。预览与复检列出的 Python 用法只告警并给出清理建议。测试路由中的 `node --test` 文件通配符按工作目录核对匹配文件。[更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)
+当用户说「更新Harness」（兼容「更新 Harness」「检查更新」）时，使用 `self-update` 检查上游 Harness 与 Skills 能力包。凭预览摘要加 `--apply <sha256>` 安全快进，同步能力包并更新指定项目的受管层和 Workspace 运行脚本。处理结构问题、构建目录覆盖和失效引用后，运行 `self-update --recheck` 确认升级完成。预览与复检列出的 Python 用法只告警并给出清理建议。测试路由中的 `node --test` 文件通配符按工作目录核对匹配文件。[更新 Harness Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-self-update/SKILL.md)
 
 项目经理核对扫描证据、迁移路径、Git 状态、能力增删、业务库拆分与文件变更，把 Markdown/JSON Plan 提交给用户确认，收到确认后按摘要执行 `--apply`。开发人员从 `verification` 核对清单、Skill 与打包表单入口、适配器接线和共享库引用；首次通过 `upgrade --adopt` 接入的成员在核对完成后由开发人员执行 `finalize` 建立或纳入基线。校验失败时 Harness 回退本次目录和文件改动，项目经理按失败项安排修正。步骤见 [按需安装与升级](https://github.com/BFTools3666/bifang-harness/blob/main/README.md#按需安装与升级)。
 
@@ -96,7 +96,7 @@ Agent 逐项将本轮业务事实与返回的 `taskGuides` 对照，结合项目
 ## 应用更新与整包升级
 
 1. **规划**。以项目现有更新协议、制品入口及已发布宿主为基线，按成员确定变更范围。宿主原生代码、运行时、权限、安装过程或协议能力变化时核对整包交付需求。分别列出普通升级、强制升级与 OTA 的适用条件、计划制品和旧用户路径。通过 `load --task` 加载对应宿主及服务 Skill，执行、验证和平台判断使用各端入口。
-2. **实现与构建**。分别记录安装包签名、公证、构建回执与 OTA 信任策略。签名默认不作为门禁：管理端、服务端和客户端处理整包时，单独缺少平台安装包签名（如 Windows Authenticode、macOS 签名与公证）或构建回执，仍可上传、接收、暂存、发布和下载，并如实记录签名状态。仅当项目规则或所选分发平台明确要求时，才把对应签名列为强制条件。框架自带的更新验签（如 Tauri Updater 的 `.sig`、NSH OTA 包和清单签名）属于协议本身，继续生效。检查适用的权限、格式、平台、版本、大小、实际摘要和审计，有回执时核对其对应的制品。处理带签名但验签失败的制品，执行适用的信任规则。实际安装、商店分发和 OTA 激活按宿主与分发平台要求核对。服务端所需的公开验证材料与服务二进制一起构建归档和部署，按公开指纹核对包发行证书、客户端信任锚与服务端使用的签名身份。核对签名权限，运行服务只接入其必要的密钥，其余签名材料按既有规则保管。报告引用证据编号、公开指纹和摘要。
+2. **实现与构建**。分别记录安装包签名、公证、构建回执与 OTA 信任策略。签名默认不作为门禁：管理端、服务端和客户端处理整包时，单独缺少平台安装包签名（如 Windows Authenticode、macOS 签名与公证）或构建回执，仍可上传、接收、暂存、发布和下载，并如实记录签名状态。仅当项目规则或所选分发平台明确要求时，才把对应签名列为强制条件。框架自带的更新验签（如更新包和清单签名）属于协议本身，继续生效。检查适用的权限、格式、平台、版本、大小、实际摘要和审计，有回执时核对其对应的制品。处理带签名但验签失败的制品，执行适用的信任规则。实际安装、商店分发和 OTA 激活按宿主与分发平台要求核对。服务端所需的公开验证材料与服务二进制一起构建归档和部署，按公开指纹核对包发行证书、客户端信任锚与服务端使用的签名身份。核对签名权限，运行服务只接入其必要的密钥，其余签名材料按既有规则保管。报告引用证据编号、公开指纹和摘要。
 3. **兼容和部署验证**。用实际已发布客户端及其更新请求检查渠道、平台、架构、宿主版本、运行时、构建号与最低支持版本。新增能力用向后兼容的声明。旧宿主不支持整包时，从该客户端响应同时排除整包与其对应的强更门槛，保留适用的 OTA。必须经整包过渡时列出旧客户端能访问的升级路径。核对实际运行二进制、配置来源、服务身份、网关路由、持久存储、写权限、空间、HTTPS 源、文件和请求体上限及 multipart 开销。错误调查从用户实际请求的请求 ID、HTTP 状态及对应实例日志定位失败阶段，分开记录无更新、配置失败、校验失败及服务故障。
 4. **验收**。测试人员按 `qa.verify` 和各端指南在隔离范围实测，按 [门禁与证据](#门禁与证据) 分报下发、暂存和激活。正式用户可见发布须有覆盖本次环境、渠道、制品及分发范围的授权。以 `app-update check` 复核交接记录；实际操作使用项目入口。 [更新检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/app-update-check.md)
 

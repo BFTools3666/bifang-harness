@@ -123,6 +123,10 @@ node scripts/harness.mjs load --select tauri.single-instance --select tauri.deep
 
 `map` 展示可选项和依赖。`plan` 输出执行步骤，`load` 还返回正文和可从当前检出读取的 `resources`。JSON 输出的 `source.url` 是源文件链接，`skill` 和 `resources[].file` 是本机使用路径。
 
+确定技术栈后，按成员读取所选包、依赖和共用能力。即使使用全量缓存或 `--packs-dir`，其他端的表单、Skill 和检测器也不会随成员加载。`--focus` 同时收窄任务指南的检索范围，同一端的专项指南仍可按任务命中。验收按已登记的适配器生成检查项，其他端的线索只供核实。
+
+选型前的开发能力表单、无成员范围的全局检索、全量校验和未指定能力的首次接入仍可查看可用技术栈。已接入项目的升级只检查原有及本次明确增加的技术栈。
+
 创建或升级下游项目时，Skill 和参考资料中指向本次随附文件或目录的仓库链接使用受管层内的相对路径。未装入该项目的资料保留上游链接。能力地图仍提供对应版本的 Git 来源。
 
 将选择交给项目时，可先用 `select` 输出 JSON 供审阅，确认后用 `--out` 写入外部选择文件（目录需已存在），供 `create`、`add` 或 `upgrade --selection` 消费。成员状态目录中已安装的 `bifang/capabilities.json` 属于受管只读清单并受完整性校验保护，**请勿直接手工编辑**；调整已受管项目的能力请使用 `upgrade --select` 或 `upgrade --deselect`。

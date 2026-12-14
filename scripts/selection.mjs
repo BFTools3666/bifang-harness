@@ -1,13 +1,8 @@
 import { assertFields, assertIds, phases, readJson } from './catalog.mjs';
+import { projectDefaults, qaVerifyId } from './pack-dependencies.mjs';
+export { qaVerifyId, releaseWorkflowId } from './pack-dependencies.mjs';
 
 const phaseOrder = new Map(phases.map((phase, index) => [phase, index]));
-export const releaseWorkflowId = 'release.workflow';
-export const qaVerifyId = 'qa.verify';
-const projectDefaultCapabilities = ['git.release', 'ui.identity', 'version.project', releaseWorkflowId, qaVerifyId];
-
-export function projectDefaultsFor() {
-  return projectDefaultCapabilities;
-}
 
 export function readSelection(file) {
   const value = readJson(file);
@@ -61,7 +56,7 @@ function activate(catalog, roots, selected, includeProjectDefaults = false) {
   for (const id of active) {
     const item = getCapability(catalog, id);
     if (includeProjectDefaults && item.projectEntry) {
-      for (const dependency of projectDefaultsFor(catalog)) {
+      for (const dependency of projectDefaults) {
         getCapability(catalog, dependency, id);
         active.add(dependency);
       }
