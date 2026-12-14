@@ -1,3 +1,7 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readCatalog, readPackRegistry } from '../scripts/catalog.mjs';
@@ -10,6 +14,24 @@ const directory = process.env.BIFANG_TEST_PACKS_DIR;
 export function engineArgs(args) {
   if (!directory || args.includes('--packs-dir') || args.includes('--cache-dir')) return args;
   return [...args, '--packs-dir', path.resolve(directory)];
+}
+
+/** 用例结束后自动删除的临时目录。 */
+export function temporaryDirectory(t, prefix = 'bifang-test-') {
+  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), prefix));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  return root;
+}
+
+export function runHarness(args, cwd) {
+  return spawnSync(process.execPath, [engineFile, ...engineArgs(args)], { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+}
+
+/** 运行 Harness 并要求成功，返回解析后的 JSON 输出。 */
+export function harnessJson(...args) {
+  const result = runHarness(args);
+  assert.equal(result.status, 0, result.stderr);
+  return JSON.parse(result.stdout);
 }
 
 // 每次返回新实例：部分用例会改写 catalog（例如注入失败的 hook）。

@@ -157,7 +157,19 @@ export async function importCapabilityScript(steps, id, relative, missing) {
   return import(skillResourceFor(step, { steps })(id, relative).href);
 }
 
-const rustAdoptionAdapters = ['cli.adapter', 'mcp.adapter'];
+const capabilityId = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/u;
+
+/** 能力自身声明 cargoBinary 时即为可按 Cargo 二进制接入的适配器；声明 cargoBinaryOf 的能力复用该适配器的映射。 */
+export function cargoBinaryAdapter(step, steps = []) {
+  if (step?.cargoBinary) return step;
+  return step?.cargoBinaryOf ? steps.find(item => item.id === step.cargoBinaryOf && item.cargoBinary) : undefined;
+}
+
+/** 依赖是否满足适配器声明的 Cargo features。 */
+export function cargoBinaryFeaturesMet(member, declaration) {
+  return member.dependencies.some(dependency => dependency.name === declaration.dependency && dependency.kind === null &&
+    (declaration.features ?? []).every(feature => dependency.features.includes(feature)));
+}
 const rustAdoptionPlatforms = ['macos', 'windows', 'linux'];
 const cargoName = /^[A-Za-z0-9_-]+$/u;
 
@@ -167,7 +179,7 @@ export function validateRustAdapterBindings(document) {
   if (!object(document) || document.schemaVersion !== 1 || !object(document.adapters) ||
       Object.keys(document).some(key => !['schemaVersion', 'adapters'].includes(key))) throw invalid();
   for (const [id, entry] of Object.entries(document.adapters)) {
-    if (!rustAdoptionAdapters.includes(id) || !object(entry) ||
+    if (!capabilityId.test(id) || !object(entry) ||
         Object.keys(entry).some(key => !['manifestPath', 'package', 'binary', 'targetPlatforms'].includes(key)) ||
         typeof entry.manifestPath !== 'string' || !validCargoManifestPath(entry.manifestPath) ||
         typeof entry.package !== 'string' || !cargoName.test(entry.package) ||
@@ -214,14 +226,10 @@ export function rustBinarySource(root, target) {
   return fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ? file : undefined;
 }
 
-export function hasRustStdioDependency(member) {
-  return member.dependencies.some(dependency => dependency.name === 'rmcp' && dependency.kind === null &&
-    dependency.features.includes('transport-io'));
-}
-
-export function resolveRustAdapterBinding(root, capability, previewBindings) {
-  const adapter = capability === 'cli.package' ? 'cli.adapter' : capability === 'mcp.package' ? 'mcp.adapter' : capability;
-  if (!rustAdoptionAdapters.includes(adapter)) return undefined;
+export function resolveRustAdapterBinding(root, step, steps, previewBindings) {
+  const adapterStep = cargoBinaryAdapter(step, steps);
+  if (!adapterStep) return undefined;
+  const adapter = adapterStep.id;
   const selected = (previewBindings ?? readRustAdapterBindings(root))?.adapters[adapter];
   if (!selected) return undefined;
   const { manifestPath, binary, targetPlatforms } = selected;
@@ -233,8 +241,9 @@ export function resolveRustAdapterBinding(root, capability, previewBindings) {
   if (!target || !rustBinarySource(root, target) || target['required-features']?.length) {
     throw new Error('Rust 适配器映射不再对应可直接构建的项目内二进制：' + adapter + ' ' + binary);
   }
-  if (adapter === 'mcp.adapter' && !hasRustStdioDependency(member)) {
-    throw new Error('MCP 二进制的 rmcp 依赖必须声明 transport-io：' + manifestPath);
+  const declaration = adapterStep.cargoBinary;
+  if (declaration.features?.length && !cargoBinaryFeaturesMet(member, declaration)) {
+    throw new Error(adapter + ' 二进制的 ' + declaration.dependency + ' 依赖必须声明 ' + declaration.features.join('、') + '：' + manifestPath);
   }
   return { manifestPath, binary, member, data, workspaceRoot: data.workspace_root, targetPlatforms };
 }
@@ -245,7 +254,7 @@ export async function hook(step, action) {
   return context => {
     const { rustAdoptionBindings, ...input } = context;
     const rustAdapterBinding = context.root && ['check', 'version', 'renderVersion', 'ship', 'build'].includes(action)
-      ? resolveRustAdapterBinding(context.root, step.id, rustAdoptionBindings) : undefined;
+      ? resolveRustAdapterBinding(context.root, step, context.plan?.steps, rustAdoptionBindings) : undefined;
     return module[action]({ ...input, ...(rustAdapterBinding ? { rustAdapterBinding } : {}), skillResource: skillResourceFor(step, context.plan) });
   };
 }

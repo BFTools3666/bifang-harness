@@ -762,7 +762,7 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.ok(harness('load', '--root', web, '--focus', 'react-web.list-view').steps.some(item => item.id === 'react-web.list-view'));
   assert.deepEqual(fs.readFileSync(inventory), workspaceBefore);
   assert.deepEqual(manifest().projects.find(item => item.id === 'ledger_tauri').development, [
-    { id: 'tauri', cwd: 'ledger_tauri_gui', command: 'pnpm', args: ['run', 'tauri', 'dev'] },
+    { id: 'tauri', cwd: 'ledger_tauri_gui', command: 'pnpm', args: ['run', 'tauri', 'dev'], env: {}, debugEnv: { RUST_BACKTRACE: '1' } },
   ]);
   // Rust 成员并入 Workspace 根唯一的 Cargo 工作区，成员只用 `.workspace = true` 引用根登记。
   for (const id of ['ops_nsh', 'ledger_tauri']) assert.ok(!fs.existsSync(path.join(root, id, 'Cargo.toml')));
@@ -910,6 +910,24 @@ test('root development scripts dispatch to the registered member directory and p
   harness('add', ...member('api', '业务接口', '提供管理业务 API', 'go-server.adapter', ['server']), '--apply');
   harness('add', ...member('desktop', 'NSH 桌面', '用于管理业务', 'nsh.desktop', ['macos']), '--apply');
   harness('add', ...member('portal', '网页', '网页入口', 'react-web.adapter', ['web']), '--apply');
+  // 旧版登记的入口没有环境变量声明，升级该成员时按能力包声明补上。
+  const workspaceFile = path.join(root, 'workspace.json');
+  const registered = JSON.parse(fs.readFileSync(workspaceFile, 'utf8'));
+  const apiEntry = () => registered.projects.find(project => project.id === 'api_server').development[0];
+  assert.deepEqual([apiEntry().env, apiEntry().debugEnv], [{ APP_ENV: 'dev' }, { GOTRACEBACK: 'all' }]);
+  delete apiEntry().env;
+  delete apiEntry().debugEnv;
+  const portalEntry = registered.projects.find(project => project.id === 'portal_web').development[0];
+  assert.deepEqual(portalEntry.env, {});
+  delete portalEntry.env;
+  fs.writeFileSync(workspaceFile, JSON.stringify(registered, null, 2) + '\n');
+  // 单独升级一个成员并刷新 runner 时，只列出仍由旧版登记的其他成员；已登记 env 的成员不算。
+  fs.appendFileSync(path.join(root, '.harness/run-workspace.mjs'), '// stale\n');
+  const legacy = harness('upgrade', '--root', root, '--project', 'api_server');
+  assert.deepEqual(legacy.migration.pendingDevelopmentEnv.members, ['portal_web']);
+  harness('upgrade', '--root', root, '--project', 'api_server', '--apply', legacy.sha256);
+  const upgradedApi = JSON.parse(fs.readFileSync(workspaceFile, 'utf8')).projects.find(project => project.id === 'api_server');
+  assert.deepEqual([upgradedApi.development[0].env, upgradedApi.development[0].debugEnv], [{ APP_ENV: 'dev' }, { GOTRACEBACK: 'all' }]);
   const tools = path.join(scratch, 'bin');
   fs.mkdirSync(tools);
   for (const tool of ['go', 'pnpm']) {

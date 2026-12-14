@@ -103,7 +103,7 @@ export async function planVersionEdits(root, plan, stage, currentVersion, expect
   const editJsonVersion = relative => renderJsonVersion(relative, { root, ordinaryPath, editText, currentVersion, expectedVersion });
   const bindings = [];
   for (const step of plan.steps.filter(item => item.hooks.version)) {
-    const binding = resolveRustAdapterBinding(root, step.id);
+    const binding = resolveRustAdapterBinding(root, step, plan.steps);
     if (binding) {
       bindings.push(binding);
       continue;

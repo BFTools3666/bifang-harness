@@ -2,14 +2,13 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/catalog.mjs';
 import { projectStatePath } from '../scripts/lifecycle-io.mjs';
 import { buildLayer } from '../scripts/managed-layer.mjs';
 import { planSelection } from '../scripts/selection.mjs';
-import { engineArgs, engineFile as engine, packRoot, resource, testCatalog } from './workspace.mjs';
+import { engineArgs, engineFile as engine, packRoot, resource, temporaryDirectory, testCatalog } from './workspace.mjs';
 import { requireShipTarget } from '../scripts/workflow-forms.mjs';
 import { acceptsWorkspaceBackend, describeAdapterCreationForm } from '../scripts/shared-creation-fields.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
@@ -23,11 +22,7 @@ const designerReferenceFiles = ['SKILL.md', 'LICENSE', 'README.md', 'package.jso
 const ponytailReference = 'references/ponytail';
 const ponytailSkills = ['ponytail', 'ponytail-review', 'ponytail-audit'];
 
-function temporary(t) {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bifang-harness-test-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
+const temporary = t => temporaryDirectory(t, 'bifang-harness-test-');
 
 function invoke(file, args, cwd) {
   if (file === engine) args = engineArgs(args);
@@ -465,9 +460,11 @@ test('roles load independently and can share the current capability plan', t => 
   const root = temporary(t);
   const selection = path.join(root, 'capabilities.json');
   const roles = harness('map', '--format', 'json', '--packs-dir', root).roles;
+  // 使用已同步缓存时，角色正文中的能力包链接固定到缓存提交。
+  const { packSources } = testCatalog();
   for (const entry of roles) {
     const loaded = harness('load', '--role', entry.id);
-    assert.equal(loaded.role.content, fs.readFileSync(entry.skill, 'utf8'));
+    assert.equal(loaded.role.content, pinSourceLinks(fs.readFileSync(entry.skill, 'utf8'), packSources));
     assert.deepEqual(loaded.selected, []);
     assert.deepEqual(ids(loaded), entry.capabilities ?? []);
   }

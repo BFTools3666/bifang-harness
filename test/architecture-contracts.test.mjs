@@ -1,34 +1,20 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
 import { findCargoTargetOverrides, findPythonUsage } from '../scripts/script-policy.mjs';
-import { engineArgs, engineFile as engine, testCatalog } from './workspace.mjs';
+import { engineFile as engine, harnessJson as harness, runHarness as run, temporaryDirectory, testCatalog } from './workspace.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
-function temporary(t) {
-  const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-arch-test-'));
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-  return root;
-}
+const temporary = t => temporaryDirectory(t, 'bifang-arch-test-');
 
 function runRaw(args, cwd) {
   return spawnSync(process.execPath, [engine, ...args], { cwd, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 });
 }
 
-function run(args, cwd) {
-  return runRaw(engineArgs(args), cwd);
-}
-
-function harness(...args) {
-  const result = run(args);
-  assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout);
-}
 
 test('pre-sync discover searches built-in and external pack summaries without synced cache', t => {
   const cache = path.join(temporary(t), 'cold-cache');

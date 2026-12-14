@@ -1,10 +1,21 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { readJson } from './catalog.mjs';
-import { byCodeUnit, hasRustStdioDependency, jsonBytes, readCargoPackageMetadata, readRustAdapterBindings, relativeInside,
+import { byCodeUnit, cargoBinaryFeaturesMet, jsonBytes, readCargoPackageMetadata, readRustAdapterBindings, relativeInside,
   resolveRustAdapterBinding, rustAdapterBindingsName, rustBinarySource, sha256, validateRustAdapterBindings } from './lifecycle-io.mjs';
 
-const adapters = ['cli.adapter', 'mcp.adapter'];
+const priorityOf = declaration => declaration.priority ?? 0;
+
+/** 按适配器声明的依赖、features 和源码特征判断二进制属于哪个适配器，优先级高者先匹配。 */
+function classifyBinary(declarations, member, dependencies, text) {
+  const matched = declarations.filter(({ declaration }) => {
+    if (!cargoBinaryFeaturesMet(member, declaration)) return false;
+    if (declaration.source === undefined) return true;
+    const required = !declaration.sourceRequiredWith || declaration.sourceRequiredWith.some(name => dependencies.has(name));
+    return !required || new RegExp(declaration.source, 'u').test(text);
+  });
+  return matched.sort((left, right) => priorityOf(right.declaration) - priorityOf(left.declaration))[0]?.step;
+}
 const platforms = ['macos', 'windows', 'linux'];
 const nativePlatform = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform];
 const manifestFor = directory => path.posix.join(directory, 'Cargo.toml');
@@ -14,7 +25,7 @@ export function rustAdapterBindingEdit(bindings) {
   return bindings && { path: '.harness/' + rustAdapterBindingsName, content: jsonBytes(bindings).toString('utf8') };
 }
 
-function cargoBinaries(root, projects) {
+function cargoBinaries(root, projects, declarations) {
   const manifests = projects.filter(project => project.technologies.includes('Rust') &&
     project.evidence.includes(manifestFor(project.directory))).map(project => manifestFor(project.directory));
   const visited = new Set();
@@ -35,8 +46,8 @@ function cargoBinaries(root, projects) {
       if (!manifests.includes(manifestPath) || visited.has(manifestPath)) continue;
       visited.add(manifestPath);
       const dependencies = new Map(member.dependencies.filter(dep => dep.kind === null).map(dep => [dep.name, dep]));
-      const rmcp = dependencies.get('rmcp');
-      const stdioFeature = hasRustStdioDependency(member);
+      const featuresMet = new Set(declarations.filter(({ declaration }) => cargoBinaryFeaturesMet(member, declaration))
+        .map(({ step }) => step.id));
       const declared = member.metadata?.['bifang-harness']?.['target-platforms'] ?? data.metadata?.['bifang-harness']?.['target-platforms'];
       const targetPlatforms = Array.isArray(declared) && declared.length && declared.every(platform => platforms.includes(platform))
         ? [...new Set(declared)] : nativePlatform ? [nativePlatform] : [];
@@ -46,10 +57,8 @@ function cargoBinaries(root, projects) {
         if (!file) continue;
         const source = fs.readFileSync(file);
         const text = source.toString('utf8');
-        const stdio = stdioFeature && /\b(?:stdio\s*\(|rmcp\s*::\s*transport\s*::[^;]*\bstdio\b)/u.test(text);
-        const clap = dependencies.has('clap') && (!rmcp || /\bclap\s*::/u.test(text));
-        const adapter = stdio ? 'mcp.adapter' : clap ? 'cli.adapter' : null;
-        binaries.push({ adapter, directory: path.posix.dirname(manifestPath), stdioFeature,
+        const adapter = classifyBinary(declarations, member, dependencies, text)?.id ?? null;
+        binaries.push({ adapter, directory: path.posix.dirname(manifestPath), featuresMet,
           path: fromRoot(root, file), sha256: sha256(source), requiresFeatures: Boolean(target['required-features']?.length),
           binding: { manifestPath, package: member.name, binary: target.name, targetPlatforms } });
       }
@@ -68,10 +77,13 @@ function addCandidate(projects, record, id, reason) {
 }
 
 export function inspectRustAdoption({ root, scan, detectors, selection, requestPath }) {
+  const declarations = [...detectors].filter(([, detector]) => detector.step?.cargoBinary)
+    .map(([, detector]) => ({ step: detector.step, declaration: detector.step.cargoBinary }));
+  const declarationOf = id => declarations.find(item => item.step.id === id)?.declaration;
   const request = requestPath === undefined ? undefined : validateRustAdapterBindings(readJson(requestPath));
   const current = readRustAdapterBindings(root);
   const requested = Object.keys(request?.adapters ?? {});
-  const allowed = adapters.filter(id => detectors.has(id) && (selection === undefined || selection.includes(id)));
+  const allowed = declarations.map(({ step }) => step.id).filter(id => selection === undefined || selection.includes(id));
   const issues = [];
   const unknownRequest = requested.filter(id => !allowed.includes(id));
   if (unknownRequest.length) {
@@ -84,7 +96,7 @@ export function inspectRustAdoption({ root, scan, detectors, selection, requestP
   const projects = scan.projects.map(project => ({ ...project, candidates: [...project.candidates] }));
   const evidence = new Map(scan.evidence.map(item => [item.path, item]));
   const mapped = { ...current?.adapters };
-  const { binaries, warnings } = cargoBinaries(root, projects);
+  const { binaries, warnings } = cargoBinaries(root, projects, declarations);
   const markSource = record => evidence.set(record.path, { path: record.path, sha256: record.sha256 });
 
   for (const id of candidatesToInspect) {
@@ -92,11 +104,14 @@ export function inspectRustAdoption({ root, scan, detectors, selection, requestP
     if (override) {
       const match = binaries.find(({ binding }) => binding.manifestPath === override.manifestPath &&
         binding.package === override.package && binding.binary === override.binary);
-      if (match && id === 'mcp.adapter' && !match.stdioFeature) {
-        issues.push('MCP 二进制的 rmcp 依赖必须声明 transport-io：' + override.manifestPath);
+      const declaration = declarationOf(id);
+      if (match && declaration.features?.length && !match.featuresMet.has(id)) {
+        issues.push(id + ' 二进制的 ' + declaration.dependency + ' 依赖必须声明 ' + declaration.features.join('、') + '：' + override.manifestPath);
         continue;
       }
-      if (!match || match.requiresFeatures || (id === 'cli.adapter' && match.adapter === 'mcp.adapter')) {
+      // 已被更高优先级适配器识别的二进制不能改映射到低优先级适配器。
+      const claimedByHigher = match?.adapter && match.adapter !== id && priorityOf(declarationOf(match.adapter)) > priorityOf(declaration);
+      if (!match || match.requiresFeatures || claimedByHigher) {
         issues.push('Rust 适配器映射无可用二进制：' + id + ' ' + override.manifestPath + ' ' + override.binary);
         continue;
       }
@@ -129,13 +144,10 @@ export function inspectRustAdoption({ root, scan, detectors, selection, requestP
   const bindings = Object.keys(mapped).length ? validateRustAdapterBindings({ schemaVersion: 1, adapters: mapped }) : undefined;
   if (bindings && !issues.length) {
     for (const id of candidatesToInspect.filter(id => mapped[id])) {
-      resolveRustAdapterBinding(root, id, bindings);
+      resolveRustAdapterBinding(root, declarations.find(item => item.step.id === id).step, undefined, bindings);
     }
-    const cli = mapped['cli.adapter'];
-    const mcp = mapped['mcp.adapter'];
-    if (cli && mcp && cli.manifestPath === mcp.manifestPath && cli.binary === mcp.binary) {
-      issues.push('同一二进制不能同时映射到 CLI 与 MCP');
-    }
+    const mappedBinaries = Object.values(mapped).map(binding => binding.manifestPath + '\0' + binding.binary);
+    if (new Set(mappedBinaries).size !== mappedBinaries.length) issues.push('同一二进制不能同时映射到多个适配器');
   }
   return { scan: { ...scan, projects, warnings: [...scan.warnings, ...warnings],
     evidence: [...evidence.values()].sort((left, right) => byCodeUnit(left.path, right.path)) }, bindings, issues };

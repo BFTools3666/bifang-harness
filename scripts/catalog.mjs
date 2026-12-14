@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { byCodeUnit } from './lifecycle-io.mjs';
 import { backendFieldIds } from './shared-creation-fields.mjs';
-import { dependencyPacks } from './pack-dependencies.mjs';
+import { dependencyPacks, packOf } from './pack-dependencies.mjs';
 
 export const phases = ['prepare', 'implement', 'verify', 'deliver'];
 const packName = /^(?:bifang-skills-for-)([a-z0-9]+(?:-[a-z0-9]+)*)$/u;
@@ -24,6 +24,43 @@ export function readJson(file) {
   } catch (error) {
     throw new Error(`${file} 读取失败：${error.message}`, { cause: error });
   }
+}
+
+const envName = /^[A-Z][A-Z0-9_]*$/u;
+
+/** 能力包声明的开发入口环境变量：env 始终注入，debug 仅调试模式注入且可被宿主环境覆盖。 */
+export function readDevelopmentEnv(value, label) {
+  assertFields(value, ['env', 'debug'], label);
+  for (const key of ['env', 'debug']) {
+    if (value[key] === undefined) continue;
+    assertFields(value[key], Object.keys(value[key]), label + '.' + key);
+    for (const [name, text] of Object.entries(value[key])) {
+      if (!envName.test(name) || typeof text !== 'string') throw new Error(label + '.' + key + ' 应为大写变量名到字符串的映射');
+    }
+  }
+  return value;
+}
+
+/** 适配器按 Cargo 二进制接入时的识别规则。 */
+function readCargoBinary(value, id) {
+  assertFields(value, ['dependency', 'features', 'source', 'sourceRequiredWith', 'priority'], id + ' cargoBinary');
+  const names = list => list === undefined || (Array.isArray(list) && list.length && list.every(name => typeof name === 'string' && /^[A-Za-z0-9_-]+$/u.test(name)));
+  if (typeof value.dependency !== 'string' || !/^[A-Za-z0-9_-]+$/u.test(value.dependency) || !names(value.features) ||
+      !names(value.sourceRequiredWith) || (value.sourceRequiredWith && value.source === undefined) ||
+      (value.priority !== undefined && !Number.isInteger(value.priority))) {
+    throw new Error(id + ' 的 cargoBinary 应声明 Cargo 依赖名，可选 features、source、sourceRequiredWith 和整数 priority');
+  }
+  if (value.source !== undefined) {
+    try { new RegExp(value.source, 'u'); } catch { throw new Error(id + ' 的 cargoBinary.source 不是有效正则'); }
+  }
+}
+
+function readScanProbes(value, label) {
+  if (!Array.isArray(value) || value.some(item => typeof item !== 'string' || !/^[a-z][a-z0-9-]*$/u.test(item)) ||
+      new Set(value).size !== value.length) {
+    throw new Error(label + ' 应为不重复的小写扫描线索数组');
+  }
+  return value;
 }
 
 export function assertFields(value, allowed, label) {
@@ -356,12 +393,13 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
   const ownRepository = readRepository(harnessRepository, catalogFile);
   const managedIds = new Set(builtInPacks.map(pack => pack.id));
   const sources = builtInPacks.map(manifest => ({ id: manifest.id, packRoot: harnessRoot, file: catalogFile, manifest }));
-  const available = new Set(packSources?.map(source => source.id) ?? (root ? fs.readdirSync(root, { withFileTypes: true })
+  const revisions = new Map(packSources?.map(source => [source.id, source]));
+  const available = new Set(packSources ? revisions.keys() : (root ? fs.readdirSync(root, { withFileTypes: true })
     .filter(entry => entry.isDirectory()).map(entry => packName.exec(entry.name)?.[1])
     .filter(id => id && !managedIds.has(id)) : []));
   function enqueue(id) {
     if (!available.delete(id)) return;
-    const revision = packSources?.find(source => source.id === id);
+    const revision = revisions.get(id);
     if (revision) verifySource?.(revision);
     const packRoot = ordinaryPackPath(root, 'bifang-skills-for-' + id, id);
     const file = ordinaryPackPath(packRoot, 'pack.json', id);
@@ -373,7 +411,10 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
   const capabilities = new Map();
   // 处理完一个包再追加实际依赖，未选端的清单、表单和脚本均不打开。
   for (const { id, packRoot, file, manifest, revision } of sources) {
-    assertFields(manifest, ['schemaVersion', 'id', 'title', 'repository', 'capabilities'], file);
+    assertFields(manifest, ['schemaVersion', 'id', 'title', 'repository', 'capabilities', 'scanProbes', 'developmentEnv'], file);
+    const scanProbes = manifest.scanProbes === undefined ? undefined : readScanProbes(manifest.scanProbes, file + ' scanProbes');
+    const developmentEnv = manifest.developmentEnv === undefined
+      ? undefined : readDevelopmentEnv(manifest.developmentEnv, file + ' developmentEnv');
     if (manifest.schemaVersion !== 1 || manifest.id !== id ||
         !Array.isArray(manifest.capabilities) || !manifest.capabilities.length) {
       throw new Error(`${file} 应声明 schemaVersion 1、目录对应的 id 和至少一项能力`);
@@ -386,9 +427,18 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
     const ids = [];
     for (const item of manifest.capabilities) {
       assertFields(item, ['id', 'title', 'phase', 'skill', 'hooks', 'projectEntry', 'memberSuffix', 'workspaceLayout',
-        'workspaceRole', 'memberProjectId', 'supersedes', 'omitFromDownstream', 'downstreamSkill', 'creationForm', 'packageForm', 'keywords',
+        'workspaceRole', 'memberProjectId', 'supersedes', 'addWhenDetected', 'cargoBinary', 'cargoBinaryOf', 'omitFromDownstream', 'downstreamSkill', 'creationForm', 'packageForm', 'keywords',
         ...relationFields], file);
       if (item.projectEntry !== undefined && typeof item.projectEntry !== 'boolean') throw new Error('projectEntry 应为布尔值');
+      if (item.addWhenDetected !== undefined && (!Array.isArray(item.addWhenDetected) || !item.addWhenDetected.length ||
+          item.addWhenDetected.some(tech => typeof tech !== 'string' || !tech.trim()))) {
+        throw new Error(item.id + ' 的 addWhenDetected 应为非空技术名称数组');
+      }
+      if (item.cargoBinary !== undefined) readCargoBinary(item.cargoBinary, item.id);
+      if (item.cargoBinaryOf !== undefined && (item.cargoBinary !== undefined || typeof item.cargoBinaryOf !== 'string' ||
+          packOf(item.cargoBinaryOf) !== manifest.id)) {
+        throw new Error(item.id + ' 的 cargoBinaryOf 应指向同包内声明 cargoBinary 的适配器');
+      }
       if (Boolean(item.projectEntry) !== (item.memberSuffix !== undefined) ||
           (item.memberSuffix !== undefined && (typeof item.memberSuffix !== 'string' || !/^[a-z][a-z0-9-]*$/u.test(item.memberSuffix)))) {
         throw new Error(item.id + ' 的 projectEntry 须声明小写标识 memberSuffix，其他能力不得声明');
@@ -464,6 +514,7 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
         }
       }
       capabilities.set(item.id, { ...item, ...relations, skill, pack: manifest.id, hooks: resolvedHooks,
+        ...(developmentEnv && item.projectEntry ? { developmentEnv } : {}),
         omitFromDownstream, downstreamSkill, ...(creationForm ? { creationForm } : {}), ...(packageForm ? { packageForm } : {}),
         ...(repository ? { source: sourceLocation(repository, item.skill, revision?.commit) } : {}) });
       ids.push(item.id);
@@ -472,12 +523,13 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
       }
     }
     packs.push({ id: manifest.id, title: manifest.title, root: packRoot, capabilities: ids,
-      builtIn: file === catalogFile,
+      builtIn: file === catalogFile, ...(scanProbes ? { scanProbes } : {}),
       ...(repository ? { repository } : {}), ...(revision ? { commit: revision.commit } : {}) });
   }
   packs.sort((a, b) => byCodeUnit(a.id, b.id));
+  const loadedPacks = new Set(packs.map(pack => pack.id));
   return { packs, capabilities, roles: readRoles(roles, ownRepository),
-    packSources: packSources?.filter(source => packs.some(pack => pack.id === source.id)), repository: ownRepository };
+    packSources: packSources?.filter(source => loadedPacks.has(source.id)), repository: ownRepository };
 }
 
 function skillMetadata(capability, content) {
@@ -567,7 +619,7 @@ export function validateCatalog(catalog) {
   const optionalPacks = new Set(readPackRegistry().map(pack => pack.id).filter(id => !installedPacks.has(id)));
   for (const role of catalog.roles.values()) {
     for (const id of role.capabilities ?? []) {
-      if (!catalog.capabilities.has(id) && !optionalPacks.has(id.split('.')[0])) {
+      if (!catalog.capabilities.has(id) && !optionalPacks.has(packOf(id))) {
         throw new Error(role.id + ' 的工作能力不存在：' + id);
       }
     }
@@ -601,7 +653,7 @@ export function validateCatalog(catalog) {
       referenced.push(...fields.filter(field => field.type === 'capabilities')
         .flatMap(field => field.options.map(option => option.value)));
       for (const id of referenced) {
-        if (!catalog.capabilities.has(id) && !optionalPacks.has(id.split('.')[0])) {
+        if (!catalog.capabilities.has(id) && !optionalPacks.has(packOf(id))) {
           throw new Error(capability.id + ' 的创建表单引用了缺失能力 ' + id);
         }
       }
@@ -615,7 +667,7 @@ export function validateCatalog(catalog) {
     }
     for (const field of relationFields) {
       for (const id of capability[field]) {
-        if (field === 'conflicts' && !installedPacks.has(id.split('.')[0])) continue;
+        if (field === 'conflicts' && !installedPacks.has(packOf(id))) continue;
         if (!catalog.capabilities.has(id)) throw new Error(`${capability.id} 引用了缺失能力 ${id}`);
         if (field === 'conflicts' && !catalog.capabilities.get(id).conflicts.includes(capability.id)) {
           throw new Error(`${capability.id} 与 ${id} 的 conflicts 声明不对称`);
