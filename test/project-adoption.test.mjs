@@ -4,12 +4,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { hook } from '../scripts/lifecycle-io.mjs';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
 import { planSelection } from '../scripts/selection.mjs';
 import { planWorkspaceAgentRules } from '../scripts/workspace-agent-rules.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
-import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
+import { engineArgs, engineFile, resource, testCatalog } from './workspace.mjs';
 
 const layer = '.harness/bifang';
 
@@ -297,9 +298,12 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', as
     const detected = scanProject(root, detectors);
     assert.deepEqual(scanProject(root).projects.flatMap(project => project.candidates), []);
     if (item.adapter === 'nsh.adapter') {
+      const policy = resource(item.adapter, 'scripts/nsh_runtime_policy.mjs');
+      const { NSH_STABLE_VERSION } = await import(pathToFileURL(policy));
+      const unsupportedReason = new RegExp(`Harness NSH 仅支持官方 v${NSH_STABLE_VERSION.replaceAll('.', '\\.')}`, 'u');
       const manifest = path.join(root, 'Cargo.toml');
       const supported = fs.readFileSync(manifest, 'utf8');
-      const unsupported = supported.replace(/^(nsh-core = \{ version = )"[^"]+"/mu, '$1"=0.8.1"');
+      const unsupported = supported.replace(/^(nsh-core = \{ version = )"[^"]+"/mu, '$1"=0.0.0"');
       assert.notEqual(unsupported, supported);
       fs.writeFileSync(manifest, unsupported);
       const rejected = run('upgrade', root, '--adopt');
@@ -307,8 +311,8 @@ test('automatic adoption reuses verified NSH and Tauri workspace selections', as
       assert.equal(rejected.verified.length, 0);
       assert.equal(rejected.decisions[0].capability, item.adapter);
       assert.equal(rejected.decisions[0].status, 'pending');
-      assert.match(rejected.decisions[0].reason, /Harness NSH 仅支持官方 v0\.9\.0/u);
-      fails('upgrade', root, /Harness NSH 仅支持官方 v0\.9\.0/u, '--adopt', ...args);
+      assert.match(rejected.decisions[0].reason, unsupportedReason);
+      fails('upgrade', root, unsupportedReason, '--adopt', ...args);
       assert.equal(fs.existsSync(path.join(root, layer)), false);
       fs.writeFileSync(manifest, supported);
     }

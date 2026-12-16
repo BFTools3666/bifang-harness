@@ -4,10 +4,11 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { pathToFileURL } from 'node:url';
 import { writeTree } from '../scripts/lifecycle-io.mjs';
 import { buildLayer } from '../scripts/managed-layer.mjs';
 import { planSelection } from '../scripts/selection.mjs';
-import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
+import { engineArgs, engineFile, resource, testCatalog } from './workspace.mjs';
 
 const harnessRoot = path.dirname(path.dirname(engineFile));
 const target = {
@@ -81,7 +82,7 @@ test('formal distribution checks bind the artifact and enforce only sourced cond
   assert.match(forged.stderr, /规则出处无法核对/u);
 });
 
-test('installed update guides route to the selected members and linked workflow', t => {
+test('installed update guides route to the selected members and linked workflow', async t => {
   const { root } = fixture(t);
   const catalog = testCatalog();
   const layers = [
@@ -105,6 +106,19 @@ test('installed update guides route to the selected members and linked workflow'
       assert.match(guide.content, /WORKFLOWS\.md#应用更新与整包升级/u);
     }
     if (pack === 'nsh') {
+      const policy = resource('nsh.adapter', 'scripts/nsh_runtime_policy.mjs');
+      const { NSH_STABLE_REVISION, NSH_STABLE_VERSION } = await import(pathToFileURL(policy));
+      const developer = output('load', '--root', project, '--role', 'developer', '--task',
+        `升级NSH到${NSH_STABLE_VERSION}，ComboboxRef 和 SliderRef，nsh/extensions`);
+      for (const [owner, trigger, ...terms] of [
+        ['nsh.adapter', '升级NSH', `nsh ${NSH_STABLE_VERSION} (${NSH_STABLE_REVISION.slice(0, 7)})`],
+        ['nsh.adapter', 'ComboboxRef', 'ref.node.measure()'],
+        [capability, 'nsh/extensions', 'extensions.roots', 'checkForExtension', 'HostProfile'],
+      ]) {
+        const guide = developer.taskGuides.find(item => item.capability === owner && item.matched.includes(trigger));
+        assert.ok(guide?.file.startsWith(directory + path.sep), trigger);
+        for (const term of terms) assert.ok(guide.content.includes(term), term);
+      }
       const { matches } = output('discover', '--pack', pack, '--query', 'OTA 打包 密钥管理');
       assert.ok(matches.some(item => item.id === capability));
       const { taskGuides } = output('load', '--root', project, '--role', 'operations', '--task', 'Key管理');

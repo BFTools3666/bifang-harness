@@ -55,7 +55,7 @@
       "branch": "main",
       "title": "NSH",
       "summary": "Native Shell Mixed 全端应用，按需启用桌面、移动、Web 或终端界面与共享 Rust Core。",
-      "keywords": ["NSH", "Native Shell", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端", "nsh-extra", "camera", "location", "photos", "push", "speech", "share", "相机", "定位", "相册", "推送", "语音识别", "分享", "OAuth", "nsh-oauth2", "自启", "开机启动", "autostart", "通知", "Notifications", "全局快捷键", "GlobalShortcut", "应用更新", "整包升级", "OTA", "OTA 打包", "密钥管理", "Key 管理"],
+      "keywords": ["NSH", "Native Shell", "NSH 0.10.0", "nsh/extensions", "扩展包", "HostProfile", "linkedSignal", "ComboboxRef", "SliderRef", "sharedElement", "sharedBounds", "dragValue", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端", "nsh-extra", "camera", "location", "photos", "push", "speech", "share", "相机", "定位", "相册", "推送", "语音识别", "分享", "OAuth", "nsh-oauth2", "自启", "开机启动", "autostart", "通知", "Notifications", "全局快捷键", "GlobalShortcut", "应用更新", "整包升级", "OTA", "OTA 打包", "密钥管理", "Key 管理"],
       "creation": {
         "order": 2,
         "adapter": "nsh.adapter",
