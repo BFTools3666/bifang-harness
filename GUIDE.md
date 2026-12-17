@@ -83,6 +83,8 @@ node scripts/harness.mjs load --role tester --root /path/to/workspace --project 
 node scripts/harness.mjs test --root /path/to/workspace --project portal
 ```
 
+按[工程与设计专项](WORKFLOWS.md#工程与设计专项)描述现象和验收范围。例如 `--task "窗口缩小后按钮被挤掉，布局验收"`。选中 QA 后从其 Skill 目录运行 `node scripts/qa.mjs cases --topic D04` 获取候选步骤和通过条件。
+
 `--focus` 可以收窄端侧能力范围，测试人员仍会加载 QA。查看 `steps` 中 `qa.verify` 的 `skill` 和 `resources`，从该 Skill 目录使用 `node scripts/qa.mjs discover` 盘点成员、`preflight` 核对资源预算或 `evaluate` 复核已有批次。测试人员按 [QA 工作能力](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/SKILL.md) 报告实测、缺口和复测范围。报告与发布请求中本次选定的门禁分别记录。
 
 单独加载测试人员时，先用 `node scripts/harness.mjs packs sync --pack qa`，再用 `node scripts/harness.mjs load --role tester`。已有项目缺少 QA 时按 [检查与更新 Skill](#检查与更新-skill) 同步成员依赖并预览升级，确认后应用。仅接入工作流程且不选适配器时，定向同步请同时指定 `--pack git --pack qa`。执行 `app-update check` 或 `migration check` 时，规则在 Workspace 根的项目可加 `--project <ID>` 使用该成员锁定的 QA 版本，规则路径仍按 Workspace 根解析。独立规则目录使用已同步的 QA 包或指定的能力包缓存。

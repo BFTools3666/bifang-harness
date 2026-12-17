@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
+import { inspectFrameworkPatches } from './package-build.mjs';
 import { scanSourcePolicy } from './script-policy.mjs';
 import { discoverSkills, readCatalog, readJson, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { orderCapabilities, planSelection, qaVerifyId, readSelection } from './selection.mjs';
@@ -16,7 +17,7 @@ import { readLayer } from './managed-layer.mjs';
 import { openCurrentGitCatalog, openCurrentQaCatalog, openCurrentRustCatalog, openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readNextVersion, readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
 import { manageDevelopmentBranch, syncDevelopmentBranch } from './git-capability.mjs';
-import { describeBatchForm, describeForm, describeProjectSelection, formStages, resolveFormPhase } from './workflow-forms.mjs';
+import { describeBatchForm, describeForm, describeProjectSelection, formStages, projectPackageForm, resolveFormPhase } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace, createWorkspaceProjects } from './workspace-lifecycle.mjs';
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { renderUpgradePlan } from './project-adoption.mjs';
@@ -56,6 +57,7 @@ const commands = {
   create: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' }, 'empty-workspace': { type: 'boolean' } },
   add: { ...project, ...choice, ...workspaceMembers, request: string, apply: { type: 'boolean' } },
   verify: { ...workspaceScope, snapshot: { type: 'boolean' } },
+  patch: { ...project, project: string, capability: string, request: string, target: string, source: string },
   migration: { ...project, project: string, request: string },
   'app-update': { ...project, project: string, request: string },
   test: workspaceScope,
@@ -88,7 +90,7 @@ const help = `用法
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
-  node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...] [--task <业务描述>]
+  node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...] [--task <业务、工程或设计任务>]
 ${formHelp}  node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
   node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main|master>] [--apply <摘要>]
   node scripts/harness.mjs branch sync --root <项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main|master>]
@@ -98,6 +100,7 @@ ${formHelp}  node scripts/harness.mjs version --root <项目根> [--stage test|b
   node scripts/harness.mjs create --empty-workspace --root <Workspace> [--request <Workspace JSON>] [--apply]
   node scripts/harness.mjs create --root <独立项目根> --request <项目 JSON> --select <能力 ID> ... [--apply]
   node scripts/harness.mjs verify --root <项目根> [--snapshot]
+  node scripts/harness.mjs patch check --capability <打包能力> --target <目标> --request <补丁清单> [--source <框架源码根>] [--root <项目根> [--project <ID>]]
   node scripts/harness.mjs migration check --root <规则所在仓库根> [--project <ID>] --request <证据 JSON 文件>
   node scripts/harness.mjs app-update check --root <规则所在仓库根> [--project <ID>] --request <证据 JSON 文件>
   node scripts/harness.mjs finalize --root <项目根> [--evidence <文件>] [--apply <摘要>]
@@ -305,7 +308,7 @@ async function run([command, ...args]) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
-  const stage = ['form', 'record', 'branch', 'migration', 'app-update'].includes(command) ? args.shift() : undefined;
+  const stage = ['form', 'record', 'branch', 'patch', 'migration', 'app-update'].includes(command) ? args.shift() : undefined;
   if (command === 'branch' && !['start', 'sync', 'clean'].includes(stage)) throw new Error('branch 请选择 start、sync 或 clean');
   if (command === 'form') {
     if (stage === '--help' || (formStages.includes(stage) && args[0] === '--help')) return formHelp;
@@ -322,6 +325,28 @@ async function run([command, ...args]) {
   });
   if (values['packs-dir'] !== undefined && values['cache-dir'] !== undefined) {
     throw new Error('--packs-dir 与 --cache-dir 请选择一种');
+  }
+  if (command === 'patch') {
+    if (stage !== 'check' || !values.capability || !values.request || !values.target) {
+      throw new Error('patch check 需要 --capability、--request 和 --target');
+    }
+    if (values.project && !values.root) throw new Error('--project 需要 --root');
+    const directory = values.root && projectRoot(values.root);
+    const member = values.project ? resolveWorkspaceProjects(directory, [values.project])[0].root : directory;
+    const installed = member && readLayer(member);
+    if (member && !installed) throw new Error('指定项目缺少受管选择');
+    const chosen = installed?.selection.selected ?? [values.capability];
+    const catalog = commandCatalog(command, values, { installed, chosen });
+    const plan = planSelection(catalog, chosen);
+    const step = plan.steps.find(item => item.id === values.capability);
+    if (!step?.packageForm) throw new Error('该项目未启用打包能力：' + values.capability);
+    if (member) {
+      const form = await projectPackageForm(step, plan, member);
+      if (!form.targets.some(target => target.value === values.target)) {
+        throw new Error('项目未启用该补丁目标：' + values.target);
+      }
+    }
+    return json(await inspectFrameworkPatches(catalog, values));
   }
   if (command === 'migration' || command === 'app-update') {
     const directory = projectRoot(values.root);
@@ -628,7 +653,7 @@ async function runSingle(command, values, stage, backend) {
   if (command === 'load') {
     plan.steps = plan.steps.map(item => ({ ...item, ...readSkill(item, catalog) }));
     if (values.task !== undefined) {
-      if (!values.task.trim() || !plan.steps.length) throw new Error('--task 需要业务描述及已选项目能力');
+      if (!values.task.trim() || !plan.steps.length) throw new Error('--task 需要业务描述及已选项目能力，可描述工程或设计问题');
       const project = values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root);
       plan.taskGuides = loadTaskGuides(catalog, plan, values.task, project, installed);
     }

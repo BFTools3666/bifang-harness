@@ -5,6 +5,8 @@ description: 以产品经理角色提出、分析和澄清产品需求，产出�
 
 # 产品经理
 
+按[工程与设计专项](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#工程与设计专项)协作。交接使用环境、数据规模、输入方式和可靠性目标，提供可观察的成功条件。
+
 - **入口触发**：新建项目、向 Workspace 追加子项目、提出新需求或变更产品范围时进入。
 - **标准命令**：新建/追加项目先用 `form create --workspace-members` 或 `form add --workspace-members` 依次完成基础信息与 `--phase capabilities` 多选；同步并加载所选端后，结合 `--phase details` 澄清各成员的起步能力、平台与设置。
 - **核心职责**：

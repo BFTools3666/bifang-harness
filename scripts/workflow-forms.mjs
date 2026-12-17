@@ -97,7 +97,7 @@ function enabledForm(form, plan) {
   return { ...form, targets: form.targets.filter(target => (target.requires ?? []).every(id => active.has(id))) };
 }
 
-async function projectPackageForm(step, plan, root) {
+export async function projectPackageForm(step, plan, root) {
   const form = enabledForm(step.packageForm, plan);
   if (!root || !step.hooks.ship || !form.targets.length) return form;
   const { packageTargets } = await import(pathToFileURL(step.hooks.ship).href);

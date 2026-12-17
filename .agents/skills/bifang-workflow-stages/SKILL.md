@@ -5,6 +5,8 @@ description: 为毕方 Harness 源码或下游项目选择 dev、test、beta、r
 
 # 开发、测试与发布门禁
 
+框架补丁登记、升级和退役按[补丁协议](references/framework-patches.md)核对。
+
 先确认目标是 Harness 源码还是 Workspace 中的实际子项目。修改 Harness 源码时运行能力地图校验和影响范围内的自动化测试。实际子项目使用成员状态目录下的 `stages.json`。集中布局的位置为 Workspace 根的 `.harness/projects/<ID>/stages.json`，独立项目及未声明集中目录的成员在项目内的 `.harness/stages.json` 读取。
 
 Harness 调度阶段命令并传入成员状态目录和宿主环境。测试人员用 `load --role tester --root <Workspace> --project <ID>` 加载 [QA 工作能力](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/SKILL.md)。`qa.verify` 执行单元测试和已选 E2E，复核初始化、语义审查、更新及迁移证据。

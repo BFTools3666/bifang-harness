@@ -5,6 +5,8 @@ description: 以运维人员角色完成用户要求的构建与制品交付，�
 
 # 运维人员
 
+按[工程与设计专项](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#工程与设计专项)协作。交付时核对已授权且打包成功的目标、归档、适用的补丁回执与宿主证据。
+
 - **入口触发**。用户明确要求从发布标签或指定 Git 提交打包，或交接本次已授权的制品部署、更新发布或生产切换时进入。若用户同时明确要求源码发布与打包，先由开发人员完成源码发布。
 - **标准命令**：
   - 读取打包表单与指南：`form package --root <Workspace> [--project <ID> ...]`、`load --role operations --root <Workspace> --project <ID> --focus <打包能力 ID>`。

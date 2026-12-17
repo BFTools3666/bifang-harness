@@ -402,7 +402,7 @@ test('a created Web project can load its designer and run the installed ECC evid
   const [{ id, directory }] = created.projects;
   const member = path.join(root, directory);
   const scoped = harness('load', '--root', root, '--project', id, '--role', 'designer',
-    '--task', '评审管理页的列表筛选和配置表单');
+    '--task', '评审管理页的列表筛选和配置表单 D01 D02 D03 D04 D05 D06 切换页面后旧数据又回来了');
   assert.ok(ids(scoped).includes('react-web.adapter'));
   assert.ok(scoped.role.resources.some(item => item.file.endsWith(path.join(designerReference, 'SKILL.md'))));
 
@@ -426,6 +426,25 @@ test('a created Web project can load its designer and run the installed ECC evid
     const local = path.join(managed, relative);
     assert.equal(scoped.taskGuides.find(guide => guide.file === local)?.content, fs.readFileSync(local, 'utf8'), file);
   }
+  for (const role of roleIds) {
+    const entry = fs.readFileSync(path.join(managed, 'skills/bifang-role-' + role, 'SKILL.md'), 'utf8');
+    assert.ok(entry.includes('](../../WORKFLOWS.md#工程与设计专项)'), role);
+  }
+  const guides = ['color-and-contrast', 'typography', 'icons-and-imagery', 'responsive-layout',
+    'visual-composition', 'interaction-and-motion', 'async-consistency'];
+  for (const name of guides) {
+    const guide = scoped.taskGuides.find(item => path.basename(item.file) === name + '.md');
+    assert.ok(guide?.file.startsWith(managed + path.sep), name);
+    assert.equal(guide.content, fs.readFileSync(guide.file, 'utf8'));
+    if (guide.capability === 'ui.foundation') {
+      assert.ok(workflow.includes('](./' + ui + '/references/' + name + '.md)'), name);
+      assert.ok(foundation.includes('](./references/' + name + '.md)'), name);
+    }
+  }
+  const qaTool = path.join(managed, 'skills/bifang-qa/scripts/qa.mjs');
+  const drafts = JSON.parse(output(qaTool, ['cases', '--topic', 'T01', '--topic', 'D06'], scratch));
+  assert.deepEqual(drafts.cases.map(c => c.id), ['T01.late', 'T01.resume', 'D06.focus']);
+
   const installedRole = fs.readFileSync(path.join(managed, designer, 'SKILL.md'), 'utf8');
   for (const file of designerReferenceFiles) {
     const relative = designer + '/' + designerReference + '/' + file;

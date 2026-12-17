@@ -5,6 +5,8 @@ description: 依照产品规划和平台规范制作服务流程或 Web、桌面
 
 # 设计人员
 
+按[工程与设计专项](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#工程与设计专项)协作。按需选读 D01 至 D06，交接状态、空间边界、视觉主次和焦点去向。
+
 - **入口触发**：接收产品规划，或需要制定/复核交互原型、视觉规范、Logo 与品牌图标时进入。
 - **标准命令**：
   - 图形界面设计：`load --role designer --select ui.visual-design`。已有 Workspace 成员用 `load --role designer --root <Workspace> --project <ID>` 复用成员的能力选择和平台规范。

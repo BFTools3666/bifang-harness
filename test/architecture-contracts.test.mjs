@@ -307,11 +307,16 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
     '--deselect', 'react-web.list-view', '--apply', preview.sha256);
   assert.equal(applied.status, 'applied');
   assert.ok(!applied.verification.skills.includes('react-web.list-view'));
-  const scoped = harness('load', '--root', ws, '--project', 'demo_web', '--role', 'tester', '--task', '列表验收');
+  const scoped = harness('load', '--root', ws, '--project', 'demo_web', '--role', 'tester', '--task', '列表验收 小字看不清 焦点丢失 交互验收');
   assert.deepEqual(scoped.steps.filter(step => step.id === 'qa.verify').map(step => step.explicit), [false]);
   assert.ok(!scoped.steps.some(step => step.id === 'react.list-page'));
   assert.ok(scoped.taskGuides.some(guide => guide.file ===
     path.join(memberDir, '.harness/bifang/skills/bifang-ui-foundation/references/data-grid.md')));
+  for (const name of ['color-and-contrast.md', 'interaction-and-motion.md', 'interaction-continuity.md']) {
+    const guide = scoped.taskGuides.find(item => path.basename(item.file) === name);
+    assert.ok(guide?.file.startsWith(path.join(memberDir, '.harness/bifang/skills/')), name);
+    assert.equal(guide.content, fs.readFileSync(guide.file, 'utf8'));
+  }
   const verified = harness('verify', '--root', ws, '--project', 'demo_web');
   assert.equal(verified.evidence[0].capability, 'react-web.adapter');
 });

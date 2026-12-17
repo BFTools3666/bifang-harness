@@ -13,6 +13,10 @@
 - 本基座是当前唯一视觉规则来源。框架/组件文档只补充相容的 API、交互、无障碍及状态合同；旧风格、旧像素硬锁和第三方审美与本基座冲突时直接清理，不作为回退。后续用户明确批准的新方向仍可修订本基座。
 - 不再自动安装或激活其他风格 Skill。既有下游自有第三方资产仍受升级保护。
 
+## 专项决策
+
+[状态配色与对比度](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/color-and-contrast.md)、[字体与数字排版](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/typography.md)、[图标与图像适配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/icons-and-imagery.md)、[响应式空间分配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/responsive-layout.md)、[首屏构图与视觉层级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/visual-composition.md)、[交互连续性与动效](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/interaction-and-motion.md)。按本次变更选读。页面组织、字段行为与表格回流继续按各自参考执行。
+
 ## Token 与样式分层
 
 | 层 | 职责 | 约束 |

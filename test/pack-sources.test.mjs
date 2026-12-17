@@ -264,14 +264,21 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
 
   const qa = path.join(scratch, 'remotes', 'qa');
   fs.appendFileSync(path.join(qa, '.agents/skills/bifang-qa/SKILL.md'), '\nNew QA guidance\n');
+  const reference = '.agents/skills/bifang-qa/references/async-consistency.md';
+  fs.appendFileSync(path.join(qa, reference), '\nNew async checks\n');
   const latestQa = commit(qa);
   assert.deepEqual(harness('packs', 'sync', '--pack', 'qa').sources.map(source => source.id), ['qa']);
   assert.equal(harness('discover', '--pack', 'qa', '--query', '验收').matches[0].id, 'qa.verify');
   assert.equal(harness('load', '--select', 'qa.verify').steps[0].source.commit, latestQa);
   function testerCommit(...args) {
-    const result = engineRun(['load', '--role', 'tester', ...args], offline);
+    const result = engineRun(['load', '--role', 'tester', '--task', '异步验收', ...args], offline);
     assert.equal(result.status, 0, result.stderr);
-    return JSON.parse(result.stdout).steps.find(step => step.id === 'qa.verify').source.commit;
+    const plan = JSON.parse(result.stdout);
+    const guide = plan.taskGuides.find(g => g.capability === 'qa.verify');
+    assert.ok(guide.file.endsWith('async-consistency.md'));
+    assert.equal(guide.content.includes('New async checks'), !args.includes('--root'));
+    if (args.includes('--root')) assert.ok(guide.file.startsWith(path.join(root, '.harness', 'bifang') + path.sep));
+    return plan.steps.find(step => step.id === 'qa.verify').source.commit;
   }
   assert.equal(testerCommit(), latestQa);
   assert.equal(testerCommit('--root', root, '--focus', 'go-server.adapter'), initial.get('qa'));

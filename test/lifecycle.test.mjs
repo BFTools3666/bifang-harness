@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { buildProject, prepareRelease, releaseStateHost, shipRelease } from '../scripts/release-lifecycle.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { engineArgs, engineFile as harness, packRoot, resource, testCatalog } from './workspace.mjs';
@@ -215,6 +215,12 @@ test('frontend service composition installs optional guidance on demand without 
   const rechecked = engine(memberRoot, 'upgrade', ...args, '--apply', unchanged.sha256);
   assert.equal(rechecked.verification.inventorySha256, preview.after);
   assert.deepEqual(rechecked.verification.adapters, applied.verification.adapters);
+  const loaded = engine(memberRoot, 'load', '--role', 'tester', '--task', '旧数据又回来了 交互验收');
+  for (const file of ['async-consistency.md', 'interaction-and-motion.md', 'interaction-continuity.md']) {
+    const guide = loaded.taskGuides.find(item => path.basename(item.file) === file);
+    assert.ok(guide?.file.startsWith(path.join(memberRoot, managed) + path.sep), file);
+    assert.equal(guide.content, fs.readFileSync(guide.file, 'utf8'));
+  }
 });
 
 test('existing frontend service requires a URL and never scaffolds a server', t => {
@@ -417,7 +423,7 @@ test('an unsupported initialization leaves the destination untouched', t => {
   assert.ok(!fs.existsSync(root));
 });
 
-test('NSH upgrades preserve prior choices and verify the adapters and installed runtime', t => {
+test('NSH upgrades preserve prior choices and verify the adapters and installed runtime', async t => {
   const { root, scratch, createArgs } = fixture(t, 'sample_nsh',
     'nsh.desktop', 'nsh.single-instance', 'nsh.deep-link', 'nsh.package', 'nsh.file-operations');
   const packs = standalonePacks(scratch, 'nsh', 'rust');
@@ -467,6 +473,23 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   assert.ok(assertRustAgents(root).includes(localRules));
   product = path.join(member, 'Cargo.toml');
   assert.equal(applied.verification.inventorySha256, upgrade.after);
+  const patchHook = path.join(member, managed, 'skills/bifang-package-nsh/try-patches.mjs');
+  const { patchFramework } = await import(pathToFileURL(patchHook));
+  const series = path.join(scratch, 'framework-patches.json');
+  fs.writeFileSync(path.join(scratch, 'source.patch'), 'metadata fixture');
+  fs.writeFileSync(series, JSON.stringify({ schemaVersion: 1, patches: [{
+    id: 'sample', component: 'fixture', sourceRevision: patchFramework.revision,
+    supportedVersions: [patchFramework.version], file: 'source.patch', dependsOn: [],
+    sha256: createHash('sha256').update('metadata fixture').digest('hex'), targets: ['macos', 'android'],
+    verification: 'check', reason: 'test', retirementCondition: 'fixed',
+  }] }));
+  const inspect = [harness, 'patch', 'check', '--root', member, ...packs,
+    '--capability', 'nsh.package', '--request', series, '--target'];
+  const checked = JSON.parse(command(scratch, process.execPath, [...inspect, 'macos']));
+  assert.equal(checked.status, 'metadata-only');
+  const unsupported = invoke(scratch, process.execPath, [...inspect, 'android']);
+  assert.notEqual(unsupported.status, 0);
+  assert.match(unsupported.stderr, /项目未启用该补丁目标/u);
   assert.ok(applied.verification.skills.includes('nsh.app-update'));
   assert.ok(applied.verification.skills.includes('rust.core-review'));
   assert.ok(applied.verification.adapters.some(item => item.capability === 'nsh.adapter' && item.status === 'structure-verified'));

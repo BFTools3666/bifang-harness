@@ -5,6 +5,8 @@ description: 为 Web、桌面或移动原生 GUI 制定视觉方向、交互原�
 
 # 跨平台视觉与交互设计
 
+按项目实际变化选择对照稿。用相同内容比较[状态配色与对比度](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/color-and-contrast.md)、[字体与数字排版](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/typography.md)、[图标与图像适配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/icons-and-imagery.md)、[响应式空间分配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/responsive-layout.md)、[首屏构图与视觉层级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/visual-composition.md)、[交互连续性与动效](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/interaction-and-motion.md)。标出视觉焦点、操作优先级、可收缩与可裁区域、图片焦点和文字安全区，说明窄屏、矮屏、放大文字与替换真实内容后的取舍。
+
 从已确认的用户任务、目标设备和现有界面确定视觉重点、信息密度与主次动作。以 `ui.foundation` 和项目平台指南为基座，按本轮目标取用审美方向、图像选择和成品复核方法。上游参考见 [Taste Skill](https://github.com/Leonxlnx/taste-skill/blob/main/skills/taste-skill/SKILL.md)。
 
 - 设计或评审[业务页面](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/business-pages.md)时，在现有外壳中按角色走通入口、操作、结果与返回。先比较同模块的导航、首屏与组件，再确定操作空间。用[数据网格](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/data-grid.md)和[配置页](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/configuration-pages.md)的适用用例制作可操作原型，标明模拟行为和待接入的数据。

@@ -44,16 +44,18 @@ export function validateTaskGuides(catalog) {
   for (const capability of catalog.capabilities.values()) readIndex(path.dirname(capability.skill), capability);
 }
 
-/** 业务检索只读取同一项目已选择能力包的知识。读取参考不会激活能力。 */
+/** 任务检索只读取同一项目已选择能力包的知识。读取参考不会激活能力。 */
 export function loadTaskGuides(catalog, plan, task, project, installed) {
   const query = normalize(task);
   const packs = new Set(plan.steps.map(step => step.pack));
+  const active = new Set(plan.steps.map(step => step.id));
   const files = new Set(installed?.files.map(record => record.path));
   const guides = [];
   for (const capability of catalog.capabilities.values()) {
     if (!packs.has(capability.pack)) continue;
-    // 所有适配器都带入 ui.identity，只有本次加载图形界面基座时才需要页面规范。
-    if (capability.id === 'ui.foundation' && !plan.steps.some(step => step.id === capability.id)) continue;
+    // 普通检索允许查阅同包可选知识。聚焦时仅保留本次依赖和角色，图形页面始终要求实际启用基座。
+    if (!active.has(capability.id) && (plan.focus?.length || capability.id === 'ui.foundation' ||
+        capability.conflicts.some(id => active.has(id)))) continue;
     const source = path.dirname(capability.skill);
     const relative = 'skills/' + path.basename(source);
     const directory = files.has(relative + '/' + index)

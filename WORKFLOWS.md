@@ -44,6 +44,37 @@ Workspace 构建先用 `form package` 确定范围，用户已指定本地提交
 
 Agent 逐项将本轮业务事实与返回的 `taskGuides` 对照，结合项目现有代码判断适用规则。未覆盖的事实可改用明确的业务描述重新检索，或从成员适配器的场景表直接读取相近主题。知识读取由 Agent 完成，用户就业务、接口和配置决策提供输入。需要新增部署依赖、启停运行能力或改变接口合同的事项按现有 Plan 和工程层升级流程处理。
 
+### 工程与设计专项
+
+各角色对同一成员和同一组验收项交接。先用 `load --root <Workspace> --project <ID> --role <角色> --task <问题描述>` 核对 `steps` 与 `taskGuides`，例如“切换页面后旧数据又回来了”。需要专注一项已启用能力时加 `--focus <能力 ID>`，只检索该次加载的能力、依赖和随角色带入的能力。普通检索也可查阅同包可选参考。查阅不改变选择，既有成员沿用来源锁。编号只用于选读与验收。
+
+| 工程问题 | 维护位置 | 对照与反例 |
+| --- | --- | --- |
+| T01 异步一致性 | 共用语言与界面标准规定取消和有效提交，各端接入宿主事件 | 共享读取、乱序成功与失败、解绑和恢复 |
+| T02 资源效率 | 语言、渲染和持久化能力各管自己的执行路径 | 原始结果等价，复核取消响应和可比样本 |
+| T03 文件恢复 | 文件操作能力规定一致性，各端处理权限和路径 | 临写中断、替换失败、并发恢复与他人文件保留 |
+| T04 数据访问 | 各服务端持久化能力负责驱动和类型 | 同一连接交替空值和整数宽度，核对实际方言的回读 |
+| T05 字形处理 | 共用绘制指南，常规界面沿用宿主排版 | 混排、缺字、字重、窄宽度及测量绘制一致性 |
+| T06 框架补丁 | 阶段能力维护[登记与回执协议](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/references/framework-patches.md)，打包能力实施试应用 | 来源、依赖、摘要与目标检查，升级时重测原版并判断退役 |
+
+图形界面由 `ui.foundation` 维护可读性、空间和交互标准。`ui.visual-design` 处理艺术方向。网站沿用网站设计与验证入口。服务、命令行和纯终端不附带图形页面规范。
+
+[D01 状态配色与对比度](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/color-and-contrast.md) · [D02 字体与数字排版](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/typography.md) · [D03 图标与图像适配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/icons-and-imagery.md) · [D04 响应式空间分配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/responsive-layout.md) · [D05 首屏构图与视觉层级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/visual-composition.md) · [D06 交互连续性与动效](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/interaction-and-motion.md)
+
+1. 产品经理交接环境、规模、输入方式和可观察目标。设计人员给出适用的状态、主次、空间边界与交互结果。
+2. 项目经理将选中的主题、接口、ADR、对照条件和验收项纳入本轮 Plan，与用户确认后交给开发人员。开发人员从成员已选 Skill 接线，提交对应的测试、原始观察和未覆盖项。
+3. 测试人员用 `--role tester --task "异步验收 视觉验收"` 或相应的主题加“验收”读取 [QA 指南](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/SKILL.md)。从 `qa.verify` 所在目录运行 `node scripts/qa.mjs cases --topic T01 --topic D06` 取得候选用例。按实际变更选用并绑定环境，使用原有证据流程。分别记录静态、单测、组件、渲染、宿主和真机结论。缺少可比实测时不量化收益。
+4. 失败或待补证由项目经理协调修复和复测，保留不适用依据。通过后更新工程记录。用户明确授权发布构建且打包成功后，运维人员接收制品、适用的补丁回执和运行证据。
+
+#### 专项决策记录
+
+- ADR-01 由 Harness 维护跨端设计语义和质量标准，平台细节归各端。
+- ADR-02 Rust 与 React 共用实现标准分别维护在对应能力包，各端复用。
+- ADR-03 任务按需读参考，保留已有默认选择和依赖。
+- ADR-04 QA 维护测试方法与证据核验，Harness 负责阶段与调度。
+- ADR-05 补丁统一登记来源、版本、目标、依赖、验证和退役条件。适配器负责试应用与实际构建，Harness 按目标核对回执后归档。
+- ADR-06 通用规则保持业务无关，示例数据和故障注入限于隔离验证环境。
+
 ## 项目创建
 
 1. 产品经理按 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) 启动 `form create --workspace-members`（新建 Workspace）或 `form add --workspace-members`（追加已有 Workspace），按单问制先确认展示名（名称尚未确认时问「您要创建的项目名称叫什么？」）、外部不含中文的保存位置、负责人及 `--phase capabilities` 多选开发能力；仅用户明确要求空 Workspace 时走 `form workspace` 与 `create --empty-workspace`（初始化空根 Git 仓库，首个提交在追加成员并 `finalize` 后建立，跳过 Logo）。

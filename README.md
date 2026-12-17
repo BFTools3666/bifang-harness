@@ -28,6 +28,17 @@ Agent 使用同一个 Harness 命令行和 Workspace 成员清单。涉及推送
 - <a name="workspace-创建与追加"></a>**创建项目。** 对 Agent 说「创建项目」，或运行 `node scripts/harness.mjs form create --workspace-members` 读取创建表单。确认选型、Logo 和预览路径后创建。成功后在目标目录的 `workspace.json` 核对成员登记。 [按表单创建或追加成员](GUIDE.md#workspace-创建与追加)
 - <a name="按需安装与升级"></a>**预览接入已有 React Web 项目。** 执行快速开始返回的 `syncCommand`。用同步返回的 `cache` 和实际项目根目录运行 `upgrade --adopt`，查看识别到的技术栈与拟变更文件。 [查看预览命令和应用步骤](GUIDE.md#按需安装与升级)
 
+## 工程与设计专项
+
+[本次更新](CHANGELOG.md)补充 T01 至 T06 工程指南、D01 至 D06 设计标准及对应 QA 用例，保留现有能力选择。详见[工作流程与决策记录](WORKFLOWS.md#工程与设计专项)。
+
+```sh
+node scripts/harness.mjs load --select react-web.adapter --role designer --task "小字看不清，窗口缩小后按钮被挤掉" --packs-dir ..
+node scripts/harness.mjs load --select nsh.desktop --role tester --task "切换页面后旧数据又回来了，异步验收" --packs-dir ..
+```
+
+以上示例使用同级源码包。已有项目用 `--root <Workspace> --project <ID>` 替代示例选择。已登记框架补丁的项目按[补丁协议](.agents/skills/bifang-workflow-stages/references/framework-patches.md)执行 `patch check`，分别保留试应用、构建回执和运行结果。
+
 ## 指南与参考
 
 - [有哪些端和能力，分别由哪个包提供？](CAPABILITIES.md)

@@ -5,6 +5,8 @@ description: 以开发人员角色按已确认的 Plan、原型和接口合同�
 
 # 开发人员
 
+按[工程与设计专项](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#工程与设计专项)协作。按本轮 Plan 调用成员能力与共用标准，交回实现、反例、定向测试和证据缺口。
+
 - **入口触发**：接收用户已确认的 Plan、原型与接口合同，或承接项目创建/接入/升级后的核验、基线提交、日常编码、工作分支推送与创建 PR，以及调用内置发布能力（`release.workflow`）执行源码发布时进入。
 - **标准命令**：
   - 范围与按需加载：`scope --root <Workspace> --project <ID>`、`load --root <Workspace> --project <ID> --role developer [--focus <能力 ID>]`。

@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { artifactStamp, collectBuild, collectionDirectory, installerName } from './build-artifacts.mjs';
+import { patchPlan, reportedPatches, stagePatches } from './framework-patches.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
 import { cargoBuildResource, spawnStage } from './stage-runner.mjs';
 import { ordinaryPath, projectStatePath, relativeInside, sha256 } from './lifecycle-io.mjs';
@@ -18,6 +19,16 @@ export async function loadArtifactCollector(catalog, capability, action = 'ship'
 
 function deliveryModule(catalog, capability, action) {
   return import(pathToFileURL(catalog.capabilities.get(capability).hooks[action]).href);
+}
+
+export async function inspectFrameworkPatches(catalog, { capability, target, request, source }) {
+  if (!catalog.capabilities.get(capability)?.hooks.ship) throw new Error('需要已登记的打包能力');
+  const { patchFramework } = await deliveryModule(catalog, capability, 'ship');
+  const { evidence, contents } = patchPlan(request, patchFramework, target);
+  if (!contents.length) return { status: 'not-applicable', ...evidence };
+  if (!source) return { status: 'metadata-only', ...evidence };
+  const tree = await patchFramework.trial(source, contents);
+  return { status: 'trial-applied', tree, ...evidence };
 }
 
 export function workspaceBuildInputs(root, route) {
@@ -65,7 +76,7 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
   const { capability, target } = route;
   const { stage, version } = identity;
   const collect = await loadArtifactCollector(catalog, capability, action);
-  const { verifyArtifacts } = await deliveryModule(catalog, capability, action);
+  const { verifyArtifacts, patchFramework } = await deliveryModule(catalog, capability, action);
   if (verifyArtifacts !== undefined && typeof verifyArtifacts !== 'function') {
     throw new Error(capability + ' 的 verifyArtifacts 应为函数');
   }
@@ -92,6 +103,8 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
       throw new Error('Workspace 构建输入与预览不一致：' + capability);
     }
     const env = {
+      // Mask the parent process's patch paths, including during dependency preparation.
+      BIFANG_PATCH_MANIFEST: undefined, BIFANG_PATCH_PLAN: undefined, BIFANG_PATCH_RECEIPT: undefined,
       ...(identity.sourceHead ? { BIFANG_SOURCE_HEAD: identity.sourceHead } : {}),
       ...(inputs.length ? { BIFANG_WORKSPACE_INPUTS: JSON.stringify(inputs.map(input => input.path)) } : {}),
     };
@@ -119,6 +132,8 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
       projectRoot: root, cargoConfigFile, cargoConfigCandidate,
       timeout: 30 * 60_000, maxBuffer: 24 * 1024 * 1024, encoding: 'utf8',
     };
+    const patchEnv = {};
+    const patches = stagePatches(root, scratch, patchFramework, target, patchEnv);
     if (route.prepare) {
       const result = spawnStage(route.prepare, route.prepare.cwd ?? route.cwd, stage, env, options);
       if (result.error || result.status !== 0) {
@@ -129,11 +144,12 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
     if (JSON.stringify(workspaceBuildInputs(root, route)) !== JSON.stringify(inputs)) {
       throw new Error('准备打包时改变了 Workspace 构建输入：' + capability);
     }
-    const result = spawnStage({ ...route, args }, route.cwd, stage, env, options);
+    const result = spawnStage({ ...route, args }, route.cwd, stage, { ...env, ...patchEnv }, options);
     if (result.error || result.status !== 0) {
       throw new Error('能力包打包失败：' + (result.error?.message ?? (result.stderr || result.stdout || '').slice(-6000)));
     }
     if (collect && route.collectsDeclaredArtifact) declared.forEach(assertFresh);
+    const frameworkPatches = patches && reportedPatches(patchEnv.BIFANG_PATCH_RECEIPT, patches);
     const { stdout, stderr } = result;
     const sources = collect ? sourcePaths(await collect({ route, stdout, stderr, buildOutput }), route) : declared;
     const buildRoots = [snapshot, scratch];
@@ -154,7 +170,7 @@ export async function buildPackage({ catalog, root, route, identity, action = 's
       return { ...verification, ...(evidence ? { artifacts: evidence } : {}) };
     }, identity: {
       project: destination?.project ?? parentWorkspace(root)?.member?.id ?? path.basename(root),
-      ...identity, capability, target, host: { platform: process.platform, arch: process.arch },
+      ...identity, ...(frameworkPatches ? { frameworkPatches } : {}), capability, target, host: { platform: process.platform, arch: process.arch },
       artifactPurpose, releaseCandidate, signingStatus: identity.source === 'commit' ? 'unrecorded' : signingStatus,
     } });
     completed = { ...delivery, output: (stdout + stderr).trim().slice(-8000) };

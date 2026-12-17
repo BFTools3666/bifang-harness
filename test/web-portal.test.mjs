@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { projectStatePath } from '../scripts/lifecycle-io.mjs';
+import { stageEnvironment } from '../scripts/stage-runner.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { harnessJson as harness, runHarness, temporaryDirectory } from './workspace.mjs';
 
@@ -53,11 +54,19 @@ test('门户与 React Web 并存，追加成员复用站点工具，损坏的草
   assert.match(fs.readFileSync(path.join(site, 'WEBSITE.md'), 'utf8'), /website-verify/u);
   assert.match(fs.readFileSync(projectStatePath(member, 'bifang/skills/website-initialize/SKILL.md'), 'utf8'), /site\/WEBSITE.md/u);
   assert.deepEqual(harness('load', ...scope, '--focus', 'web-portal.verify').steps.map(step => step.name), ['website-verify']);
+  for (const [id, file, task] of [['design', 'visual-checks.md', '首屏太空'], ['verify', 'visual-evidence.md', '视觉验收']]) {
+    const relative = 'website-' + id + '/references/' + file;
+    const guide = harness('load', ...scope, '--focus', 'web-portal.' + id, '--task', task).taskGuides;
+    assert.deepEqual(guide.map(g => g.file), [projectStatePath(member, 'bifang/skills/' + relative)]);
+    assert.ok(fs.existsSync(path.join(site, '.agents/skills', relative)));
+  }
   assert.equal(harness('verify', ...scope).evidence[0].siteType, 'corporate');
   assert.equal(harness('version', ...scope).version, '0.1.0');
   assert.ok(harness('test', ...scope).results[0].passed > 0);
   // 从 Workspace 根直接运行生成的测试，也应定位到所属站点。
-  execFileSync(process.execPath, ['--test', path.join(site, 'scripts/portal.test.mjs')], { cwd: root });
+  const direct = execFileSync(process.execPath, ['--test', '--test-reporter=tap', path.join(site, 'scripts/portal.test.mjs')],
+    { cwd: root, env: stageEnvironment('test'), encoding: 'utf8' });
+  assert.match(direct, /^# pass [1-9]\d*$/mu);
   const upgrade = harness('upgrade', ...scope);
   assert.equal(upgrade.scan.projects[0].candidates[0].id, adapter);
   assert.equal(upgrade.after, upgrade.before);

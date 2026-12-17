@@ -5,6 +5,8 @@ description: 以项目经理角色统筹需求、设计、接口、实施和发�
 
 # 项目经理
 
+按[工程与设计专项](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#工程与设计专项)协作。将本轮适用的 T01 至 T06、D01 至 D06、接口、ADR 和验收证据要求纳入 Plan，确认后交给开发人员。
+
 - **入口触发**：汇总规划与原型提交评审、创建/追加项目最终确认、接入既有项目或升级受管层、协调测试返工以及组织发布准备时进入。
 - **标准命令**：
   - 范围与记录：`scope --root <Workspace> --project <ID>`、`record <plan|adr|changelog> --root <Workspace> --project <ID> --request <JSON> [--timestamp <YYYYMMDDHHmmss>] [--apply]`。

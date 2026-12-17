@@ -1,9 +1,11 @@
 ---
 name: bifang-ui-foundation
-description: 为图形界面设计、实现或验收业务页面、管理页、配置页和数据网格，覆盖角色入口、操作范围、交互原型、语义主题、控件、反馈和可访问性。
+description: 为图形界面设计、实现或验收业务页面、管理页、配置页和数据网格，覆盖角色入口、操作范围、交互原型、语义主题、文字对比度、图标、排版、响应式构图、交互与可访问性。
 ---
 
 # 共用界面基座
+
+按实际变化选读[状态配色与对比度](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/color-and-contrast.md)、[字体与数字排版](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/typography.md)、[图标与图像适配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/icons-and-imagery.md)、[响应式空间分配](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/responsive-layout.md)、[首屏构图与视觉层级](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/visual-composition.md)、[交互连续性与动效](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/interaction-and-motion.md)。交给开发和测试相同的中性边界输入，分别记录设计预期和宿主观察。
 
 先读 [UI 基座](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-ui-foundation/references/ui-foundation.md)。按项目所选框架加载实现标准，复用主题 Token、组件状态和可访问语义。
 
