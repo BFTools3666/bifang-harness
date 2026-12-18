@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { inspectWorkspaceBackend } from '../scripts/workspace-backend.mjs';
+import { workspaceRegistry } from '../scripts/workspace-cargo.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile as engine } from './workspace.mjs';
 
@@ -320,6 +321,32 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
   assert.equal(JSON.parse(read('workspace.json')).backend.member, 'suite_server');
   assert.match(read('suite_web/.env.dev'), /^VITE_WORKSPACE_API_PROXY=1$/mu);
   assert.match(read('suite_web/src/routes/index.tsx'), /createFileRoute\("\/"\)\(\{\}\)/u);
+});
+
+test('Rust Server and native members share the Cargo versions shipped in the Rust catalog', t => {
+  const { root, harness, writeRequest } = fixture(t);
+  const request = writeRequest({
+    adapterPlatforms: { 'rust-server': ['server'], nsh: ['macos'], tauri: ['macos'], cli: ['macos'], mcp: ['macos'] },
+    adapterOptions: {
+      'rust-server': { serverDatabase: 'mongo', serverCache: 'redis', serverAdvanced: true, serverGrpc: true },
+      nsh: { serverMode: 'create' }, tauri: { serverMode: 'create' },
+    },
+  });
+  harness('create', '--workspace-members', '--root', root, '--request', request,
+    '--select', 'rust-server.adapter', '--select', 'nsh.desktop', '--select', 'tauri.adapter',
+    '--select', 'cli.adapter', '--select', 'mcp.adapter', '--apply');
+
+  const registry = workspaceRegistry(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'));
+  const catalog = 'suite_nsh/.harness/bifang/skills/bifang-rust-dependency-review/references/registry-candidates.json';
+  const { crates } = JSON.parse(fs.readFileSync(path.join(root, catalog), 'utf8'));
+  for (const name of ['tokio', 'serde', 'jiff', 'rmcp', 'mongodb', 'redis', 'opendal', 'tonic']) {
+    assert.ok(registry.has(name) && Object.hasOwn(crates, name), name);
+  }
+  for (const [name, spec] of registry) {
+    if (Object.hasOwn(crates, name)) {
+      assert.equal((spec.version ?? spec).replace(/^=/u, ''), crates[name].version, name);
+    }
+  }
 });
 
 test('Rust Server form gates push and infrastructure options and generates the selected configuration', t => {

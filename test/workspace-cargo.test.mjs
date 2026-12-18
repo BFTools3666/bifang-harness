@@ -12,7 +12,7 @@ function write(root, relative, content) {
 }
 
 /** 模拟适配器在成员内生成的独立工作区，以及迁入 framework 的共享库。 */
-function memberWorkspace(root, id, { tokio = '{ version = "1.54.1", features = ["rt"] }', extra = '' } = {}) {
+function memberWorkspace(root, id, { tokio = '{ version = "1.54.2", features = ["rt"] }', extra = '' } = {}) {
   write(root, id + '/Cargo.toml', [
     '[workspace]', 'members = ["' + id + '_core", "' + id + '_app"]', 'resolver = "3"', '',
     '[workspace.metadata.bifang-harness]', 'project-id = "' + id + '"', 'target-platforms = ["macos"]', 'interfaces = ["gui"]', '',
@@ -22,7 +22,7 @@ function memberWorkspace(root, id, { tokio = '{ version = "1.54.1", features = [
   ].join('\n'));
   write(root, id + '/' + id + '_core/Cargo.toml', [
     '[package]', 'name = "' + id + '_core"', 'version.workspace = true', 'edition.workspace = true', '',
-    '[dependencies]', id + '_domain.workspace = true', 'serde = { version = "1.0.229", features = ["derive"], optional = true }', '',
+    '[dependencies]', id + '_domain.workspace = true', 'serde = { version = "1.0.230", features = ["derive"], optional = true }', '',
   ].join('\n'));
   write(root, id + '/' + id + '_core/src/lib.rs', '');
   write(root, id + '/' + id + '_app/Cargo.toml', [
@@ -55,8 +55,8 @@ test('member workspaces merge into one root registry and members only inherit fr
   fs.writeFileSync(path.join(root, 'Cargo.toml'), text);
 
   const registry = workspaceRegistry(text);
-  assert.deepEqual(registry.get('tokio'), { version: '1.54.1', features: ['rt'] });
-  assert.deepEqual(registry.get('serde'), { version: '1.0.229', features: ['derive'] });
+  assert.deepEqual(registry.get('tokio'), { version: '1.54.2', features: ['rt'] });
+  assert.deepEqual(registry.get('serde'), { version: '1.0.230', features: ['derive'] });
   assert.deepEqual(registry.get('alpha_domain'), { path: 'framework/alpha_domain' });
   assert.deepEqual(registry.get('beta_core'), { path: 'beta/beta_core' });
   assert.equal(text.match(/^tokio = /gmu).length, 1);
