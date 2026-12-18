@@ -26,7 +26,7 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(goPack.synced, false);
   assert.equal(goPack.syncCommand, 'node scripts/harness.mjs packs sync --pack go-server');
 
-  const nsh = harness('discover', '--query', 'NSH 0.10.0', '--cache-dir', cache);
+  const nsh = harness('discover', '--query', 'NSH 0.10.1', '--cache-dir', cache);
   assert.ok(nsh.matches.some(item => item.id === 'nsh.adapter' && item.synced === false));
 
   const rust = runRaw(['discover', '--pack', 'rust-server', '--query', 'Axum', '--cache-dir', cache]);
