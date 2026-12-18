@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertFields, readJson } from './catalog.mjs';
-import { gitDriver, workspaceGitDriver } from './git-capability.mjs';
+import { gitDriver, rustCommitScripts, workspaceGitDriver } from './git-capability.mjs';
 import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, projectStateDirectory, projectStatePath, readEntry } from './lifecycle-io.mjs';
 import { checkInstalledSkills, readLayer } from './managed-layer.mjs';
 import { checkProject, readCreation } from './project-lifecycle.mjs';
@@ -56,7 +56,7 @@ export async function finalizeProject({ catalog, values }) {
   const bytes = jsonBytes(record);
   fs.writeFileSync(file, bytes, { flag: 'wx' });
   try {
-    const result = prepared.driver.baseline({ paths: [...prepared.paths, verificationPath],
+    const result = prepared.driver.baseline({ paths: [...prepared.paths, verificationPath], rustHook: rustCommitScripts(prepared.plan),
       fallbackUsername: values['fallback-username'] });
     return { status: 'finalized', root, ...record, ...result };
   } catch (error) {

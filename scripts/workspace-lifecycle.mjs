@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
-import { initializeGitWorkspace, initializeGitWorkspaceFromCatalog } from './git-capability.mjs';
+import { initializeGitWorkspace, initializeGitWorkspaceFromCatalog, installRustCommitCheck } from './git-capability.mjs';
 import { jsonBytes, ordinaryPath, projectStatePath, writeTree } from './lifecycle-io.mjs';
 import { layerSourceCache } from './managed-layer.mjs';
 import { assertDownstreamLocation, emptyTarget, prepareProject, scaffoldProject } from './project-lifecycle.mjs';
@@ -145,6 +145,10 @@ function workspaceRustInstructions(entries) {
   return entries.map(({ prepared }) => rustAgentInstructions(prepared.bundle)).find(Boolean);
 }
 
+function rustMemberPlan(entries) {
+  return entries.find(({ prepared }) => prepared.plan.steps.some(step => step.id === 'rust.core'))?.prepared.plan;
+}
+
 export async function createWorkspaceProjects(input) {
   const { values, catalog, harnessRoot } = input;
   const root = creationRoot(values.root);
@@ -155,7 +159,7 @@ export async function createWorkspaceProjects(input) {
   const result = { ...names, ...workspaceCreationSummary(root, entries, backend) };
   if (!values.apply) return { status: 'preview', ...result };
   const projects = await installNewWorkspace(root, values, workspaceBlueprint(names, backend), {
-    plan: entries[0].prepared.plan,
+    plan: rustMemberPlan(entries) ?? entries[0].prepared.plan,
     rustInstructions: workspaceRustInstructions(entries),
     populate: async stagedRoot => {
       const staged = await scaffoldMembers(entries, stagedRoot, harnessRoot, true);
@@ -297,6 +301,8 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend, a
         for (const [index, edit] of agentEdits.entries()) {
           replaceWorkspaceFile(stage, 'next-workspace-agents-' + index, edit, workspaceUndo);
         }
+        const rust = monorepo && rustMemberPlan(entries);
+        if (rust) await installRustCommitCheck(workspace, rust);
         fs.renameSync(stagedManifest, current.file);
       } catch (error) {
         // A published directory may have received user edits while its name was visible.

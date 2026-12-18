@@ -1,4 +1,8 @@
-import { digest, importCapabilityScript } from './lifecycle-io.mjs';
+import fs from 'node:fs';
+import path from 'node:path';
+import { digest, importCapabilityScript, skillResourceFor } from './lifecycle-io.mjs';
+import { managedRustMembers, rustQuality } from './deslop.mjs';
+import { cargoBuildResource } from './stage-runner.mjs';
 
 const repository = steps => importCapabilityScript(steps, 'git.release', 'scripts/repository.mjs',
   '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
@@ -8,9 +12,36 @@ export async function gitDriver(plan, options) {
   return git(options);
 }
 
+export function rustCommitScripts(plan, cargoConfigFile) {
+  if (plan && !cargoConfigFile && !plan.steps.some(step => step.id === rustQuality)) return;
+  const rust = plan?.steps.find(step => step?.id === 'rust.core');
+  const gate = rust ? skillResourceFor(rust, plan)('rust.core', cargoBuildResource) : cargoConfigFile?.();
+  if (!gate) throw new Error('安装 deslop-please 提交检查需要 rust.core，请运行 packs sync --pack rust');
+  return {
+    'deslop.mjs': fs.readFileSync(new URL('./deslop.mjs', import.meta.url)),
+    'lifecycle-io.mjs': fs.readFileSync(new URL('./lifecycle-io.mjs', import.meta.url)),
+    'cargo_device_config.mjs': fs.readFileSync(gate),
+  };
+}
+
+export async function installRustCommitCheck(root, plan, catalog) {
+  if (!plan.steps.some(step => step?.id === rustQuality) || !fs.existsSync(path.join(root, '.git'))) return;
+  const driver = await gitDriver(plan, { root });
+  installCheck(driver, rustCommitScripts(plan, () => {
+    const rust = catalog?.capabilities.get('rust.core');
+    return rust && path.join(path.dirname(rust.skill), cargoBuildResource);
+  }));
+}
+
+function installCheck(driver, scripts) {
+  if (!driver.installRustHook) throw new Error('Git 能力包缺少 Rust 提交检查，请运行 packs sync --pack git');
+  driver.installRustHook(scripts);
+}
+
 export async function initializeGitWorkspace(plan, root) {
   const { initializeWorkspaceRepository } = await repository(plan.steps);
   initializeWorkspaceRepository(root);
+  await installRustCommitCheck(root, plan);
 }
 
 export async function initializeGitWorkspaceFromCatalog(catalog, root) {
@@ -23,16 +54,20 @@ export async function workspaceGitDriver(plans, options) {
   return gitDriver(plans[0], options);
 }
 
-export async function syncDevelopmentBranch({ root, catalog, remote, base }) {
+export async function syncDevelopmentBranch({ root, catalog, remote, base, cargoConfigFile }) {
   const driver = await gitDriver({ steps: [catalog?.capabilities.get('git.release')] }, { root });
   if (typeof driver.syncPrimary !== 'function') {
     throw new Error('当前 Git 能力包缺少 branch sync，请运行 packs sync --pack git');
   }
-  const result = await driver.withLock(() => driver.syncPrimary({ remote, base }));
+  const result = await driver.withLock(() => {
+    const sync = driver.syncPrimary({ remote, base });
+    if (managedRustMembers(root).length) installCheck(driver, rustCommitScripts(undefined, cargoConfigFile));
+    return sync;
+  });
   return { root, ...result };
 }
 
-export async function manageDevelopmentBranch({ root, plan, action, values }) {
+export async function manageDevelopmentBranch({ root, plan, action, values, cargoConfigFile, currentGit }) {
   const driver = await gitDriver(plan, { root });
   const start = action === 'start';
   if (typeof driver[start ? 'planBranch' : 'planCleanup'] !== 'function') {
@@ -43,12 +78,18 @@ export async function manageDevelopmentBranch({ root, plan, action, values }) {
   const inspect = () => start
     ? driver.planBranch({ type: values.type, summary: values.summary, date: values.date, remote, base: values.base })
     : driver.planCleanup(remote);
-  const execute = () => {
+  const execute = async () => {
     const current = inspect();
     const preview = { root, action, ...current };
     const sha256 = digest(preview);
     if (values.apply === undefined) return { status: 'preview', sha256, ...preview };
     if (values.apply !== sha256) throw new Error('分支预览已变化，请重新预览');
+    if (start && managedRustMembers(root).length) {
+      // 老项目建分支仍沿用锁定版本，仅本地钩子可用 branch sync 对应的当前 Git 包补装。
+      const hooks = driver.installRustHook ? driver :
+        await gitDriver({ steps: [currentGit()?.capabilities.get('git.release')] }, { root });
+      installCheck(hooks, rustCommitScripts(plan, cargoConfigFile));
+    }
     const result = start ? driver.createBranch(current) : driver.cleanBranches(current);
     return { ...preview, ...result, sha256, status: start ? 'created' : 'cleaned' };
   };

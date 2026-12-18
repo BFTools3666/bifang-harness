@@ -594,6 +594,18 @@ Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 
 
 每轮改动源码前，运行 `node scripts/harness.mjs branch sync --root <Git 项目根或 Workspace>`。新建工作分支后、续做已有分支和发布修复都要执行。Monorepo 可直接指定 Git 根，也可重复传入 `--project <ID>`，同一仓库只同步一次。分仓 Workspace 每次传入一个 `--project <ID>`。默认选择 `origin` 或唯一的远端，并识别其 `main` 或 `master`，需要时通过 `--remote` 和 `--base` 指定。
 
+下游启用 `rust.best-practices` 时，Harness 在本地仓库安装 `pre-commit`。钩子保存在 Git 本地目录中，不随克隆传递。新克隆或旧项目在新版 Harness 目录分别更新 `branch sync` 优先读取的两个单包缓存，再同步下游主线并补装钩子。
+
+```sh
+node scripts/harness.mjs packs sync --pack git
+node scripts/harness.mjs packs sync --pack rust
+node scripts/harness.mjs branch sync --root /path/to/workspace
+```
+
+使用同级源码包时跳过前两步，给 `branch sync` 传 `--packs-dir ..`。
+
+只有暂存区改动包含 `.rs` 或 `Cargo.toml` 时，`git commit` 才运行 `deslop-please`。检查读取临时导出的完整暂存快照和其中的 `deslop-allow.txt`。已有基线时只阻断未列入基线的诊断。缺少工具、检查失败或发现新问题时保留工作区和暂存区，处理后重试提交。Harness `push` 仍会独立复查。
+
 `branch sync` 使用当前 Git 能力包。先用 `packs sync --pack git` 更新缓存；本地联调时跳过 `packs sync`，给 `branch sync` 传 `--packs-dir ..`。项目继续使用原有版本锁。命令在本地 `main` 或 `master` 仅执行快进，工作分支通过合并保留已有提交。如果远端提交已经包含在当前分支，保留现有工作区改动。远端不可达、非空远端缺少主线、工作区有改动且需要合并，或合并冲突时，先处理阻断原因再重新同步。无远端或已确认远端为空时仅可继续首次初始化。
 
 用户说「提交」时，在工作分支提交本轮变更，已有本轮提交时直接沿用，随后运行 `push`。命令先同步远端主分支，通过检查后推送工作分支、创建或更新面向主分支的 PR 并尝试自动合并。默认执行时若发现远端主分支前进，自动重新同步并运行门禁，最多三次尝试。按 `--apply` 摘要执行时遇到主分支移动，需重新预览。默认使用 `origin` 或唯一已配置的远端。空远端先推送初始主分支，之后在工作分支上创建 PR。明确要求「仅本地提交」时，完成本地提交后结束。

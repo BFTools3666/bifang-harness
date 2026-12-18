@@ -47,7 +47,7 @@ export function memberStateRelative(id) {
   return '.harness/projects/' + id;
 }
 
-function monorepoProjects(workspace) {
+export function monorepoProjects(workspace) {
   const file = path.join(workspace, 'workspace.json');
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ||
       !fs.lstatSync(path.join(workspace, '.harness/run-workspace.mjs'), { throwIfNoEntry: false })?.isFile()) return [];

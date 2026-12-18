@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { installRustCommitCheck } from './git-capability.mjs';
 import { assertIds, readJson } from './catalog.mjs';
 import { orderCapabilities, planSelection, qaVerifyId } from './selection.mjs';
 import { buildLayer, checkInstalledSkills, diffFiles, installLayer, readLayer } from './managed-layer.mjs';
@@ -593,6 +594,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot, ins
           file: projectStatePath(project, agentRulesReceiptName), before: receiptBefore, after: receiptAfter,
         }, undo);
       }
+      await installRustCommitCheck(parent?.manifest.repository === 'monorepo' ? workspaceRoot : project, plan, catalog);
       return { ...installation, framework: report };
     }, recheck);
   });

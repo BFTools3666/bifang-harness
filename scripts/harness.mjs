@@ -287,6 +287,11 @@ function currentCargoGate(values) {
   };
 }
 
+function currentGitCatalog(values) {
+  return values['packs-dir'] !== undefined ? commandCatalog('branch', values, { packs: ['git'] })
+    : openCurrentGitCatalog(packCache(values['cache-dir']), readPackRegistry());
+}
+
 function developmentGitRoot(values) {
   const directory = projectRoot(values.root);
   const workspace = workspaceAt(directory);
@@ -393,9 +398,8 @@ async function run([command, ...args]) {
   }
   if (command === 'branch' && stage === 'sync') {
     const root = developmentGitRoot(values);
-    const catalog = values['packs-dir'] !== undefined ? commandCatalog(command, values, { packs: ['git'] })
-      : openCurrentGitCatalog(packCache(values['cache-dir']), readPackRegistry());
-    return json(await syncDevelopmentBranch({ root, catalog, remote: values.remote, base: values.base }));
+    return json(await syncDevelopmentBranch({ root, catalog: currentGitCatalog(values), remote: values.remote,
+      base: values.base, cargoConfigFile: currentCargoGate(values) }));
   }
   if (values.selection !== undefined && values.select !== undefined) {
     throw new Error('--selection 与 --select 请选择一种');
@@ -621,7 +625,8 @@ async function runSingle(command, values, stage, backend) {
   const plan = members ? planWorkspaceMembers(catalog, chosen ?? []) : planSelection(catalog, chosen ?? [], values.focus, role?.capabilities);
   if (command === 'branch') {
     const directory = projectRoot(values.root);
-    return json(await manageDevelopmentBranch({ root: monorepoMember(directory)?.root ?? directory, plan, action: stage, values }));
+    return json(await manageDevelopmentBranch({ root: monorepoMember(directory)?.root ?? directory, plan, action: stage, values,
+      cargoConfigFile: currentCargoGate(values), currentGit: () => currentGitCatalog(values) }));
   }
   if (command === 'form') {
     const formRoot = installed && (creationFormRoot ??

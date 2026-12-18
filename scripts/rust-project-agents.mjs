@@ -1,7 +1,7 @@
 import { appendBlock } from './lifecycle-io.mjs';
 
 export function rustAgentInstructions(bundle) {
-  const blocks = ['agents-deslop-please.md', 'agents-database-tls.md']
+  const blocks = ['agents-deslop-please.md', 'agents-rust-commit.md', 'agents-database-tls.md']
     .map(name => bundle.files.get('skills/bifang-rust-best-practices/references/' + name)?.bytes.toString('utf8'))
     .filter(Boolean);
   return blocks.length ? blocks : undefined;
