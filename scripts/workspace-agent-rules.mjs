@@ -138,12 +138,13 @@ function mergeScopedRules(content, rules, rustInstructions) {
   if (shared.startsWith('# Workspace') && shared.includes(previousBuildHelp + 'Harness 将制品收集至根目录')) {
     shared = shared.replace(previousBuildHelp, localBuildHelp);
   }
-  content = appendRustAgentInstructions(shared, rustInstructions, newline) + (start < 0 ? '' : content.slice(start));
-  const commonRust = normalized(rustInstructions ?? '');
+  const merged = appendRustAgentInstructions(shared, rustInstructions, newline);
+  content = merged + (start < 0 ? '' : content.slice(start));
+  const commonRust = (rustInstructions ?? []).map(normalized).reverse().filter(block => normalized(merged).includes(block));
   for (const { source, scope, text } of rules) {
     let body = text;
-    if (commonRust && normalized(content.split(section, 1)[0]).includes(commonRust) && body.endsWith(commonRust)) {
-      body = body.slice(0, -commonRust.length).trimEnd();
+    for (const block of commonRust) {
+      if (body.endsWith(block)) body = body.slice(0, -block.length).trimEnd();
     }
     if (!body || body === normalized(shared)) continue;
     if (!content.includes(section)) content = appendBlock(content, section + '\n' + heading);

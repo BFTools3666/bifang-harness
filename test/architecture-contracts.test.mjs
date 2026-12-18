@@ -41,6 +41,11 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   const standardsMatches = JSON.parse(rustStandards.stdout).matches;
   assert.ok(standardsMatches.some(item => item.pack === 'rust' && item.synced === false));
   assert.ok(standardsMatches.some(item => item.id === 'rust-server.adapter' && item.synced === false));
+  for (const term of ['SeaQuery', 'Rustls']) {
+    const result = runRaw(['discover', '--query', term, '--cache-dir', cache]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).matches.map(item => item.pack).sort(), ['rust', 'rust-server']);
+  }
   const rustTopics = runRaw(['discover', '--pack', 'rust-server', '--query', '事务发件箱 上游超时', '--cache-dir', cache]);
   assert.equal(rustTopics.status, 0, rustTopics.stderr);
   assert.ok(JSON.parse(rustTopics.stdout).matches.some(item => item.id === 'rust-server.adapter' && item.synced === false));

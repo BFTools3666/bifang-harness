@@ -192,6 +192,7 @@ test('a standalone Cargo project gets structure review guidance during automatic
   const instructions = fs.readFileSync(agents, 'utf8');
   assert.ok(instructions.includes(listing));
   assert.match(instructions, /`deslop-please --lang rust`/u);
+  assert.match(instructions, /SeaORM.*Entity.*SeaQuery.*SQLx.*Rustls/su);
   assert.equal(fs.existsSync(path.join(adopted.root, 'AGENTS.md')), false);
 
   const manual = '# Existing Rust rules\n\nUse [deslop-please](' + url + ') to review module structure.\n' +
@@ -199,9 +200,13 @@ test('a standalone Cargo project gets structure review guidance during automatic
     'Draw a diagram of the current and proposed module structure.\n';
   fs.writeFileSync(agents, manual);
   const upgrade = run('upgrade', adopted.root);
-  assert.equal(upgrade.framework.files.some(item => item.path === 'AGENTS.md'), false);
+  assert.ok(upgrade.migration.workspaceFiles.some(item => item.path === 'AGENTS.md'));
   run('upgrade', adopted.root, '--apply', upgrade.sha256);
-  assert.equal(fs.readFileSync(agents, 'utf8'), manual);
+  const updated = fs.readFileSync(agents, 'utf8');
+  assert.ok(updated.startsWith(manual));
+  assert.equal(updated.split(url).length, 2);
+  assert.match(updated, /SeaORM.*Entity.*SeaQuery.*SQLx.*Rustls/su);
+  assert.ok(!run('upgrade', adopted.root).migration.workspaceFiles.some(item => item.path === 'AGENTS.md'));
 });
 
 test('an existing frontend can adopt the workflow and later enable its adapter', t => {
@@ -488,12 +493,18 @@ test('finalize commits a case-only rename of root Agent rules without staging un
 test('adding Rust instructions preserves CRLF and merges identical member rules into one group', t => {
   const root = fixture(t, 'workspace_rules_crlf');
   write(root, 'AGENTS.md', '<!-- bifang:workspace-agent-rules -->\r\n');
-  const bytes = Buffer.from('Keep the public API stable.\n');
-  const memberFiles = [{ relative: 'src/AGENTS.md', bytes }, { relative: 'tests/AGENTS.md', bytes }];
+  const rustInstructions = ['## Rust\n\nRun Cargo checks.\n', '## Database\n\nUse entities.\n'];
+  const custom = 'Keep the public API stable.\n';
+  const memberFiles = [
+    { relative: 'src/AGENTS.md', bytes: Buffer.from(custom + rustInstructions[0]) },
+    { relative: 'tests/AGENTS.md', bytes: Buffer.from(custom + rustInstructions.join('\n')) },
+  ];
   const { after } = planWorkspaceAgentRules(root, {
-    directory: 'legacy', memberFiles, moves: [], rustInstructions: '## Rust\n\nRun Cargo checks.\n',
+    directory: 'legacy', memberFiles, moves: [], rustInstructions,
   });
   const rules = after.toString('utf8');
+  assert.equal(rules.split('Run Cargo checks.').length, 2);
+  assert.equal(rules.split('Use entities.').length, 2);
   assert.equal(rules.match(/<!-- bifang:project-agent-rules:/gu)?.length, 1);
   assert.ok(rules.includes('legacy/src/AGENTS.md'));
   assert.ok(rules.includes('legacy/tests/AGENTS.md'));

@@ -218,6 +218,20 @@ test('host adapters expand the applicable shared language standards', () => {
   assert.ok(strings.indexOf('react.i18n') < strings.indexOf('tauri.i18n'));
 });
 
+test('Rust hosts load the shared database and TLS rules without a server dependency', () => {
+  for (const term of ['SeaORM', 'SeaQuery', 'SQLx', 'Rustls']) {
+    const { matches } = harness('discover', '--pack', 'rust', '--query', term);
+    assert.ok(matches.some(step => step.id === 'rust.dependency-review'), term);
+  }
+  for (const adapter of ['nsh.desktop', 'tauri.adapter', 'cli.adapter', 'mcp.adapter', 'rust-server.adapter']) {
+    const { steps, taskGuides } = harness('load', '--select', adapter, '--task', '本地数据库查询和 TLS');
+    const standard = steps.find(step => step.id === 'rust.best-practices');
+    assert.match(standard.content, /SeaORM.*Entity.*SeaQuery.*SQLx.*Rustls/su);
+    assert.ok(taskGuides.some(guide => guide.file.endsWith('technology-standards.md')), adapter);
+    assert.equal(steps.some(step => step.id === 'rust-server.persistence'), adapter === 'rust-server.adapter');
+  }
+});
+
 test('Rust writing is shared while reviews and migration load on demand', () => {
   const core = harness('load', '--select', 'rust.core');
   assert.deepEqual(ids(core), ['rust.best-practices', 'rust.core']);

@@ -31,6 +31,8 @@ node scripts/harness.mjs packs sync --pack cli --pack mcp
 
 Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run "--" scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。PowerShell 调用 `pnpm.ps1` 时请保留 `"--"` 的引号。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 阶段测试保留各自的进程集成测试，并运行已迁入 `framework/` 的领域库测试。若两端属于同一产品，按 [CLI 与 MCP 共用领域库](.agents/skills/bifang-workflow-workspace/references/cli-mcp-shared-core.md) 连接到同一个业务库。
 
+Rust 服务端与客户端（含本地 SQLite）统一按 SeaORM Entity 模式访问关系型数据库，用 SeaQuery 构造查询。仅当复杂查询难以表达或实测需要性能优化时，才考虑直接使用 SQLx。TLS 统一用 Rustls。用 `node scripts/harness.mjs load --root <Workspace> --project <ID> --task "数据库查询 Rustls"` 加载所选成员的[共用 Rust 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/references/technology-standards.md)。
+
 Rust 共用 Core 带入 BeautifulRust 写法指引。专项审查与迁移可通过 `rust.review`、`rust.migration` 选择。React 共用包维护组件、状态、请求和验证等实现契约。
 
 ## 共用治理能力包
@@ -176,7 +178,7 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，展示各端可用的起步能力并补齐适用配置。用途和需求只记录用户主动提供的内容，省略用途时用各端的开发能力名称登记。NSH 可选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建，并各自选择暂不接入后端、接入已有服务或接入同批新建的 Go Server 或 Rust Server。已有服务填写可访问的 HTTP(S) 开发地址。React Web 默认生成空白页面，可选身份认证接入指导和列表与表格能力，支付暂无创建预设。
 
-门户网站适合企业官网、营销型网站、产品网站、博客站和营销单页。选择 `web-portal.adapter` 后，按 [门户表单](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-initialize/references/creation-form.json) 设置 `adapterPlatforms` 中的 `"web-portal": ["web"]`，在 `adapterOptions` 中记录已确认的选项，例如 `"web-portal": {"siteType":"corporate","method":"hugo"}`。纯静态用 `plain-static`，未定的建站方式可省略。建站工具依赖 Python 3.10+。同选 React Web 会分别生成 `_portal` 和 `_web` 两个成员。
+门户网站适合企业官网、营销型网站、产品网站、博客站和营销单页。选择 `web-portal.adapter` 后，按 [门户表单](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-initialize/references/creation-form.json) 设置 `adapterPlatforms` 中的 `"web-portal": ["web"]`，在 `adapterOptions` 中记录已确认的选项，例如 `"web-portal": {"siteType":"corporate","method":"hugo"}`。纯静态用 `plain-static`，未定的建站方式可省略。建站工具使用主 Harness 的 Node.js 环境和标准库。同选 React Web 会分别生成 `_portal` 和 `_web` 两个成员。
 
 创建后从门户成员的 `site/WEBSITE.md` 继续配置、内容规划、设计与实现。按站点的 `docs/site/runtime.md` 构建后，在 Workspace 根运行 `pnpm run dev <成员 ID>` 预览。工程检查通过后，仍须按 `website-verify` 检查页面和交互，完成本地验收。
 

@@ -114,15 +114,15 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust",
       "branch": "main",
       "title": "共用 Rust 标准",
-      "summary": "Rust 共用技术标准与依赖准入，覆盖 Tokio、Jiff、Serde、tracing、Cargo 工作区、代码审查与迁移。",
-      "keywords": ["Rust", "Rust 技术标准", "Rust 事实标准", "Tokio", "Jiff", "Serde", "tracing", "Cargo", "BeautifulRust", "Core", "rust-anything", "代码审查", "迁移", "T01", "异步任务取消", "T02", "数据处理与资源效率", "内存上涨", "T03", "文件恢复", "原子写入", "T05", "字形处理", "字素簇", "图片文字缺字"]
+      "summary": "Rust 共用技术标准与依赖准入，覆盖客户端和服务端的 SeaORM Entity、SeaQuery、Rustls，以及 Tokio、Jiff、Serde、tracing、Cargo 工作区、代码审查与迁移。",
+      "keywords": ["Rust", "Rust 技术标准", "Rust 事实标准", "数据库", "本地数据库", "SQLite", "PostgreSQL", "MySQL", "SeaORM", "Entity", "SeaQuery", "SQLx", "TLS", "Rustls", "HTTPS", "Tokio", "Jiff", "Serde", "tracing", "Cargo", "BeautifulRust", "Core", "rust-anything", "代码审查", "迁移", "T01", "异步任务取消", "T02", "数据处理与资源效率", "内存上涨", "T03", "文件恢复", "原子写入", "T05", "字形处理", "字素簇", "图片文字缺字"]
     },
     "rust-server": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-rust-server",
       "branch": "main",
       "title": "Rust Server",
-      "summary": "Rust Server 默认技术栈与业务规则，涵盖 Tokio、Axum/Tower、Scalar/OpenAPI、async-graphql、SeaORM 和按需基础设施。",
-      "keywords": ["Rust Server", "Rust 技术标准", "Rust 事实标准", "Rust Server 技术栈", "Axum", "Tokio", "async-graphql", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换", "数据库迁移", "应用更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T04", "参数类型", "预编译语句"],
+      "summary": "Rust Server 默认技术栈与业务规则，涵盖 Tokio、Axum/Tower、Scalar/OpenAPI、async-graphql、SeaORM Entity、SeaQuery、Rustls 和按需基础设施。",
+      "keywords": ["Rust Server", "Rust 技术标准", "Rust 事实标准", "Rust Server 技术栈", "Axum", "Tokio", "async-graphql", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "Entity", "SeaQuery", "TLS", "Rustls", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换", "数据库迁移", "应用更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T04", "参数类型", "预编译语句"],
       "creation": {
         "order": 6,
         "adapter": "rust-server.adapter",

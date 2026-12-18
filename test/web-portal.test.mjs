@@ -50,7 +50,8 @@ test('门户与 React Web 并存，追加成员复用站点工具，损坏的草
   assert.equal(read(profile).defaultLanguage, null);
   assert.equal(read(path.join(site, '.harness/analytics.json')).enabled, false);
   assert.equal(fs.existsSync(path.join(site, 'AGENTS.md')), false);
-  assert.equal(fs.existsSync(path.join(site, 'scripts/initialize_site.py')), false);
+  assert.equal(fs.existsSync(path.join(site, 'scripts/initialize_site.mjs')), false);
+  assert.ok(fs.existsSync(path.join(site, 'scripts/validate_harness.mjs')));
   assert.match(fs.readFileSync(path.join(site, 'WEBSITE.md'), 'utf8'), /website-verify/u);
   assert.match(fs.readFileSync(projectStatePath(member, 'bifang/skills/website-initialize/SKILL.md'), 'utf8'), /site\/WEBSITE.md/u);
   assert.deepEqual(harness('load', ...scope, '--focus', 'web-portal.verify').steps.map(step => step.name), ['website-verify']);
@@ -65,7 +66,7 @@ test('门户与 React Web 并存，追加成员复用站点工具，损坏的草
   assert.ok(harness('test', ...scope).results[0].passed > 0);
   // 从 Workspace 根直接运行生成的测试，也应定位到所属站点。
   const direct = execFileSync(process.execPath, ['--test', '--test-reporter=tap', path.join(site, 'scripts/portal.test.mjs')],
-    { cwd: root, env: stageEnvironment('test'), encoding: 'utf8' });
+    { cwd: root, env: { ...stageEnvironment('test'), PATH: '' }, encoding: 'utf8' });
   assert.match(direct, /^# pass [1-9]\d*$/mu);
   const upgrade = harness('upgrade', ...scope);
   assert.equal(upgrade.scan.projects[0].candidates[0].id, adapter);

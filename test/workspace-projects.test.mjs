@@ -735,6 +735,8 @@ test('Workspace starts empty and accepts many separate projects of different and
   const appendedAgents = fs.readFileSync(agents, 'utf8');
   assert.ok(appendedAgents.startsWith(originalAgents));
   assert.equal([...appendedAgents.matchAll(deslopUrl)].length, 1);
+  assert.equal(appendedAgents.split('SeaQuery').length, 2);
+  assert.match(appendedAgents, /SeaORM.*Entity.*SeaQuery.*SQLx.*Rustls/su);
   fs.writeFileSync(agents, originalAgents);
   const rustMember = ['--root', root, '--project', 'ops_nsh'];
   const rustUpgrade = harness('upgrade', ...rustMember);

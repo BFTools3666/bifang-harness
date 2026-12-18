@@ -176,7 +176,7 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   const defaultServerCargo = fs.readFileSync(path.join(root, 'suite_server/server/Cargo.toml'), 'utf8');
   assert.match(defaultServerCargo, /^default = \["graphql"\]$/mu);
   assert.doesNotMatch(defaultServerCargo, /^sea-orm\b/mu);
-  assert.doesNotMatch(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^(?:sea-orm|rdkafka|rocketmq-|opendal|mongodb|redis)\b/mu);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^(?:sea-orm|krafka|rdkafka|rocketmq-|opendal|mongodb|redis)\b/mu);
   assert.equal(fs.existsSync(path.join(root, 'suite_server/server/src/sqlite.rs')), false);
 
   const selection = ['--select', 'go-server.adapter', '--select', 'react-web.adapter'];
@@ -259,6 +259,12 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
     assert.ok(standards.taskGuides.some(guide => guide.file === path.join(root, file)), file);
   }
   assert.match(read(generalStandard), /\bJiff\b/u);
+  const databaseGuides = harness('load', '--root', root, '--project', 'suite_server', '--role', 'developer',
+    '--task', 'SeaORM Entity SeaQuery SQLx Rustls');
+  for (const file of [generalStandard, serverStandard]) {
+    assert.ok(databaseGuides.taskGuides.some(guide => guide.file === path.join(root, file)), file);
+    assert.match(read(file), /SeaORM.*Entity.*SeaQuery.*SQLx.*Rustls/su);
+  }
   const standardLink = path.relative(path.dirname(serverStandard), generalStandard).split(path.sep).join('/');
   assert.ok(read(serverStandard).includes('](' + standardLink + ')'));
   const authStandard = harness('load', '--root', root, '--project', 'suite_server', '--role', 'developer',
@@ -523,7 +529,7 @@ test('Plasmo Extension with Rust Server skips Go transport, dual Tauri members m
   assert.match(rustHttp, /http:\/\/localhost:1420/u);
   assert.match(rustHttp, /http:\/\/127\.0\.0\.1:8790/u);
   const rootCargo = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
-  assert.doesNotMatch(rootCargo, /^(?:rdkafka|rocketmq-|mongodb|redis)\b/mu);
+  assert.doesNotMatch(rootCargo, /^(?:krafka|rdkafka|rocketmq-|mongodb|redis)\b/mu);
   const serverCargo = fs.readFileSync(path.join(root, 'suite_server/server/Cargo.toml'), 'utf8');
   assert.doesNotMatch(serverCargo, /opendal\/services-(?:s3|oss|cos)\b/u);
 

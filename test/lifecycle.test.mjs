@@ -19,6 +19,7 @@ const deslopUrl = 'https://github.com/deterministic-machines/deslop-please';
 function assertRustAgents(root, relative = 'AGENTS.md') {
   const instructions = fs.readFileSync(path.join(root, relative), 'utf8');
   assert.equal(instructions.split(deslopUrl).length, 2);
+  assert.match(instructions, /SeaORM.*Entity.*SeaQuery.*SQLx.*Rustls/su);
   for (const requirement of ['cargo install deslop-please', 'deslop-please --lang rust',
     'module-cycle', 'tangle', 'field-leak', 'shallow-module']) {
     assert.ok(instructions.includes(requirement), requirement);
@@ -383,12 +384,13 @@ test('Tauri creation materializes only applicable skills and preserves opt-in pl
     assert.deepEqual(fs.readFileSync(path.join(nativeDirectory, relative)), selectedIcons.get(path.basename(relative)));
   }
   assert.match(cargoManifest, /^rust-version = "1\.100\.0"$/mu);
-  assert.match(cargoManifest, /^tauri = "~2\.13\.0"$/mu);
+  assert.match(cargoManifest, /^tauri = "~2\.13\.1"$/mu);
+  assert.match(cargoManifest, /^tauri-build = "2\.8\.1"$/mu);
   assert.doesNotMatch(cargoManifest, /tauri-plugin-updater/u);
   assert.equal(tauriConfig.plugins?.updater, undefined);
   assert.match(cargoManifest, /^tauri-plugin-dialog = \{ version = "2\.9\.0", default-features = false, features = \["xdg-portal"\] \}$/mu);
   assert.equal(frontendManifest.dependencies['@tauri-apps/api'], '>=2.13.0 <2.14.0');
-  assert.equal(frontendManifest.devDependencies['@tauri-apps/cli'], '>=2.13.0 <2.14.0');
+  assert.equal(frontendManifest.devDependencies['@tauri-apps/cli'], '>=2.13.1 <2.14.0');
   assert.deepEqual(tauriConfig.bundle.linux.deb.depends, ['xdg-desktop-portal', 'zenity']);
   assert.match(fs.readFileSync(path.join(root, 'docs/GUI_APP_PROFILE.md'), 'utf8'), /^deep_link = enabled$/mu);
   const native = fs.readFileSync(path.join(root, 'sample_tauri_gui/src-tauri/src/lib.rs'), 'utf8');
