@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { byCodeUnit } from './lifecycle-io.mjs';
 import { backendFieldIds } from './shared-creation-fields.mjs';
+import { searchEntries } from './knowledge-query.mjs';
 import { dependencyPacks, packOf } from './pack-dependencies.mjs';
 
 export const phases = ['prepare', 'implement', 'verify', 'deliver'];
@@ -575,31 +576,23 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
     throw new Error('未知能力包：' + pack);
   }
   if (phase !== undefined && !phases.includes(phase)) throw new Error('无效的阶段：' + phase);
-  const terms = query.trim().normalize('NFKC').toLowerCase().split(/\s+/u).filter(Boolean);
-  const matches = [];
+  const entries = [];
   for (const { id, title, ...entry } of catalog.capabilities.values()) {
     if ((pack !== undefined && entry.pack !== pack) || (phase !== undefined && entry.phase !== phase)) continue;
     const { name, description } = readSkill({ id, ...entry });
     const keywords = entry.keywords ?? [];
-    const fields = [id, title, name, ...keywords].map(value => value.normalize('NFKC').toLowerCase());
-    const detail = description.normalize('NFKC').toLowerCase();
-    if (!terms.every(term => fields.some(value => value.includes(term)) || detail.includes(term))) continue;
-    const score = terms.reduce((sum, term) => sum + (fields.includes(term) ? 2 :
-      fields.some(value => value.includes(term)) ? 1 : 0), 0);
-    matches.push({ score, item: { id, title, pack: entry.pack, phase: entry.phase, name, description, keywords,
-      ...Object.fromEntries(relationFields.map(field => [field, entry[field]])),
-      ...(entry.source ? { source: entry.source } : {}) } });
+    entries.push({ fields: [id, title, name, ...keywords], detail: description,
+      item: { id, title, pack: entry.pack, phase: entry.phase, name, description, keywords,
+        ...Object.fromEntries(relationFields.map(field => [field, entry[field]])),
+        ...(entry.source ? { source: entry.source } : {}) } });
   }
   for (const entry of externalIndex) {
     if (installedIds.has(entry.id) || (pack !== undefined && entry.id !== pack)) continue;
     if (phase !== undefined && phase !== 'implement' && entry.creation) continue;
     const fields = [entry.id, entry.title, ...(entry.creation ? [entry.creation.adapter, entry.creation.label] : []),
-      ...entry.keywords].map(value => value.normalize('NFKC').toLowerCase());
-    const detail = (entry.summary + ' ' + (entry.creation?.description ?? '')).normalize('NFKC').toLowerCase();
-    if (!terms.every(term => fields.some(value => value.includes(term)) || detail.includes(term))) continue;
-    const score = terms.reduce((sum, term) => sum + (fields.includes(term) ? 2 :
-      fields.some(value => value.includes(term)) ? 1 : 0), 0);
-    matches.push({ score, item: {
+      ...entry.keywords];
+    const detail = entry.summary + ' ' + (entry.creation?.description ?? '');
+    entries.push({ fields, detail, item: {
       id: entry.creation?.adapter ?? entry.id,
       title: entry.creation?.label ?? entry.title,
       pack: entry.id,
@@ -610,7 +603,8 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
       source: { url: entry.url, branch: entry.branch },
     } });
   }
-  return matches.sort((a, b) => b.score - a.score || byCodeUnit(a.item.id, b.item.id)).map(({ item }) => item);
+  return searchEntries(entries, query).sort((a, b) => Number(b.complete) - Number(a.complete) ||
+    b.score - a.score || byCodeUnit(a.item.id, b.item.id)).map(({ item }) => item);
 }
 
 /** 源工作区验收同时检查所有入口的可达性与互相引用。 */

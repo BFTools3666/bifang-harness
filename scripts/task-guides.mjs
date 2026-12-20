@@ -1,17 +1,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, readJson } from './catalog.mjs';
+import { normalizeQuery as normalize, taskTopics } from './knowledge-query.mjs';
 import { ordinaryPath, projectStatePath } from './lifecycle-io.mjs';
 
 const index = 'references/task-guides.json';
 const guidePath = /^(?:SKILL\.md|references\/[a-z0-9]+(?:-[a-z0-9]+)*\.md)$/u;
-const normalize = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
 
 function matchesTrigger(query, trigger) {
   const term = normalize(trigger);
-  if (!/^[a-z0-9][a-z0-9. _/-]*$/u.test(term)) return query.includes(term);
+  const start = /^[a-z0-9]/u.test(term) ? '(?<![a-z0-9])' : '';
+  const end = /[a-z0-9]$/u.test(term) ? '(?![a-z0-9])' : '';
+  if (!start && !end) return query.includes(term);
   const escaped = term.replace(/[.*+?^\${}()|[\]\\]/gu, '\\$&');
-  return new RegExp('(?<![a-z0-9])' + escaped + '(?![a-z0-9])', 'u').test(query);
+  return new RegExp(start + escaped + end, 'u').test(query);
 }
 
 function readIndex(directory, capability) {
@@ -22,7 +24,7 @@ function readIndex(directory, capability) {
   const seen = new Set();
   const omitted = file => capability.omitFromDownstream.some(name => file === name || file.startsWith(name + '/'));
   for (const entry of entries) {
-    assertFields(entry, ['file', 'triggers'], indexFile);
+    assertFields(entry, ['file', 'triggers', 'topics'], indexFile);
     if (typeof entry.file !== 'string' || !guidePath.test(entry.file) || seen.has(entry.file)) {
       throw new Error(indexFile + ' 的知识路径须为不重复的 Skill 正文或 references 中的 Markdown 文件');
     }
@@ -30,10 +32,10 @@ function readIndex(directory, capability) {
     if (omitted(index) || omitted(entry.file) || !fs.lstatSync(ordinaryPath(directory, entry.file), { throwIfNoEntry: false })?.isFile()) {
       throw new Error(indexFile + ' 的知识文件应存在且可随 Skill 安装：' + entry.file);
     }
-    const { triggers } = entry;
-    if (!Array.isArray(triggers) || !triggers.length ||
-        triggers.some(value => typeof value !== 'string' || !value.trim() || /[\r\n]/u.test(value)) ||
-        new Set(triggers.map(normalize)).size !== triggers.length) {
+    const { triggers, topics = [] } = entry;
+    if (!Array.isArray(triggers) || !triggers.length || !Array.isArray(topics) ||
+        [...triggers, ...topics].some(value => typeof value !== 'string' || !value.trim() || /[\r\n]/u.test(value)) ||
+        new Set([...triggers, ...topics].map(normalize)).size !== triggers.length + topics.length) {
       throw new Error(indexFile + ' 的触发词须为非空且不重复的单行文字：' + entry.file);
     }
   }
@@ -47,6 +49,7 @@ export function validateTaskGuides(catalog) {
 /** 任务检索只读取同一项目已选择能力包的知识。读取参考不会激活能力。 */
 export function loadTaskGuides(catalog, plan, task, project, installed) {
   const query = normalize(task);
+  const topics = taskTopics(query);
   const packs = new Set(plan.steps.map(step => step.pack));
   const active = new Set(plan.steps.map(step => step.id));
   const files = new Set(installed?.files.map(record => record.path));
@@ -62,6 +65,7 @@ export function loadTaskGuides(catalog, plan, task, project, installed) {
       ? projectStatePath(project, 'bifang/' + relative) : source;
     for (const entry of readIndex(directory, capability)) {
       const matched = entry.triggers.filter(trigger => matchesTrigger(query, trigger));
+      for (const topic of entry.topics ?? []) if (topics.has(normalize(topic))) matched.push(topic);
       if (!matched.length) continue;
       const file = ordinaryPath(directory, entry.file);
       guides.push({ capability: capability.id, file, matched, content: fs.readFileSync(file, 'utf8') });

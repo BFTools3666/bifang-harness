@@ -124,7 +124,9 @@ node scripts/harness.mjs plan --select react-web.adapter
 node scripts/harness.mjs load --select tauri.single-instance --select tauri.deep-link
 ```
 
-`discover` 按能力 ID、Skill 名称、标题、描述和包登记的检索词搜索。用空格组合多个词，可用 `--pack` 和 `--phase` 筛选。未同步远端缓存前，`discover` 仍会检索内置能力与 `catalog.json` 中的外部包摘要，并返回对应的 `syncCommand`。执行该同步命令后，把返回的 `cache` 路径通过 `--cache-dir` 传给后续的 `plan` 或 `load`，并用结果中的能力 `id` 作为 `--select` 的值。计划会展开前置能力和固定随附项。
+`discover` 按能力 ID、Skill 名称、标题、描述和包登记的检索词搜索。支持中英文连写，如 `TSX开发`。用空格或顿号组合多个主题，如 `TSX NSHM 升级逻辑`。同一包内的多个能力可按精确关键词共同命中，完整命中优先。可用 `--pack` 和 `--phase` 筛选。未同步远端缓存前，`discover` 仍会检索内置能力与 `catalog.json` 中的外部包摘要，并返回对应的 `syncCommand`。执行该同步命令后，把返回的 `cache` 路径通过 `--cache-dir` 传给后续的 `plan` 或 `load`，并用结果中的能力 `id` 作为 `--select` 的值。计划会展开前置能力和固定随附项。
+
+用 `load --task` 加载具体指南。能力包通过 `references/task-guides.json` 的 `triggers` 登记短语，用可选的 `topics` 登记需要独立出现的主题。例如“验证升级、NSHM 以及 TSX 的开发标准”会加载应用更新、验收和开发指南。“NSH 升级”指向框架升级，“升级依赖”不会触发应用更新。
 
 `map` 展示可选项和依赖。`plan` 输出执行步骤，`load` 还返回正文和可从当前检出读取的 `resources`。JSON 输出的 `source.url` 是源文件链接，`skill` 和 `resources[].file` 是本机使用路径。
 

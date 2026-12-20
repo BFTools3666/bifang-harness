@@ -1,0 +1,53 @@
+/** 目录检索和任务索引共用的中英文输入规则。保留标识符内的数字、点号和连字符。 */
+export const normalizeQuery = text => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
+
+const clauses = /[,;:。!?\n]+/u;
+const connectors = /(?:、|以及|与|和|及(?=[a-z0-9]))/u;
+const qualifier = /的(?:开发)?(?:标准|规范|指南|要求)/u;
+
+function topic(text) {
+  return text.trim().replace(/^(?:验证|检查|测试|实现|开发|设计|规划)\s*(?=\S)/u, '').trim();
+}
+
+/** 短主题须独立出现。带对象的短语交给各包的专项触发词。 */
+export function taskTopics(query) {
+  return new Set(query.split(clauses).flatMap(part => part.split(qualifier)[0].split(connectors).map(topic)));
+}
+
+export function discoveryTerms(query) {
+  const text = normalizeQuery(query);
+  // 先取“甲、乙的开发标准”中的主题，再拆并列词，避免把后文的动作当作能力名。
+  const list = text.split(clauses).find(part => qualifier.test(part) && connectors.test(part));
+  const scope = list ? list.split(qualifier)[0] : text;
+  const words = (scope.includes('、') || list ? scope.split(connectors).map(topic).join(' ') : scope)
+    .replace(/(?<=[a-z0-9])(?=\p{Script=Han})|(?<=\p{Script=Han})(?=[a-z0-9])/gu, ' ')
+    .split(/[\s,、;。!?]+/u).filter(term => term && !/^(?:和|与|以及|及|\/)$/u.test(term));
+  return [...new Set(words.length ? words : text ? [text] : [])];
+}
+
+/** 保留整条能力的匹配优先级。同包不同能力可以由各自的精确关键词共同覆盖一次组合查询。 */
+export function searchEntries(entries, query) {
+  const terms = discoveryTerms(query);
+  const coverage = new Map();
+  const hits = [];
+  for (const { item, fields, detail } of entries) {
+    const names = fields.map(normalizeQuery);
+    const description = normalizeQuery(detail);
+    let score = 0;
+    let complete = true;
+    let exact = false;
+    for (const term of terms) {
+      if (names.includes(term)) {
+        score += 2;
+        exact = true;
+        if (!coverage.has(item.pack)) coverage.set(item.pack, new Set());
+        coverage.get(item.pack).add(term);
+      } else if (names.some(name => name.includes(term))) score++;
+      else if (!description.includes(term)) complete = false;
+    }
+    if (!complete && !exact) continue;
+    if (names.includes(terms.join(' '))) score += 2;
+    hits.push({ item, score, complete });
+  }
+  return hits.filter(hit => hit.complete || coverage.get(hit.item.pack)?.size === terms.length);
+}

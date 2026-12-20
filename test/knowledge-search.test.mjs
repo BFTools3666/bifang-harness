@@ -1,0 +1,75 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { discoverSkills } from '../scripts/catalog.mjs';
+import { planSelection } from '../scripts/selection.mjs';
+import { loadTaskGuides, validateTaskGuides } from '../scripts/task-guides.mjs';
+import { harnessJson, temporaryDirectory, testCatalog } from './workspace.mjs';
+
+const catalog = testCatalog();
+const search = (query, filters = {}) => discoverSkills(catalog, { query, ...filters }).map(item => item.id);
+const plan = planSelection(catalog, ['nsh.desktop']);
+const guides = query => loadTaskGuides(catalog, plan, query).map(g =>
+  g.file.endsWith('/SKILL.md') ? g.capability : path.basename(g.file));
+const development = 'tsx-and-nshm.md';
+const runtime = 'runtime-and-capabilities.md';
+const qa = 'app-update-check.md';
+const request = '从零创建一个NSH测试项目，验证升级、NSHM以及TSX的开发标准能否被正确检索、加载和执行';
+
+test('guide topics must be distinct from phrase triggers and follow the same text rules', t => {
+  const directory = temporaryDirectory(t);
+  const skill = path.join(directory, 'SKILL.md');
+  fs.writeFileSync(skill, 'Test');
+  fs.mkdirSync(path.join(directory, 'references'));
+  const fixture = { capabilities: new Map([['example', { skill, omitFromDownstream: [] }]]) };
+  for (const topics of ['abc', [1], [''], ['ＡＢＣ'], ['中文', '中文']]) {
+    fs.writeFileSync(path.join(directory, 'references/task-guides.json'),
+      JSON.stringify([{ file: 'SKILL.md', triggers: ['abc'], topics }]));
+    assert.throws(() => validateTaskGuides(fixture), /触发词/u);
+  }
+});
+
+test('mixed Chinese and technical names resolve before and after pack sync', t => {
+  const cache = temporaryDirectory(t);
+  for (const query of ['TSX开发', 'ｎｓｈｍ开发', 'TSX、NSHM开发', 'TSX与NSHM 开发', 'TSX / NSHM', request]) {
+    assert.ok(search(query).includes('nsh.adapter'), query);
+    const cold = harnessJson('discover', '--query', query, '--cache-dir', cache);
+    assert.ok(cold.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
+  }
+  assert.deepEqual(search('TSX开发', { pack: 'nsh' }), search('TSX 开发', { pack: 'nsh' }));
+  assert.deepEqual(search('TSX9开发'), []);
+  assert.deepEqual(search('NSHM开发', { pack: 'tauri' }), []);
+});
+
+test('a compound search can span related capabilities without crossing packs or phases', () => {
+  for (const query of ['TSX NSHM 升级逻辑', 'TSX、NSHM 和升级逻辑', '验证升级、NSHM以及TSX的开发标准', request]) {
+    const ids = search(query);
+    assert.ok(ids.includes('nsh.adapter') && ids.includes('nsh.app-update'), query + ' ' + ids);
+    assert.ok(ids.every(id => id.startsWith('nsh.')));
+  }
+  assert.deepEqual(search('TSX NSHM 升级逻辑', { phase: 'verify' }), []);
+  assert.deepEqual(search('TSX NSHM 不存在的主题'), []);
+  assert.deepEqual(search('TSX、NSHM，未知词'), []);
+  assert.deepEqual(search('NSHM Axum'), []);
+});
+
+test('app upgrade topics and framework updates have distinct meanings', () => {
+  for (const query of ['升级', '验证升级', '应用升级', '升级逻辑']) {
+    assert.deepEqual(new Set(guides(query)), new Set(['nsh.app-update', qa]), query);
+  }
+  for (const query of ['验证升级、NSHM以及TSX的开发标准', '升级、TSX、NSHM', '检查升级，TSX 与 NSHM', request]) {
+    assert.deepEqual(new Set(guides(query)), new Set([development, 'nsh.app-update', qa]), query);
+  }
+  for (const query of ['NSH升级', 'NSH 升级', 'NSH 框架升级', '升级 NSH', '升级NSH到新版本']) {
+    assert.deepEqual(guides(query), [runtime], query);
+  }
+  for (const query of ['NSH升级', 'NSH 升级', '升级 NSH', 'NSH 框架升级']) {
+    assert.equal(search(query, { pack: 'nsh' })[0], 'nsh.adapter', query);
+  }
+  assert.equal(search('升级', { pack: 'nsh' })[0], 'nsh.app-update');
+  for (const query of ['升级依赖', '数据库升级', '升级 Harness', '升级NSHM', '升级 NSHM', '依赖升级、TSX开发']) {
+    assert.ok(!guides(query).some(file => [runtime, 'nsh.app-update', qa].includes(file)), query);
+  }
+  assert.deepEqual(guides('升级NSH，同时修复应用升级'), [runtime, 'nsh.app-update', qa]);
+});
