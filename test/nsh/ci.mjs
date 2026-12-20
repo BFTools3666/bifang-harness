@@ -1,6 +1,15 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { byCodeUnit, digest } from '../../scripts/lifecycle-io.mjs';
+
+// Include every source, not only repositories with push workflows. Ignore enumeration order.
+export function snapshotKey(sources) {
+  return digest(sources.map(({ id, url, branch, commit }) => [id, url, branch, commit])
+    .sort(([a], [b]) => byCodeUnit(a, b)));
+}
+
+export const callers = ['harness', 'nsh', 'rust'];
 
 // In workflow_call the push belongs to the calling repository, not necessarily Harness.
 export function verifyPush(sources, env) {
@@ -9,7 +18,7 @@ export function verifyPush(sources, env) {
   assert.equal(ref, 'refs/heads/main');
   assert.match(sha, /^[a-f0-9]{40}$/u);
   const source = sources.find(s => s.url.toLowerCase() === ('https://github.com/' + repository).toLowerCase());
-  assert.ok(source && ['harness', 'nsh', 'rust'].includes(source.id), 'Unknown NSH regression caller ' + repository);
+  assert.ok(source && callers.includes(source.id), 'Unknown NSH regression caller ' + repository);
   assert.equal(source.branch, 'main');
   assert.equal(source.commit, sha, 'Remote snapshot does not include the pushed commit of ' + repository);
   return { event, repository, ref, sha };
@@ -18,10 +27,13 @@ export function verifyPush(sources, env) {
 export function summary(report, env, target) {
   assert.equal(report.passed, true);
   assert.deepEqual(report.trigger, verifyPush(report.sources, env));
+  assert.equal(report.snapshot, snapshotKey(report.sources));
+  assert.equal(report.snapshot, env.BIFANG_NSH_SNAPSHOT);
   const { repository, sha } = report.trigger;
   const lines = ['## NSH 从零回归通过', '', repository + ' · `' + sha + '`', '',
+    '全量验证快照 `' + report.snapshot + '`', '',
     '| 来源 | 远端提交 | 通过用例 |', '| --- | --- | ---: |'];
-  for (const id of ['harness', 'nsh', 'rust']) {
+  for (const id of callers) {
     const source = report.sources.find(s => s.id === id);
     const { passed } = report.suites[id];
     assert(passed > 0);

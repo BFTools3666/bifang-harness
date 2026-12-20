@@ -814,6 +814,10 @@ BIFANG_TEST_PACKS_DIR=.. node --test test/*.test.mjs
 
 [Harness](https://github.com/BFTools3666/bifang-harness/actions/workflows/nsh-regression.yml)、[NSH Skills](https://github.com/BFTools3666/bifang-skills-for-nsh/actions/workflows/nsh-regression.yml) 和 [Rust Skills](https://github.com/BFTools3666/bifang-skills-for-rust/actions/workflows/nsh-regression.yml) 的源码、能力清单、测试、入口文档或回归工作流推送到 `main` 后，GitHub Actions 自动触发 **NSH 从零回归**。三个仓库共用 [同一工作流](.github/workflows/nsh-regression.yml)，同仓库后续相关推送会取消旧任务。无需手动启动。
 
+推送后先等待 20 秒，让相邻提交到达。Linux 任务读取 Harness 和所有登记能力包的仓库地址、分支和提交 SHA，按包 ID 排序计算快照摘要。同一快照只执行一次全量回归。三个仓库按 GitHub 记录的推送运行创建时间排序，同秒按运行 ID 排序。只有较早的运行已经为相同快照安排全量任务时才复用，单仓推送和新快照仍会自动执行全量回归。
+
+复用时，Linux 任务等待执行仓库返回结果。推送、全量任务和同次运行的报告都必须匹配。失败、取消、报告缺失或快照变化均不能判为通过。复用仓库的 macOS 任务显示为跳过，可在 Linux 任务摘要中打开全量运行和报告。等待期间仍占用 Linux 运行器。
+
 CI 在全新的 macOS 托管机上按 NSH 运行策略安装官方 CLI，使用设备共享 Cargo 目录。工作流执行 `node test/nsh-remote.mjs`，在原生窗口运行全量测试。推送仓库、分支和提交 SHA 必须与远端快照一致。结束时再次校验所有远端提交，期间主线发生变化会使该次验证失败。
 
 常规检查新建一个 NSH Workspace，运行受管命令及官方 `nsh check -v`、`nsh build -v`、`nsh test -v`。覆盖空模块、更新、失败回滚、移除、官方 CLI 直接接入后的同步，以及实际运行器和根工作区的锁文件与发行来源。会故意引入一次未使用依赖，以确认诊断可见，并自动恢复原文件。

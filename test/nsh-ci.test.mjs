@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { summary, verifyPush } from './nsh/ci.mjs';
+import { snapshotKey, summary, verifyPush } from './nsh/ci.mjs';
 
 const sources = ['harness', 'nsh', 'rust'].map((id, index) => ({
   id, branch: 'main', commit: String(index + 1).repeat(40),
@@ -23,10 +23,10 @@ test('the calling repository must match its own main push in the cold snapshot',
 });
 
 test('the CI summary rejects an incomplete run or evidence from another push', () => {
-  const env = push(sources[1]);
+  const env = { ...push(sources[1]), BIFANG_NSH_SNAPSHOT: snapshotKey(sources) };
   const target = 'shared';
   const report = {
-    passed: true, trigger: verifyPush(sources, env), sources,
+    passed: true, trigger: verifyPush(sources, env), sources, snapshot: snapshotKey(sources),
     suites: Object.fromEntries(sources.map(s => [s.id, { passed: 1 }])),
     graphs: Array.from({ length: 6 }, () => ({ unusedPatches: 0, target })),
     commands: [{ label: 'warning-control', expectedWarning: true }],
@@ -37,7 +37,7 @@ test('the CI summary rejects an incomplete run or evidence from another push', (
   for (const source of sources) assert(success.includes(source.url + '/commit/' + source.commit));
   assert.throws(() => summary(report, push(sources[0]), target));
   assert.throws(() => summary(report, env, 'other'));
-  for (const change of [{ passed: false }, { graphs: [] }, { commands: [] }, { suites: {} }]) {
+  for (const change of [{ passed: false }, { snapshot: 'other' }, { graphs: [] }, { commands: [] }, { suites: {} }]) {
     assert.throws(() => summary({ ...report, ...change }, env, target));
   }
   report.graphs[1].unusedPatches = 1;

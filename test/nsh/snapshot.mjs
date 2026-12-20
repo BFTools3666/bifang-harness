@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { readHarnessRepository } from '../../scripts/catalog.mjs';
+import { readHarnessRepository, readPackRegistry } from '../../scripts/catalog.mjs';
 import { gitOptions } from '../../scripts/pack-sources.mjs';
 import { harnessJson, packRoot, runHarness } from '../workspace.mjs';
 import { record } from './commands.mjs';
@@ -18,7 +18,8 @@ export function network(operation) {
   }
 }
 
-function current() {
+// The coordinator reads refs only. The full run additionally verifies every installed checkout.
+export function remoteSources({ requireInstalled = false } = {}) {
   const { url, branch } = readHarnessRepository();
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], gitOptions).trim();
   const ref = 'refs/heads/' + branch;
@@ -26,9 +27,13 @@ function current() {
   assert.equal(head.trim(), commit + '\t' + ref, 'Harness advanced during verification');
   const packs = network(() => {
     const { packs } = harnessJson('packs', 'status');
+    assert.deepEqual(packs.map(p => p.id).sort(), readPackRegistry().map(p => p.id).sort());
     for (const pack of packs) {
-      assert.equal(pack.status, 'current', pack.id + ' ' + (pack.error ?? pack.status));
-      assert.equal(pack.installed, pack.latest, pack.id);
+      assert.match(pack.latest ?? '', /^[0-9a-f]{40}$/u, pack.id + ' ' + (pack.error ?? pack.status));
+      if (requireInstalled) {
+        assert.equal(pack.status, 'current', pack.id);
+        assert.equal(pack.installed, pack.latest, pack.id);
+      }
     }
     return packs;
   });
@@ -46,14 +51,14 @@ export function synchronize(evidence) {
   const validation = harnessJson('validate', '--check-map');
   assert.equal(validation.valid, true);
   record(evidence, 'validation', validation);
-  const sources = current();
+  const sources = remoteSources({ requireInstalled: true });
   console.log('Checked remote sources', sources.length);
   return sources;
 }
 
 function suites(evidence) {
   const snapshot = path.dirname(packRoot('nsh'));
-  const harness = ['nsh-ci', 'knowledge-search', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
+  const harness = ['nsh-ci', 'nsh-coordination', 'knowledge-search', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
   const suites = [
     ['harness', process.cwd(), harness.map(name => 'test/' + name + '.test.mjs')],
     ['nsh', packRoot('nsh'), ['test/*.test.mjs', '.agents/skills/desktop-add-nsh-adapter/scripts/*.test.mjs']],
@@ -102,7 +107,7 @@ export function verifySnapshot(sample, inventory, scratch, evidence) {
   report.discovery = guides.discovery.length;
   report.loads = guides.loads.length;
   report.suites = suites(evidence);
-  assert.deepEqual(current(), report.sources);
+  assert.deepEqual(remoteSources({ requireInstalled: true }), report.sources);
   console.log('Verified guides, roles and remote suites', report.discovery, report.loads,
     Object.values(report.suites).reduce((sum, suite) => sum + suite.passed, 0));
 }

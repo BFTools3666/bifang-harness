@@ -17,16 +17,56 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: nsh-regression-${{ github.repository }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
+  plan:
+    name: NSH snapshot
+    runs-on: ubuntu-latest
+    timeout-minutes: 100
+    outputs:
+      full: ${{ steps.plan.outputs.full }}
+      snapshot: ${{ steps.plan.outputs.snapshot }}
+      harness: ${{ steps.plan.outputs.harness }}
+      nsh: ${{ steps.plan.outputs.nsh }}
+    steps:
+      - name: Allow adjacent main pushes to settle
+        run: sleep 20
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: BFTools3666/bifang-harness
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '26'
+          package-manager-cache: false
+      - name: Identify all remote commits
+        id: refs
+        run: node test/nsh/coordinate.mjs snapshot
+      - name: NSH snapshot ${{ steps.refs.outputs.snapshot }}
+        id: plan
+        env:
+          BIFANG_NSH_SNAPSHOT: ${{ steps.refs.outputs.snapshot }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          node test/nsh/coordinate.mjs
+          grep -Eq '^full=(true|false)$' "$GITHUB_OUTPUT"
+
   regression:
+    needs: plan
+    if: needs.plan.outputs.full == 'true'
+    name: NSH full ${{ needs.plan.outputs.snapshot }}
+    permissions:
+      contents: read
     runs-on: macos-15
     timeout-minutes: 90
     env:
+      BIFANG_NSH_SNAPSHOT: ${{ needs.plan.outputs.snapshot }}
       CARGO_INCREMENTAL: '0'
       CARGO_PROFILE_DEV_DEBUG: '0'
       CARGO_PROFILE_TEST_DEBUG: '0'
@@ -39,14 +79,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: BFTools3666/bifang-harness
-          ref: ${{ github.repository == 'BFTools3666/bifang-harness' && github.sha || 'main' }}
+          ref: ${{ needs.plan.outputs.harness }}
           path: harness
           persist-credentials: false
       - name: Check out the NSH version policy
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: BFTools3666/bifang-skills-for-nsh
-          ref: ${{ github.repository == 'BFTools3666/bifang-skills-for-nsh' && github.sha || 'main' }}
+          ref: ${{ needs.plan.outputs.nsh }}
           path: nsh-source
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -91,7 +131,7 @@ jobs:
         if: always() && steps.remote.outcome != 'skipped'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: nsh-regression-${{ github.sha }}
+          name: nsh-regression-${{ needs.plan.outputs.snapshot }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/nsh-run.log
             ${{ runner.temp }}/nsh-regression/verification/

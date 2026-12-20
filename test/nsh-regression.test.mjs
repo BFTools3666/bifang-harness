@@ -27,8 +27,10 @@ test('NSH CLI and managed module lifecycle keep the release graph free of unused
     const { synchronize } = await import('./nsh/snapshot.mjs');
     report.sources = synchronize(evidence);
     if (process.env.GITHUB_ACTIONS === 'true') {
-      const { verifyPush } = await import('./nsh/ci.mjs');
+      const { verifyPush, snapshotKey } = await import('./nsh/ci.mjs');
       report.trigger = verifyPush(report.sources, process.env);
+      report.snapshot = snapshotKey(report.sources);
+      assert.equal(report.snapshot, process.env.BIFANG_NSH_SNAPSHOT, 'Remote snapshot changed after CI planning');
     }
   }
   const policy = await load('nsh', '.agents/skills/desktop-add-nsh-adapter/scripts/nsh_runtime_policy.mjs');
