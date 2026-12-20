@@ -26,6 +26,10 @@ test('NSH CLI and managed module lifecycle keep the release graph free of unused
   if (remote) {
     const { synchronize } = await import('./nsh/snapshot.mjs');
     report.sources = synchronize(evidence);
+    if (process.env.GITHUB_ACTIONS === 'true') {
+      const { verifyPush } = await import('./nsh/ci.mjs');
+      report.trigger = verifyPush(report.sources, process.env);
+    }
   }
   const policy = await load('nsh', '.agents/skills/desktop-add-nsh-adapter/scripts/nsh_runtime_policy.mjs');
   const rust = await load('rust', 'test/cargo-regression.mjs');
@@ -61,7 +65,9 @@ test('NSH CLI and managed module lifecycle keep the release graph free of unused
     verify();
     const target = rust.deviceTarget(root);
     assert.equal(policy.readNshCargoApp(app).name, id);
-    const run = (label, ...args) => execute(prefix + label, ...args);
+    // The raw CLI and the OTA test's nested CLI also need the verified device path on config-only hosts.
+    const run = (label, cwd, command, args, options = {}) => execute(prefix + label, cwd, command, args,
+      { ...options, env: policy.nshCargoEnvironment(target, options.env) });
     const managed = (label, operation, ...args) =>
       run(label, app, 'npm', ['run', 'nsh:' + operation, '--', ...args]);
     const check = label => managed(label, 'check', '-v');

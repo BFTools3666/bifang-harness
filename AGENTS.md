@@ -20,7 +20,7 @@ Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使
 
 ## NSH 源码回归
 
-修改 NSH 运行时版本、项目模板、NSHM 接线或运行器依赖规则时，按 [NSH 从零验证](GUIDE.md#nsh-从零验证) 在当前宿主执行全量回归。获授权并推送相关仓库后，用 `node test/nsh-remote.mjs` 从远端主线重新验证。
+Harness、NSH 和 Rust Skills 的相关改动推送到 `main` 后，GitHub Actions 自动执行 [NSH 从零验证](GUIDE.md#nsh-从零验证)。在推送仓库核对运行事件、提交 SHA 和结果。无需手动启动或重复执行全量回归。
 
 ## 下游项目
 

@@ -2,7 +2,7 @@
 
 ## 2026-12-20
 
-- 新增 [NSH 从零验证](GUIDE.md#nsh-从零验证)。常规回归实际运行官方 CLI 和空模块生命周期。推送后用 `node test/nsh-remote.mjs` 检查远端源码、Skills、依赖图、原生窗口及离线 OTA。
+- [NSH 从零验证](GUIDE.md#nsh-从零验证) 已接入 Harness、NSH 与 Rust Skills 的 GitHub Actions。相关改动推送到 `main` 后自动核对提交，检查官方 CLI、空模块生命周期、远端 Skills、依赖图、原生窗口及离线 OTA，并保留诊断日志。
 
 - NSH 新项目与 NSHM 自动登记的官方依赖统一使用 crates.io 精确版本，保留 CLI 修订号校验，避免官方 CLI 为未参与当前构建的包生成补丁。用 `NSH CLI 补丁包未选用` 检索诊断步骤。
 
