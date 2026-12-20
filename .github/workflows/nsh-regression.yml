@@ -119,12 +119,12 @@ jobs:
           cargo_home="${CARGO_HOME:-$HOME/.cargo}"
           if [[ ! -e "$cargo_home/config.toml" && ! -e "$cargo_home/config" && -z "${CARGO_TARGET_DIR:-}${CARGO_BUILD_TARGET_DIR:-}" ]]; then
             mkdir -p "$cargo_home"
-            # A fresh runner builds dependencies just once. Keep NSH's named package overrides.
+            # Level 0 can overflow macOS compact unwind offsets. Keep NSH's named overrides.
             (
               set -C
               {
                 printf '[build]\ntarget-dir = "%s/cargo-target"\n' "$HOME"
-                printf '\n[profile.dev.package."*"]\nopt-level = 0\ndebug = 0\n'
+                printf '\n[profile.dev.package."*"]\nopt-level = 1\ndebug = 0\n'
               } > "$cargo_home/config.toml"
             )
           fi

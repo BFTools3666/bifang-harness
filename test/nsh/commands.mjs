@@ -41,7 +41,7 @@ export function commands(directory, rust, diagnostics) {
     if (control) {
       assert.match(stripVTControlCharacters(output), control);
       assert.throws(() => rust.assertCargoDiagnostics(output, label), /unused dependency/iu);
-      assert.doesNotMatch(output, /was not used in the crate graph/iu);
+      assert.doesNotMatch(output, /was not used in the crate graph|__eh_frame section too large/iu);
     } else rust.assertCargoDiagnostics(output, label);
     if (command === 'nsh' && args[0] === 'test') {
       assert.match(stripVTControlCharacters(output), /\b[1-9]\d* passed, 0 failed/u, label);
