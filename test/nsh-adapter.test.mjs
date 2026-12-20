@@ -69,11 +69,12 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', async t
   const app = cargoMetadata.packages.find(pkg => pkg.name === 'example_tool_nsh');
   assert.ok(app);
   const runtime = resource('nsh.adapter', 'scripts/nsh_runtime_policy.mjs');
-  const { NSH_OFFICIAL_GIT, NSH_STABLE_REVISION, NSH_STABLE_VERSION } = await import(pathToFileURL(runtime));
+  const { NSH_STABLE_VERSION } = await import(pathToFileURL(runtime));
   const nshCore = app.dependencies.find(dependency => dependency.name === 'nsh-core');
   assert.ok(nshCore);
-  assert.equal(nshCore.source, `git+${NSH_OFFICIAL_GIT}?rev=${NSH_STABLE_REVISION}`);
-  assert.ok([`^${NSH_STABLE_VERSION}`, `=${NSH_STABLE_VERSION}`].includes(nshCore.req), nshCore.req);
+  assert.equal(nshCore.source, 'registry+https://github.com/rust-lang/crates.io-index');
+  assert.equal(nshCore.req, '=' + NSH_STABLE_VERSION);
+  assert.doesNotMatch(read(root, 'Cargo.toml'), /^\[patch|github\.com\/longbridge\/nsh/mu);
   assert.equal(read(root, localHelpers + 'nsh_runtime_policy.mjs'), fs.readFileSync(runtime, 'utf8'));
   assert.ok(cargoMetadata.packages.every(pkg => pkg.rust_version === '1.100.0'));
   assert.equal(JSON.parse(execute(process.execPath, [coreAudit, '--workspace-root', root, '--json'], root)).ok, true);

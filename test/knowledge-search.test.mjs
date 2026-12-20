@@ -42,6 +42,23 @@ test('mixed Chinese and technical names resolve before and after pack sync', t =
   assert.deepEqual(search('NSHM开发', { pack: 'tauri' }), []);
 });
 
+test('runner patch warnings lead to the runtime source checks before and after sync', t => {
+  const cache = temporaryDirectory(t);
+  assert.deepEqual(guides('NSH 补丁'), ['framework-patches.md']);
+  assert.deepEqual(guides('warning: Patch `nsh-extra v0.10.1` was not used in the crate graph.'), [runtime]);
+  for (const query of ['NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
+    assert.ok(search(query).includes('nsh.adapter'), query);
+    const cold = harnessJson('discover', '--query', query, '--cache-dir', cache);
+    assert.ok(cold.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
+    assert.deepEqual(guides(query), [runtime], query);
+    const [guide] = loadTaskGuides(catalog, plan, query);
+    assert.match(guide.content, /nsh-core = \{ version = "=0\.10\.1" \}/u);
+    assert.match(guide.content, /npm run nsh:check -- -v/u);
+    assert.match(guide.content, /cargo metadata --locked/u);
+    assert.match(guide.content, /\[\[patch\.unused\]\]/u);
+  }
+});
+
 test('workspace registration is discoverable and the guide uses the generated entry', t => {
   const cache = temporaryDirectory(t);
   for (const query of ['nsh:add', 'nsh add', 'NSHM 接入', 'NSHM Cargo 工作区依赖登记',

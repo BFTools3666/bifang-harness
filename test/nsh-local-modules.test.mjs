@@ -59,7 +59,9 @@ test('new managed member installs the registration entry, reconciles raw adds an
   await f.add(args);
   await f.add(['--path','ext/nsh-local']);
   assert.deepEqual(f.snapshot(), before);
-  assert.match(read(f.root), /^nsh-engine = .*git = .*rev = /mu);
+  const core = read(f.root).match(/^nsh-core = .*$/mu)[0];
+  assert.match(core, /^nsh-core = \{ version = "=\d+\.\d+\.\d+" \}$/u);
+  assert.equal(read(f.root).match(/^nsh-engine = .*$/mu)[0], core.replace('nsh-core', 'nsh-engine'));
   assert.equal(read(f.host), host);
   assert.doesNotMatch(read(f.root), /^nsh-local = /mu);
   const other = path.join(f.member, 'ext/other');
