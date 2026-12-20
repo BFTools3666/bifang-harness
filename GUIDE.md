@@ -345,6 +345,8 @@ Workspace 初始化时在根目录生成唯一的 `Cargo.toml` 工作区，根 `
 
 同名 crate 在新成员中的写法与根清单登记不一致时，追加会在写入前停止。先统一根清单的登记，再重新追加。经接入登记的既有 Rust 成员保留自己的 Cargo 工作区，Cargo 不把它们视为根工作区成员。
 
+在 NSH 成员目录运行 `npm run nsh:add -- --path ext/<模块名> --init` 新建本地 Rust NSHM。接入现有模块时省略 `--init`。受管入口调用官方 `nsh add`，自动登记根 `members` 和 `[workspace.dependencies]`，并把应用依赖改为 `workspace = true`。不需要手改 Cargo 清单。已经从应用目录执行过 `nsh add --path ext/<模块名>` 时，回到成员目录运行 `npm run nsh:check` 自动完成登记。 `verify` 只读校验。
+
 ### 共享资源与 key
 
 多个子项目共用的图片、字体等资源放在 Workspace 根 `assets/`。允许提交到 Git 的 key 文件可放在根 `keys/`，例如公开的验签公钥。私钥和访问令牌等敏感凭据保存在仓库之外。两个目录按需创建。

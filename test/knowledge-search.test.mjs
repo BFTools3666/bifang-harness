@@ -42,6 +42,17 @@ test('mixed Chinese and technical names resolve before and after pack sync', t =
   assert.deepEqual(search('NSHM开发', { pack: 'tauri' }), []);
 });
 
+test('workspace registration is discoverable and the guide uses the generated entry', t => {
+  const cache = temporaryDirectory(t);
+  for (const query of ['nsh:add', 'nsh add', 'NSHM 接入', 'NSHM Cargo 工作区依赖登记']) {
+    assert.ok(search(query).includes('nsh.adapter'), query);
+    assert.ok(harnessJson('discover', '--query', query, '--cache-dir', cache).matches.some(x => x.id === 'nsh.adapter'));
+    const guide = loadTaskGuides(catalog, plan, query).find(g => g.file.endsWith('/' + development));
+    assert.match(guide.content, /npm run nsh:add -- --path ext\/.* --init/u);
+    assert.match(guide.content, /nsh:check.*自动完成登记/u);
+  }
+});
+
 test('a compound search can span related capabilities without crossing packs or phases', () => {
   for (const query of ['TSX NSHM 升级逻辑', 'TSX、NSHM 和升级逻辑', '验证升级、NSHM以及TSX的开发标准', request]) {
     const ids = search(query);

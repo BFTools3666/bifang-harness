@@ -412,6 +412,76 @@ export function liftProjectWorkspace({ root, directory, rootText, frameworkCrate
   return workspace.text();
 }
 
+/** 只规划选定成员内的一条路径依赖，不批量接管其他依赖，也不直接写文件。 */
+export function planLocalCargoDependency({ root, member, crate, rootText, memberText, crateText, additions = [] }) {
+  if (!relativeInside(root, member) || !relativeInside(member, crate) || path.resolve(member) === path.resolve(crate)) {
+    throw new Error('本地 crate 必须在工作区成员目录内');
+  }
+  const library = splitSections(crateText);
+  if (library.some(s => s.header === 'workspace')) throw new Error('本地 crate 不应另建 [workspace]');
+  const pkg = library.find(s => s.header === 'package');
+  const name = pkg && assignments(pkg).find(item => item.key === 'name' && item.path.length === 1)?.value;
+  if (typeof name !== 'string' || !/^[a-zA-Z0-9_-]+$/u.test(name)) throw new Error('本地 crate 的 package.name 无效');
+  const workspace = new CargoWorkspace(rootText);
+  const members = declaredMembers(workspace.sections);
+  const relative = dir => path.relative(root, dir).split(path.sep).join('/');
+  if (!members.includes(relative(member))) throw new Error('未登记的 Cargo 成员目录：' + relative(member));
+  const location = relative(crate);
+  const host = splitSections(memberText);
+  const deps = host.find(section => section.header === 'dependencies');
+  const matches = [];
+  for (const section of host) {
+    if (section.header === 'dependencies.' + name) throw new Error('不支持依赖子表：' + name);
+    if (section !== deps) continue;
+    for (const [index, line] of section.lines.entries()) {
+      if (!line.trimStart().startsWith(name)) continue;
+      const entry = parseAssignment(line);
+      if (entry?.key === name) matches.push({ entry, index, line });
+    }
+  }
+  if (matches.length !== 1) throw new Error('需要唯一的 [dependencies] 项：' + name);
+  const { entry, index, line } = matches[0];
+  const current = workspace.registry.get(name);
+  const isInherited = entry.path.length === 2 && entry.path[1] === 'workspace' && entry.value === true ||
+    entry.path.length === 1 && inherited(entry.value);
+  if (isInherited) {
+    if (current?.path !== location || current.package && current.package !== name) {
+      throw new Error('工作区路径与本地 crate 不符：' + name);
+    }
+  } else {
+    const spec = entry.value;
+    if (entry.path.length !== 1 || typeof spec?.path !== 'string' || path.resolve(member, spec.path) !== path.resolve(crate) ||
+        Object.keys(spec).some(key => !['path', 'features', 'optional', 'default-features'].includes(key))) {
+      throw new Error('本地依赖的名称或来源冲突：' + name);
+    }
+    const { path: local, features, optional, ...settings } = spec;
+    workspace.register(name, registrySpec({ path: local, ...settings }, member, root), relative(member));
+    const options = { workspace: true };
+    if (features !== undefined) options.features = features;
+    if (optional !== undefined) options.optional = optional;
+    const value = Object.keys(options).length > 1 ? ' = ' + renderValue(options) : '.workspace = true';
+    const suffix = line.slice(readValue(line, line.indexOf('=') + 1).end);
+    deps.lines[index] = line.match(/^\s*/u)[0] + name + value + suffix;
+  }
+  for (const [key, spec] of additions) workspace.register(key, spec, location);
+  if (!members.includes(location)) {
+    // Only touch members. The general scaffold renderer also reformats other arrays in [workspace].
+    const lines = workspace.section('workspace').lines;
+    const start = lines.findIndex(line => /^\s*members\s*=\s*\[/u.test(line));
+    if (start < 0) throw new Error('无法定位 Cargo workspace.members');
+    const last = lines.findIndex((line, i) => i >= start && /\]\s*(?:#.*)?$/u.test(line));
+    if (last < 0) throw new Error('无法定位 Cargo workspace.members 末尾');
+    const value = JSON.stringify(location);
+    if (last > start && /^\s*\]/u.test(lines[last]) && /,\s*$/u.test(lines[last - 1])) {
+      lines.splice(last, 0, '  ' + value + ',');
+    } else {
+      lines[start] = lines[start].replace('[', '[' + value + ', ');
+    }
+  }
+  const render = (sections, original) => joinSections(sections).replace(/\n/gu, original.includes('\r\n') ? '\r\n' : '\n');
+  return { name, rootText: render(workspace.sections, rootText), memberText: render(host, memberText) };
+}
+
 /** 用 Cargo 自身确认根工作区可以加载；本机没有 Cargo 时跳过。 */
 export function validateWorkspaceCargo(root) {
   const result = spawnSync('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1'], {
