@@ -87,7 +87,7 @@ export function verifyGuides({ root, app, id }, empty, restored, scoped) {
       assert.equal(read(g.file), g.content);
       const file = path.relative(layer, g.file).split(path.sep).join('/');
       if (file === runtime) {
-        for (const term of ['GitHub Actions 自动触发', '同一快照只执行一次全量回归', 'node test/nsh-remote.mjs', 'npm run nsh:check -- -v', 'cargo metadata --locked', '[[patch.unused]]']) {
+        for (const term of ['GitHub Actions 自动触发', '同一快照只执行一次全量回归', 'NSH / verified snapshot', 'node test/nsh-remote.mjs', 'npm run nsh:check -- -v', 'cargo metadata --locked', '[[patch.unused]]']) {
           assert(g.content.includes(term), term);
         }
       }

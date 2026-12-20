@@ -812,11 +812,15 @@ BIFANG_TEST_PACKS_DIR=.. node --test test/*.test.mjs
 
 常规 `test/*.test.mjs` 包含 [真实 NSH 回归](test/nsh-regression.test.mjs)。本机需安装运行策略指定的官方 NSH CLI 与当前桌面组件、Node.js、npm、pnpm、Rust 工具链并配置设备共享 Cargo 构建目录。首次解析依赖需要访问 Cargo 源。工具缺失、版本不匹配、预期诊断消失或出现未选用补丁时测试失败。
 
-[Harness](https://github.com/BFTools3666/bifang-harness/actions/workflows/nsh-regression.yml)、[NSH Skills](https://github.com/BFTools3666/bifang-skills-for-nsh/actions/workflows/nsh-regression.yml) 和 [Rust Skills](https://github.com/BFTools3666/bifang-skills-for-rust/actions/workflows/nsh-regression.yml) 的源码、能力清单、测试、入口文档或回归工作流推送到 `main` 后，GitHub Actions 自动触发 **NSH 从零回归**。三个仓库共用 [同一工作流](.github/workflows/nsh-regression.yml)，同仓库后续相关推送会取消旧任务。无需手动启动。
+[Harness](https://github.com/BFTools3666/bifang-harness/actions/workflows/nsh-regression.yml)、[NSH Skills](https://github.com/BFTools3666/bifang-skills-for-nsh/actions/workflows/nsh-regression.yml) 和 [Rust Skills](https://github.com/BFTools3666/bifang-skills-for-rust/actions/workflows/nsh-regression.yml) 的源码、能力清单、测试、入口文档或回归工作流推送到 `main` 后，GitHub Actions 自动触发 **NSH 从零回归**。三个仓库共用 [同一工作流](.github/workflows/nsh-regression.yml)，同仓库新的全量任务会取消旧的全量任务。无需手动启动。
 
-推送后先等待 20 秒，让相邻提交到达。Linux 任务读取 Harness 和所有登记能力包的仓库地址、分支和提交 SHA，按包 ID 排序计算快照摘要。同一快照只执行一次全量回归。三个仓库按 GitHub 记录的推送运行创建时间排序，同秒按运行 ID 排序。只有较早的运行已经为相同快照安排全量任务时才复用，单仓推送和新快照仍会自动执行全量回归。
+推送后，Linux 任务读取 Harness 和所有登记能力包的仓库地址、分支和提交 SHA，按包 ID 排序计算快照摘要。同一快照只执行一次全量回归。三个仓库按 GitHub 记录的推送运行创建时间排序，同秒按运行 ID 排序。最早的匹配推送负责全量回归。其他推送发现更早的候选运行时先登记，最终必须有相同快照的全量任务和报告才能复用。单仓推送和新快照仍会自动执行全量回归。
 
-复用时，Linux 任务等待执行仓库返回结果。推送、全量任务和同次运行的报告都必须匹配。失败、取消、报告缺失或快照变化均不能判为通过。复用仓库的 macOS 任务显示为跳过，可在 Linux 任务摘要中打开全量运行和报告。等待期间仍占用 Linux 运行器。
+若已有完整结果，推送任务直接核对报告。若全量任务还在执行，复用仓库跳过 macOS 任务，保存一条临时记录，给推送提交写入 `NSH / verified snapshot` 的 `pending` 状态后立即释放 Linux 运行器。此时推送工作流成功只代表登记成功。请在原提交上查看最终状态，点击链接可打开执行仓库的全量任务。
+
+[跨仓结果核对](.github/workflows/nsh-result.yml) 按每 5 分钟一次的计划自动触发，GitHub 可能延迟调度。每次只检查一轮，未完成就退出。核对原始推送、执行仓库、提交 SHA、运行次数、全量任务、快照以及同次运行的有效报告后写回 `success`。全量失败、取消、报告缺失、快照变化或登记 120 分钟后仍未完成时，核对任务和原提交状态均标记失败。核对摘要提供报告链接。写回完成后只删除已处理的临时记录，保留全量诊断。
+
+各仓库用本仓库的 `GITHUB_TOKEN` 读取源码、更新提交状态和管理临时记录与核对工作流。队列清空时自动停用定时核对，下次登记时重新启用。登记和停用串行执行，推送触发器始终开启。
 
 CI 在全新的 macOS 托管机上按 NSH 运行策略安装官方 CLI，使用设备共享 Cargo 目录。为缩短首次编译，空白托管机的 Cargo `dev` 配置将普通依赖的 `opt-level` 设为 1，`debug` 设为 0，保留 NSH 按包指定的设置。此配置只影响 CI，不改项目清单和发布配置。CI 不恢复编译产物，保留完整诊断和故意引入的警告对照。若普通依赖完全关闭优化导致 macOS 链接器报告 `__eh_frame section too large`，回归也会失败。工作流执行 `node test/nsh-remote.mjs`，在原生窗口运行全量测试。推送仓库、分支和提交 SHA 必须与远端快照一致。结束时再次校验所有远端提交，期间主线发生变化会使该次验证失败。
 

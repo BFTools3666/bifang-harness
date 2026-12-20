@@ -48,40 +48,42 @@ test('simultaneous main pushes agree on one producer, a single Skills push needs
 });
 
 const producer = runs[1];
-const full = { name: 'regression / NSH full ' + key, run_id: producer.id, conclusion: 'success' };
+const full = { name: 'regression / NSH full ' + key, run_id: producer.id, run_attempt: 1, conclusion: 'success' };
 const proof = { name: 'nsh-regression-' + key + '-1', id: 123, expired: false, size_in_bytes: 100,
   workflow_run: { id: producer.id, head_sha: producer.head_sha } };
-const api = (job = full, artifact = proof, run = producer) => async path => {
+const api = (job = full, artifact = proof) => async path => {
   if (path.endsWith('/jobs')) return { jobs: [job] };
   if (path.endsWith('/artifacts')) return { artifacts: artifact ? [artifact] : [] };
-  return run;
+  assert.fail(path);
 };
-const noWait = () => assert.fail('Unexpected wait');
-
-test('wait for the actual full job and its own matching report, including a delayed job start', async () => {
+test('a probe returns pending immediately, including a delayed producer startup', async () => {
   const pending = { ...producer, status: 'in_progress', conclusion: null };
-  let ticks = 0;
-  const read = async path => {
-    if (!ticks) return { jobs: [{ name: 'NSH snapshot' }] };
-    return ticks === 1 ? api({ ...full, conclusion: null }, proof, pending)(path) : api()(path);
-  };
-  const result = await evidence(pending, key, read, () => ++ticks);
-  assert.equal(ticks, 2);
+  for (const job of [{ name: 'NSH snapshot' }, { ...full, conclusion: null }]) {
+    const calls = [];
+    const result = await evidence(pending, key, async path => {
+      calls.push(path);
+      return { jobs: [job] };
+    });
+    assert.equal(result.pending, true);
+    assert.equal(calls.length, 1);
+    assert(calls[0].endsWith('/jobs'));
+  }
+  const result = await evidence(producer, key, api());
   assert.equal(result.artifact, proof.id);
   assert(result.url.endsWith('/actions/runs/' + producer.id));
-  assert.equal(await evidence(producer, key, api({ ...full, conclusion: 'skipped' }), noWait), undefined);
-  assert.equal(await evidence(pending, 'a'.repeat(64), api(), noWait), undefined);
+  assert.equal(await evidence(producer, key, api({ ...full, conclusion: 'skipped' })), undefined);
+  assert.equal(await evidence(pending, 'a'.repeat(64), api()), undefined);
   const other = { name: 'NSH snapshot', steps: [{ name: 'NSH snapshot ' + 'a'.repeat(64) }] };
-  assert.equal(await evidence(pending, key, api(other), noWait), undefined);
+  assert.equal(await evidence(pending, key, api(other)), undefined);
 });
 
 test('no green result on a failed, cancelled or mismatched producer, or a missing report', async () => {
   for (const conclusion of ['failure', 'cancelled', 'timed_out']) {
-    await assert.rejects(evidence({ ...producer, conclusion }, key, api(), noWait), /failed or was cancelled/u);
+    await assert.rejects(evidence({ ...producer, conclusion }, key, api()), /failed or was cancelled/u);
   }
-  await assert.rejects(evidence(producer, key, api({ ...full, conclusion: 'failure' }), noWait), /did not succeed/u);
+  await assert.rejects(evidence(producer, key, api({ ...full, conclusion: 'failure' })), /did not succeed/u);
   for (const artifact of [null, { ...proof, name: 'stale' }, { ...proof, expired: true },
     { ...proof, workflow_run: { ...proof.workflow_run, head_sha: sources[0].commit } }]) {
-    await assert.rejects(evidence(producer, key, api(full, artifact), noWait), /Missing evidence/u);
+    await assert.rejects(evidence(producer, key, api(full, artifact)), /Missing evidence/u);
   }
 });

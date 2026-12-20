@@ -20,7 +20,7 @@ Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使
 
 ## NSH 源码回归
 
-Harness、NSH 和 Rust Skills 的相关改动推送到 `main` 后，GitHub Actions 自动执行 [NSH 从零验证](GUIDE.md#nsh-从零验证)。在推送仓库核对运行事件、提交 SHA 和快照。复用结果时跟随摘要链接，确认同一快照的全量任务和报告均已通过检查。无需手动启动或重复执行全量回归。
+Harness、NSH 和 Rust Skills 的相关改动推送到 `main` 后，GitHub Actions 自动执行 [NSH 从零验证](GUIDE.md#nsh-从零验证)。在推送仓库核对运行事件、提交 SHA 和快照。复用时核对原提交的 `NSH / verified snapshot` 状态及全量任务报告。登记成功后若状态仍为 `pending`，需等自动核对完成，不能据此判定回归通过。无需手动启动或重复执行全量回归。
 
 ## 下游项目
 

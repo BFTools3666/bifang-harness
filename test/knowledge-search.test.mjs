@@ -59,6 +59,7 @@ test('runner patch warnings lead to the runtime source checks before and after s
     assert(guide.content.includes('GitHub Actions 自动触发'));
     assert(guide.content.includes('提交 SHA'));
     assert(guide.content.includes('同一快照只执行一次全量回归'));
+    assert(guide.content.includes('NSH / verified snapshot'));
     assert.match(guide.content, /\[\[patch\.unused\]\]/u);
   }
 });

@@ -1,36 +1,38 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { callers, snapshotKey, verifyPush } from './ci.mjs';
 import { remoteSources } from './snapshot.mjs';
 
 const workflow = 'nsh-regression.yml';
-const repoOf = source => new URL(source.url).pathname.slice(1);
-const runUrl = run => 'https://github.com/' + run.repository.full_name + '/actions/runs/' + run.id;
+export const repoOf = source => new URL(source.url).pathname.slice(1);
+export const runUrl = run => 'https://github.com/' + run.repository.full_name + '/actions/runs/' + run.id;
 
-async function github(path) {
+export async function github(path, method = 'GET', data) {
   for (let attempt = 1; ; attempt++) {
     try {
       const response = await fetch('https://api.github.com/repos/' + path, {
-        headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN },
+        method, body: data && JSON.stringify(data),
+        headers: { Authorization: 'Bearer ' + process.env.GH_TOKEN, 'Content-Type': 'application/json' },
         signal: AbortSignal.timeout(20_000),
       });
       if (!response.ok) throw new Error('GitHub returned ' + response.status + ' for ' + path);
-      return await response.json();
+      return response.status === 204 ? undefined : await response.json();
     } catch (error) {
-      if (attempt === 3) throw error;
+      if (method !== 'GET' || attempt === 3) throw error;
       await sleep(attempt * 2000);
     }
   }
 }
 
-function eligible(run, repo, sha) {
+export function eligible(run, repo, sha) {
   return run.repository.full_name === repo && run.head_repository?.full_name === repo &&
     run.path === '.github/workflows/' + workflow && run.event === 'push' &&
     run.head_branch === 'main' && run.head_sha === sha;
 }
 
-// Only wait for earlier pushes. GitHub timestamps have second precision, so break ties by run ID.
+// Only reuse earlier pushes. GitHub timestamps have second precision, so break ties by run ID.
 export async function predecessors(sources, env, read) {
   const trigger = verifyPush(sources, env);
   const runs = await Promise.all(callers.map(async id => {
@@ -48,41 +50,28 @@ export async function predecessors(sources, env, read) {
   return ordered.slice(0, index);
 }
 
-// A successful caller may itself have skipped the macOS job. Only its actual producer counts.
-export async function evidence(candidate, key, read, wait) {
-  const repo = candidate.repository.full_name;
-  const path = repo + '/actions/runs/' + candidate.id;
-  let run = candidate;
-  for (;;) {
-    const { jobs } = await read(path + '/jobs');
-    const full = jobs.find(job => /(?:^| \/ )NSH full [a-f0-9]{64}$/u.test(job.name));
-    if (full) {
-      if (!full.name.endsWith(key) || full.conclusion === 'skipped') return;
-      if (run.status !== 'completed') console.log('Following', runUrl(run), key);
-      break;
-    }
-    // A different snapshot may still be waiting for its own producer.
-    const marker = jobs.flatMap(job => job.steps ?? []).find(step => /^NSH snapshot [a-f0-9]{64}$/u.test(step.name));
-    if (marker && !marker.name.endsWith(key)) return;
-    if (run.status === 'completed') return;
-    await wait(10_000);
-    run = await read(path);
-  }
-  while (run.status !== 'completed') {
-    await wait(30_000);
-    run = await read(path);
-  }
-  assert(eligible(run, repo, candidate.head_sha) && run.id === candidate.id);
-  assert.equal(run.run_attempt, candidate.run_attempt, 'Producer changed attempt');
-  assert.equal(run.conclusion, 'success', 'Full regression failed or was cancelled: ' + runUrl(run));
+// A short probe never holds a runner for another repository's build.
+export async function evidence(run, key, read) {
+  const path = run.repository.full_name + '/actions/runs/' + run.id;
   const { jobs } = await read(path + '/jobs');
-  const job = jobs.find(j => j.name.endsWith('NSH full ' + key));
-  assert(job?.conclusion === 'success' && job.run_id === run.id, 'Full job did not succeed');
+  const full = jobs.find(job => /(?:^| \/ )NSH full [a-f0-9]{64}$/u.test(job.name));
+  if (full && (!full.name.endsWith(key) || full.conclusion === 'skipped')) return;
+  const marker = jobs.flatMap(job => job.steps ?? []).find(step => /^NSH snapshot [a-f0-9]{64}$/u.test(step.name));
+  if (marker && !marker.name.endsWith(key)) return;
+  if (run.status !== 'completed') return { url: runUrl(run), pending: true };
+  if (!full) return;
+  assert.equal(run.conclusion, 'success', 'Full regression failed or was cancelled: ' + runUrl(run));
+  assert(full.conclusion === 'success' && full.run_id === run.id && full.run_attempt === run.run_attempt,
+    'Full job did not succeed in this attempt');
   const { artifacts } = await read(path + '/artifacts');
   const proof = artifacts.find(a => a.name === 'nsh-regression-' + key + '-' + run.run_attempt);
   assert(proof && !proof.expired && proof.size_in_bytes > 0 && proof.workflow_run.id === run.id &&
     proof.workflow_run.head_sha === run.head_sha, 'Missing evidence for ' + runUrl(run));
   return { url: runUrl(run), artifact: proof.id };
+}
+
+export function ticketName(key, sourceId, run, attempt) {
+  return ['nsh-await', key, sourceId, run.id, run.run_attempt, run.head_sha, attempt].join('-');
 }
 
 async function main() {
@@ -97,19 +86,26 @@ async function main() {
   const earlier = await predecessors(sources, env, github);
   const note = line => fs.appendFileSync(env.GITHUB_STEP_SUMMARY, line + '\n\n');
   note('快照 `' + key + '` · ' + env.GITHUB_REPOSITORY + ' `' + env.GITHUB_SHA + '`');
-  let proof;
+  let proof, ticket;
   for (const run of earlier) {
-    proof = await evidence(run, key, github, sleep);
+    proof = await evidence(run, key, github);
+    if (proof?.pending) {
+      const source = sources.find(s => repoOf(s) === run.repository.full_name);
+      ticket = ticketName(key, source.id, run, env.GITHUB_RUN_ATTEMPT);
+      fs.writeFileSync(path.join(env.RUNNER_TEMP, 'nsh-await.json'), JSON.stringify({ key, sources, proof }));
+    }
     if (proof) break;
   }
   assert.equal(snapshotKey(remoteSources()), key, 'Remote snapshot changed during coordination');
-  if (proof) {
+  if (ticket) {
+    note('已选择[全量任务](' + proof.url + ')。本次运行只登记跟踪请求。最终结果见提交状态 `NSH / verified snapshot`。');
+  } else if (proof) {
     note('[全量回归通过](' + proof.url + ') · [验证报告及日志](' + proof.url + '/artifacts/' + proof.artifact + ')');
   } else {
     note('本次推送负责从空缓存建项并检查官方 CLI 诊断。');
   }
   console.log(JSON.stringify({ key, full: !proof, proof }));
-  const output = ['snapshot=' + key, 'full=' + !proof];
+  const output = ['snapshot=' + key, 'full=' + !proof, 'ticket=' + (ticket ?? '')];
   for (const id of ['harness', 'nsh']) output.push(id + '=' + sources.find(s => s.id === id).commit);
   fs.appendFileSync(env.GITHUB_OUTPUT, output.join('\n') + '\n');
 }
