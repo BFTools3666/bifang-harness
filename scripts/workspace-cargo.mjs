@@ -149,6 +149,8 @@ export function splitSections(text) {
 const joinSections = sections => sections.filter(section => section.header !== null || section.lines.length)
   .map(section => section.lines.join('\n')).join('\n');
 
+const renderSections = (sections, original) => joinSections(sections).replace(/\n/gu, original.includes('\r\n') ? '\r\n' : '\n');
+
 function multiLineArrays(lines) {
   const out = [];
   for (let index = 0; index < lines.length; index += 1) {
@@ -472,14 +474,93 @@ export function planLocalCargoDependency({ root, member, crate, rootText, member
     const last = lines.findIndex((line, i) => i >= start && /\]\s*(?:#.*)?$/u.test(line));
     if (last < 0) throw new Error('无法定位 Cargo workspace.members 末尾');
     const value = JSON.stringify(location);
-    if (last > start && /^\s*\]/u.test(lines[last]) && /,\s*$/u.test(lines[last - 1])) {
-      lines.splice(last, 0, '  ' + value + ',');
+    if (last > start && /^\s*members\s*=\s*\[\s*(?:#.*)?$/u.test(lines[start])) {
+      const at = /^\s*\]/u.test(lines[last]) && /,\s*$/u.test(lines[last - 1]) ? last : start + 1;
+      lines.splice(at, 0, '  ' + value + ',');
     } else {
       lines[start] = lines[start].replace('[', '[' + value + ', ');
     }
   }
-  const render = (sections, original) => joinSections(sections).replace(/\n/gu, original.includes('\r\n') ? '\r\n' : '\n');
-  return { name, rootText: render(workspace.sections, rootText), memberText: render(host, memberText) };
+  return { name, rootText: renderSections(workspace.sections, rootText), memberText: renderSections(host, memberText) };
+}
+
+/** 仅处理指定表中的普通声明。保留行文本供调用方核对所有权，避免按名称误删别处的依赖。 */
+export function cargoDeclarations(text, table, name) {
+  return splitSections(text).filter(s => s.header === table).flatMap(s => s.lines.slice(1).flatMap(line => {
+    if (!line.trimStart().startsWith(name)) return [];
+    const entry = parseAssignment(line);
+    return entry?.key === name ? [{ line, entry }] : [];
+  }));
+}
+
+export function withoutCargoDeclaration(text, table, name, expected) {
+  const sections = splitSections(text);
+  const section = sections.find(s => s.header === table);
+  const index = section?.lines.indexOf(expected) ?? -1;
+  if (index < 1 || parseAssignment(expected)?.key !== name) throw new Error('Cargo 声明与登记不符：' + name);
+  section.lines.splice(index, 1);
+  return renderSections(sections, text);
+}
+
+/** 从显式成员中暂时排除候选项，仍有路径引用的 crate 会由 Cargo 自动发现。 */
+export function withoutWorkspaceMembers(text, locations) {
+  if (!locations.size) return text;
+  const sections = splitSections(text);
+  const workspace = sections.find(s => s.header === 'workspace');
+  const members = declaredMembers(sections);
+  const keep = members.filter(dir => !locations.has(dir));
+  if (keep.length === members.length) return text;
+  const start = workspace.lines.findIndex(line => /^\s*members\s*=\s*\[/u.test(line));
+  const end = workspace.lines.findIndex((line, i) => i >= start && /\]\s*(?:#.*)?$/u.test(line));
+  if (start < 0 || end < 0) throw new Error('无法定位 Cargo workspace.members');
+  // Inline additions are prepended with a comma and a space. Keep all other formatting and comments.
+  for (const dir of locations) {
+    const prefix = workspace.lines[start].split('#', 1)[0];
+    const item = JSON.stringify(dir) + ', ';
+    if (prefix.includes(item)) workspace.lines[start] = workspace.lines[start].replace(item, '');
+  }
+  if (start !== end) {
+    workspace.lines = workspace.lines.filter((line, i) => {
+      if (i <= start || i >= end) return true;
+      const item = /^\s*("[^"]+"|'[^']+')\s*,?\s*$/u.exec(line);
+      return !item || !locations.has(readValue(item[1], 0).value);
+    });
+  }
+  const result = renderSections(sections, text);
+  if (!sameSpec(workspaceCargoMembers(result), keep)) throw new Error('无法安全移除非标准的 Cargo 成员声明');
+  return result;
+}
+
+/** 只更新明确指定的本地库版本与继承的开发依赖。已有复杂声明不自动降级。 */
+export function editLocalCargoPackage(text, { version, add = [], remove = [] }) {
+  const sections = splitSections(text);
+  if (version !== undefined) {
+    if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/u.test(version)) throw new Error('模块版本须为 x.y.z');
+    const pkg = sections.find(s => s.header === 'package');
+    const at = pkg?.lines.findIndex(line => /^\s*version\s*=\s*["']/u.test(line)) ?? -1;
+    if (at < 0) throw new Error('模块缺少独立的 package.version');
+    pkg.lines[at] = pkg.lines[at].replace(/["'][^"']*["']/u, JSON.stringify(version));
+  }
+  const dev = 'dev-dependencies';
+  let table = sections.find(s => s.header === dev);
+  for (const key of new Set([...add, ...remove])) {
+    if (!/^[A-Za-z0-9_-]+$/u.test(key) || add.includes(key) && remove.includes(key)) throw new Error('无效的开发依赖：' + key);
+    const [declared] = cargoDeclarations(text, dev, key);
+    if (remove.includes(key)) {
+      if (declared && declared.line.trim() !== key + '.workspace = true') throw new Error('拒绝移除自定义开发依赖：' + key);
+      if (declared) table.lines.splice(table.lines.indexOf(declared.line), 1);
+    } else if (!declared) {
+      if (!table) {
+        table = { header: dev, lines: ['[dev-dependencies]', ''] };
+        sections.push(table);
+      }
+      table.lines.splice(1, 0, key + '.workspace = true');
+    }
+  }
+  if (table && remove.length && table.lines[0] === '[dev-dependencies]' && table.lines.slice(1).every(l => !l.trim())) {
+    sections.splice(sections.indexOf(table), 1);
+  }
+  return renderSections(sections, text);
 }
 
 /** 用 Cargo 自身确认根工作区可以加载；本机没有 Cargo 时跳过。 */

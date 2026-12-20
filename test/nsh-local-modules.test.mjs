@@ -27,7 +27,8 @@ async function fixture(t) {
   const lock = path.join(member, 'nsh.lock');
   const add = (args, run = () => assert.fail('unexpected call to nsh')) =>
     syncLocalModules({ workspace, project, member, core: 'sample_app_core', env: process.env, args, run });
-  const snapshot = () => [root, host, config, lock].map(file => fs.existsSync(file) ? read(file) : null);
+  const state = path.join(workspace, '.harness/nsh-modules.json');
+  const snapshot = () => [root, host, config, lock, state].map(file => fs.existsSync(file) ? read(file) : null);
   // Emulate the three files produced by the official CLI. Validation uses real cargo metadata.
   function cli(name, relative) {
     return (exe, argv, { cwd, env }) => {
@@ -45,7 +46,8 @@ async function fixture(t) {
       return { status: 0 };
     };
   }
-  return { workspace, project, member, root, host, config, lock, add, snapshot, cli };
+  const change = (operation, args, run) => syncLocalModules({ workspace, project, member, operation, args, env: process.env, run });
+  return { workspace, project, member, root, host, config, lock, add, snapshot, cli, change, state };
 }
 
 test('new managed member installs the registration entry, reconciles raw adds and verifies without edits', async t => {
@@ -104,4 +106,159 @@ test('conflicts and interrupted registration restore CLI output and leave unrela
   await assert.rejects(f.add(args), /EEXIST/u);
   assert.ok(fs.existsSync(guard));
   assert.deepEqual(f.snapshot(),original);
+});
+
+async function createModule(f, name, ...deps) {
+  const location = 'ext/' + name;
+  await f.add(['--init', '--path', location, ...deps.flatMap(key => ['--dev-dependency', key])], f.cli(name, location));
+  return path.join(f.member, location, 'Cargo.toml');
+}
+
+// Like the upstream CLI, removal can leave dotted workspace entries in the host.
+function detach(f, ...names) {
+  const config = JSON.parse(read(f.config));
+  for (const name of names) delete config.dependencies[name];
+  fs.writeFileSync(f.config, JSON.stringify(config));
+  const packages = JSON.parse(read(f.lock)).packages.filter(pkg => !names.includes(pkg.name));
+  if (packages.length) fs.writeFileSync(f.lock, JSON.stringify({ packages }));
+  else fs.unlinkSync(f.lock);
+  return { status: 0 };
+}
+
+test('updates reconcile changed dependencies, removal releases only the last reference and keeps sources', async t => {
+  const f = await fixture(t);
+  const start = read(f.root);
+  const host = read(f.host);
+  const first = await createModule(f, 'bridge-a', 'nsh-engine', 'nsh-updater');
+  const second = await createModule(f, 'bridge-b', 'nsh-engine');
+  await f.change('update', ['bridge-a','--version','0.2.0','--remove-dev-dependency','nsh-updater',
+    '--dev-dependency','nsh-base'], (exe, args) => {
+    assert.deepEqual(args, ['update','bridge-a']);
+    const lock = JSON.parse(read(f.lock));
+    lock.packages.find(x => x.name === 'bridge-a').version = '0.2.0';
+    fs.writeFileSync(f.lock, JSON.stringify(lock));
+    return { status: 0 };
+  });
+  assert.match(read(first), /version = "0.2.0"/u);
+  assert.doesNotMatch(read(f.root), /nsh-updater/u);
+  assert.match(read(f.root), /nsh-base = /u);
+  const source = read(first);
+  await f.change('remove', ['bridge-a'], () => detach(f,'bridge-a'));
+  assert.doesNotMatch(read(f.root) + read(f.host), /bridge-a|nsh-base/u);
+  assert.match(read(f.root), /nsh-engine = /u);
+  assert.equal(read(first), source);
+  detach(f,'bridge-b');
+  await f.add(undefined);
+  assert.ok(fs.existsSync(second));
+  assert.equal(read(f.root), start);
+  assert.equal(read(f.host), host);
+  assert.ok(!fs.existsSync(f.state));
+  const after = f.snapshot();
+  await f.add(undefined);
+  assert.deepEqual(f.snapshot(),after);
+});
+
+test('a retained module can use another module and its development dependencies transitively', async t => {
+  const f = await fixture(t);
+  const start = read(f.root);
+  await createModule(f, 'bridge-a','nsh-engine');
+  const second = await createModule(f, 'bridge-b','bridge-a');
+  await f.change('remove', ['bridge-a'], () => detach(f,'bridge-a'));
+  assert.match(read(f.root), /ext\/bridge-a/u);
+  assert.match(read(f.root), /nsh-engine = /u);
+  assert.doesNotMatch(read(f.host), /bridge-a/u);
+  assert.match(read(second), /bridge-a.workspace/u);
+  await f.change('remove', ['bridge-b'], () => detach(f,'bridge-b'));
+  assert.equal(read(f.root), start);
+});
+
+test('failed CLI or invalid resolution restores the lock, registration and edited source manifest', async t => {
+  const f = await fixture(t);
+  const file = await createModule(f,'bridge-a','nsh-updater');
+  const start = f.snapshot();
+  const original = read(file);
+  await assert.rejects(f.change('update', ['bridge-a','--version','0.2.0'], () => {
+    fs.writeFileSync(f.lock, '{}');
+    fs.writeFileSync(f.host,'broken');
+    return {status:1,stderr:'broken update'};
+  }), /broken update/u);
+  assert.deepEqual(f.snapshot(),start);
+  assert.equal(read(file),original);
+  await assert.rejects(f.change('remove', ['bridge-a'], () => {
+    detach(f,'bridge-a');
+    return {status:1,stderr:'broken removal'};
+  }), /broken removal/u);
+  assert.deepEqual(f.snapshot(),start);
+  await assert.rejects(f.change('remove',['unknown'],()=>assert.fail()), /unknown/u);
+  assert.deepEqual(f.snapshot(),start);
+});
+
+test('only removes owned declarations and counts target-specific users outside the application', async t => {
+  const f = await fixture(t);
+  const existing = read(f.root).replace(/^nsh-core = .*$/mu, line => line + '\n' + line.replace('nsh-core', 'nsh-updater'));
+  fs.writeFileSync(f.root, existing);
+  const domain = path.join(f.workspace, 'framework/sample_app_domain/Cargo.toml');
+  const previous = read(domain);
+  await createModule(f, 'bridge-a', 'nsh-updater', 'nsh-engine');
+  fs.appendFileSync(domain, "\n[target.'cfg(windows)'.build-dependencies]\nnsh-engine.workspace = true\n");
+  await f.change('remove', ['bridge-a'], () => detach(f, 'bridge-a'));
+  assert.match(read(f.root), /^nsh-engine = /mu);
+  assert.match(read(f.root), /^nsh-updater = /mu);
+  assert.doesNotMatch(read(f.root), /bridge-a/u);
+  fs.writeFileSync(domain, previous);
+  await f.add(undefined);
+  assert.equal(read(f.root), existing);
+  assert.ok(!fs.existsSync(f.state));
+});
+
+test('raw CLI path rewrites are reconciled and removing an unchecked local add keeps no stale entry', async t => {
+  const f = await fixture(t);
+  const initial = read(f.host);
+  const root = read(f.root);
+  await createModule(f, 'bridge-a');
+  const expected = f.snapshot();
+  fs.writeFileSync(f.host, read(f.host).replace('[dependencies]', '[dependencies]\nbridge-a = { path = "ext/bridge-a" }'));
+  await f.add(undefined);
+  assert.deepEqual(f.snapshot(), expected);
+  await f.change('remove', ['bridge-a'], () => detach(f, 'bridge-a'));
+  f.cli('bridge-a', 'ext/bridge-a')('nsh', ['add','--path','ext/bridge-a'], { cwd: f.member, env: { NSH_PREBUILD: '0' } });
+  await f.change('remove', ['bridge-a'], () => detach(f, 'bridge-a'));
+  assert.equal(read(f.host), initial);
+  assert.equal(read(f.root), root);
+});
+
+test('failed dependency edits, stale locks and drifted owner lines leave all inputs unchanged', async t => {
+  const f = await fixture(t);
+  const file = await createModule(f, 'bridge-a', 'nsh-engine');
+  const before = f.snapshot();
+  const original = read(file);
+  await assert.rejects(f.change('update', ['bridge-a', '--dev-dependency', 'missing-crate'], () => ({status: 0})), /missing-crate/u);
+  assert.deepEqual(f.snapshot(), before);
+  assert.equal(read(file), original);
+  await assert.rejects(f.change('remove', ['bridge-a'], () => {
+    fs.writeFileSync(f.config, JSON.stringify({ ...JSON.parse(read(f.config)), dependencies: {} }));
+    return { status: 0 };
+  }), /结果与请求不一致/u);
+  assert.deepEqual(f.snapshot(), before);
+  fs.writeFileSync(f.root, read(f.root).replace(/^nsh-engine = .*$/mu, '$& # project edit'));
+  const edited = f.snapshot();
+  await assert.rejects(f.change('remove', ['bridge-a'], () => detach(f, 'bridge-a')), /工作区依赖已被修改/u);
+  assert.deepEqual(f.snapshot(), edited);
+});
+
+test('bare updates target local packages only and batch removal releases both owners', async t => {
+  const f = await fixture(t);
+  const initial = read(f.root);
+  await createModule(f, 'bridge-a', 'nsh-engine');
+  await createModule(f, 'bridge-b', 'nsh-engine');
+  await f.change('update', [], (_, args) => {
+    assert.deepEqual(args, ['update', 'bridge-a', 'bridge-b']);
+    return { status: 0 };
+  });
+  await f.change('remove', ['bridge-a', 'bridge-b'], (_, args) => {
+    assert.deepEqual(args, ['remove', 'bridge-a', 'bridge-b']);
+    return detach(f, 'bridge-a', 'bridge-b');
+  });
+  assert.equal(read(f.root), initial);
+  assert.ok(!fs.existsSync(f.state));
 });

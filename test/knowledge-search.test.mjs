@@ -44,11 +44,15 @@ test('mixed Chinese and technical names resolve before and after pack sync', t =
 
 test('workspace registration is discoverable and the guide uses the generated entry', t => {
   const cache = temporaryDirectory(t);
-  for (const query of ['nsh:add', 'nsh add', 'NSHM 接入', 'NSHM Cargo 工作区依赖登记']) {
+  for (const query of ['nsh:add', 'nsh add', 'NSHM 接入', 'NSHM Cargo 工作区依赖登记',
+    'nsh:update', 'nsh:remove', 'nsh update', 'nsh remove', 'NSHM更新', 'NSHM 移除', 'NSHM 依赖清理', 'NSHM 依赖同步',
+    'NSHM 更新与移除', 'NSHM更新、移除时的Cargo工作区依赖同步']) {
     assert.ok(search(query).includes('nsh.adapter'), query);
     assert.ok(harnessJson('discover', '--query', query, '--cache-dir', cache).matches.some(x => x.id === 'nsh.adapter'));
     const guide = loadTaskGuides(catalog, plan, query).find(g => g.file.endsWith('/' + development));
     assert.match(guide.content, /npm run nsh:add -- --path ext\/.* --init/u);
+    assert.match(guide.content, /npm run nsh:update -- <包名>/u);
+    assert.match(guide.content, /npm run nsh:remove -- <包名>/u);
     assert.match(guide.content, /nsh:check.*自动完成登记/u);
   }
 });

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { planLocalCargoDependency, workspaceCargoMembers, workspaceRegistry } from '../scripts/workspace-cargo.mjs';
+import { editLocalCargoPackage, planLocalCargoDependency, withoutWorkspaceMembers, workspaceCargoMembers, workspaceRegistry } from '../scripts/workspace-cargo.mjs';
 
 const root = path.resolve('workspace');
 const member = path.join(root, 'desktop', 'app');
@@ -45,4 +45,22 @@ test('features stay with the consumer and package conflicts never replace anothe
   assert.throws(() => plan({ crateText: crateText + '[workspace]\n' }), /workspace/);
   assert.throws(() => plan({ memberText: memberText + '[dependencies.bridge-lib]\npath = "a"\n' }), /bridge-lib/);
   assert.throws(() => plan({ crateText: crateText.replace('bridge-lib','../bad') }), /package.name/);
+});
+
+test('explicit member removal preserves comments, line endings and unrelated sections', () => {
+  for (const members of ['[\n  "desktop/app",\n]', '[\n  "desktop/app"\n]', '["desktop/app"] # note']) {
+    const input = rootText.replace('[\n  "desktop/app",\n]', members).replaceAll('\n', '\r\n');
+    const added = plan({ rootText: input }).rootText;
+    const removed = withoutWorkspaceMembers(added, new Set(['desktop/app/ext/bridge']));
+    assert.equal(removed.split('[workspace.package]')[0], input.split('[workspace.package]')[0]);
+  }
+});
+
+test('targeted module updates do not remove custom dependency options', () => {
+  const edited = editLocalCargoPackage(crateText, { version: '1.0.0', add: ['helper', 'helper'] });
+  assert.equal(editLocalCargoPackage(edited, { version: '0.1.0', remove: ['helper'] }), crateText);
+  const custom = edited.replace('helper.workspace = true', 'helper = { workspace = true, features = ["extra"] }');
+  assert.throws(() => editLocalCargoPackage(custom, { remove: ['helper'] }), /自定义/u);
+  assert.throws(() => editLocalCargoPackage(edited, { add: ['helper'], remove: ['helper'] }), /无效/u);
+  assert.throws(() => editLocalCargoPackage(edited, { version: '1.2' }), /x.y.z/u);
 });
