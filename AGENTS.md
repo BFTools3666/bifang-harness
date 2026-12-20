@@ -18,6 +18,10 @@ Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使
 
 编码和复查按 Ponytail 指引执行能完整满足当前需求的最小改动，核对实际调用路径及其验证证据。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md)
 
+## NSH 源码回归
+
+修改 NSH 运行时版本、项目模板、NSHM 接线或运行器依赖规则时，按 [NSH 从零验证](GUIDE.md#nsh-从零验证) 在当前宿主执行全量回归。获授权并推送相关仓库后，用 `node test/nsh-remote.mjs` 从远端主线重新验证。
+
 ## 下游项目
 
 1. **定位范围**：处理下游 Monorepo 的已有成员时，从 `workspace.json` 找成员，用 `scope --root <Workspace> --project <ID>` 确认本轮一个或多个目标，再读取各成员入口、状态与权威配置；已有明确选择时直接复用。Workspace 构建从 `form package --root <Workspace>` 确认成员范围，沿用用户点名的成员或明确选择的「全部」。范围未定时，先无默认项地列出登记成员供一次多选，收到答复后才逐成员确认构建目标。发布所需的 E2E 和语义审查在同一问中确认，本次所选成员共用答案。

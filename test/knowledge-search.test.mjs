@@ -46,7 +46,7 @@ test('runner patch warnings lead to the runtime source checks before and after s
   const cache = temporaryDirectory(t);
   assert.deepEqual(guides('NSH 补丁'), ['framework-patches.md']);
   assert.deepEqual(guides('warning: Patch `nsh-extra v0.10.1` was not used in the crate graph.'), [runtime]);
-  for (const query of ['NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
+  for (const query of ['NSH 从零验证', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
     assert.ok(search(query).includes('nsh.adapter'), query);
     const cold = harnessJson('discover', '--query', query, '--cache-dir', cache);
     assert.ok(cold.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
@@ -55,6 +55,8 @@ test('runner patch warnings lead to the runtime source checks before and after s
     assert.match(guide.content, /nsh-core = \{ version = "=0\.10\.1" \}/u);
     assert.match(guide.content, /npm run nsh:check -- -v/u);
     assert.match(guide.content, /cargo metadata --locked/u);
+    assert(guide.content.includes('node test/nsh-remote.mjs'));
+    assert(guide.content.includes('node test/nsh-regression.test.mjs --full'));
     assert.match(guide.content, /\[\[patch\.unused\]\]/u);
   }
 });
@@ -75,6 +77,7 @@ test('workspace registration is discoverable and the guide uses the generated en
     assert.match(guide.content, /nsh:check.*自动完成登记/u);
     assert.match(guide.content, /空模块只依赖 .nsh-core./u);
     assert.match(guide.content, /--host-dependency/u);
+    assert.match(guide.content, /--target.*open\(\)/u);
     assert.match(guide.content, /--dependency <项目ID>_core/u);
   }
 });

@@ -2,6 +2,8 @@
 
 ## 2026-12-20
 
+- 新增 [NSH 从零验证](GUIDE.md#nsh-从零验证)。常规回归实际运行官方 CLI 和空模块生命周期。推送后用 `node test/nsh-remote.mjs` 检查远端源码、Skills、依赖图、原生窗口及离线 OTA。
+
 - NSH 新项目与 NSHM 自动登记的官方依赖统一使用 crates.io 精确版本，保留 CLI 修订号校验，避免官方 CLI 为未参与当前构建的包生成补丁。用 `NSH CLI 补丁包未选用` 检索诊断步骤。
 
 - 新建本地 Rust NSHM 时仅依赖 `nsh-core`。工作区成员和 Rust 直接依赖分开登记，避免空模块触发未使用依赖警告。项目 Core 可用 `--dependency` 接入，应用 Rust 代码直接引用模块时可用 `--host-dependency`。

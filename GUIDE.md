@@ -807,3 +807,21 @@ BIFANG_TEST_PACKS_DIR=.. node --test test/*.test.mjs
 ```
 
 涉及工作区生成的测试使用本机 Cargo 和 rustfmt。
+
+### NSH 从零验证
+
+常规 `test/*.test.mjs` 包含 [真实 NSH 回归](test/nsh-regression.test.mjs)。本机需安装运行策略指定的官方 NSH CLI 与当前桌面组件、Node.js、npm、pnpm、Rust 工具链并配置设备共享 Cargo 构建目录。首次解析依赖需要访问 Cargo 源。工具缺失、版本不匹配、预期诊断消失或出现未选用补丁时测试失败。
+
+在 Harness 源码仓执行。以下命令依次为单跑常规检查、本地全量验证和推送后的远端复验。前两项使用同级能力包源码。全量与远端验证会在当前宿主打开测试窗口。
+
+```sh
+BIFANG_TEST_PACKS_DIR=.. node --test test/nsh-regression.test.mjs
+BIFANG_TEST_PACKS_DIR=.. node test/nsh-regression.test.mjs --full
+node test/nsh-remote.mjs --output ../nsh-regression-results
+```
+
+常规检查新建一个 NSH Workspace，运行受管命令及官方 `nsh check -v`、`nsh build -v`、`nsh test -v`。覆盖空模块、更新、失败回滚、移除、官方 CLI 直接接入后的同步，以及实际运行器和根工作区的锁文件与发行来源。会故意引入一次未使用依赖，以确认诊断可见，并自动恢复原文件。
+
+全量检查另建一个项目验证 TSX 调用 Rust、共享依赖引用、原生窗口及离线签名 OTA 试运行与回退。密钥、包和更新目录均为临时测试数据。远端入口重新克隆登记的 Harness 主线，使用独立空缓存同步能力包并核对提交。它还比较完整同步、项目恢复和按需同步的检索及角色加载结果，再对该快照运行 Harness 与相关能力包的测试。
+
+`--output` 指向尚不存在的目录。保留其中的 `project/`、`verification/results.json`、`verification/guides.json` 和 `verification/logs/` 供复查。省略时只使用临时目录。回归命令不会提交或推送源码。
