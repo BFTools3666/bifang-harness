@@ -39,6 +39,8 @@ test('implementation knowledge follows the selected stack and leaves the selecti
     ['nsh.desktop', '切换页面后旧数据又回来了', ['async-consistency', 'interaction-and-motion']],
     ['react-web.adapter', '大量数据导致内存上涨', ['render-efficiency']],
     ['nsh.mobile', '大量数据导致内存上涨', ['host-performance', 'bounded-processing']],
+    ['nsh.mobile', '原生模块事件订阅', ['tsx-and-nshm']],
+    ['nsh.desktop', 'TSX 请求编排', ['tsx-and-nshm']],
     ['tauri.adapter', 'T01', ['window-tasks', 'async-consistency', 'async-cancellation']],
     ['plasmo-extension.adapter', 'T01', ['popup-lifecycle', 'async-consistency']],
     ['cli.adapter', '写入文件时程序退出', ['file-recovery']],
@@ -72,7 +74,7 @@ test('topic search covers the local catalog and the offline registry', t => {
   const cache = temporaryDirectory(t);
   for (const [query, id] of [['T01', 'react.foundation'], ['T02', 'rust.best-practices'],
     ['T03', 'rust.file-operations'], ['T04', 'go-server.persistence'], ['T05', 'rust.best-practices'],
-    ['T06', 'nsh.package'], ['交互验收', 'qa.verify'], ...gui.map((_, i) => ['D0' + (i + 1), 'ui.foundation'])]) {
+    ['T06', 'nsh.package'], ['NSHM TSX 开发', 'nsh.adapter'], ['交互验收', 'qa.verify'], ...gui.map((_, i) => ['D0' + (i + 1), 'ui.foundation'])]) {
     const pack = catalog.capabilities.get(id).pack;
     assert.ok(discoverSkills(catalog, { query }).some(item => item.id === id), id);
     const cold = harnessJson('discover', '--query', query, '--cache-dir', cache);

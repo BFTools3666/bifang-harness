@@ -50,7 +50,7 @@ test('unsigned installer upload can pass while report, delivery and device activ
     checked,
     { ...checked, id: 'report', kind: 'report', summary: 'Generated test report' },
     { ...checked, id: 'health', kind: 'health', summary: 'Update service healthy' },
-    { ...checked, id: 'legacy-response', kind: 'service-delivery', summary: 'Legacy client received only its compatible OTA' },
+    { ...checked, id: 'target-response', kind: 'service-delivery', summary: 'The update matched the requested channel and host capabilities' },
     { ...checked, id: 'staging', kind: 'client-staging', summary: 'Client staged installer and verified its digest',
       requirement, reference: 'client-download-log' },
     { id: 'activation', phase: 'verification', kind: 'device-activation', status: 'pending',
@@ -89,6 +89,12 @@ test('installed update guides route to the selected members and linked workflow'
     ['nsh', 'nsh.app-update'], ['tauri', 'tauri.app-update'], ['go-server', 'go-server.app-update'],
     ['rust-server', 'rust-server.app-update'], ['react-web', 'react-web.adapter'],
   ];
+  const fresh = output('discover', '--query', '首发整包', '--cache-dir', path.join(root, 'empty-cache'));
+  const local = output('discover', '--query', '首发整包');
+  for (const [pack, capability] of [...layers, ['qa', 'qa.verify']]) {
+    assert.ok(fresh.matches.some(item => item.pack === pack && item.synced === false), pack);
+    assert.ok(local.matches.some(item => item.id === capability), capability);
+  }
   for (const [pack, capability] of layers) {
     const { matches } = output('discover', '--pack', pack, '--query', '应用更新');
     assert.ok(matches.some(item => item.id === capability), capability);
@@ -105,7 +111,29 @@ test('installed update guides route to the selected members and linked workflow'
       assert.ok(guide.file.startsWith(directory + path.sep), guide.file);
       assert.match(guide.content, /WORKFLOWS\.md#应用更新与整包升级/u);
     }
+    const launch = output('load', '--root', project, '--role', 'tester', '--task', '首发整包');
+    assert.deepEqual(new Set(launch.taskGuides.map(item => item.capability)), new Set([capability, 'qa.verify']));
+    const workflow = fs.readFileSync(path.join(directory, 'WORKFLOWS.md'), 'utf8');
+    const updates = workflow.split('## 应用更新与整包升级')[1]?.split('\n## ')[0];
+    assert.match(updates, /首发整包/u);
+    for (const text of [updates, ...report.taskGuides.map(guide => guide.content)]) {
+      assert.doesNotMatch(text, /旧宿主|旧客户端|旧端所用|较早宿主/u);
+    }
     if (pack === 'nsh') {
+      const config = launch.taskGuides.find(item => item.capability === capability);
+      for (const term of ['shellInfo()', 'runningPackage()', 'HostProfile', 'minRuntime', 'requires', 'parts']) {
+        assert.ok(config.content.includes(term), term);
+      }
+      const development = output('load', '--root', project, '--role', 'developer', '--task', 'TSX 与 nshm 开发');
+      const file = 'skills/desktop-add-nsh-adapter/references/tsx-and-nshm.md';
+      const guide = development.taskGuides.find(item => item.capability === 'nsh.adapter');
+      assert.equal(guide.file, path.join(directory, file));
+      assert.deepEqual(new Set(guide.matched), new Set(['TSX', 'NSHM']));
+      assert.ok(guide.content.includes('](../../bifang-nsh-app-update/SKILL.md)'));
+      for (const term of ['nsh.lock', 'Cargo.lock', 'native_module', '.nsh/types/', 'cleanup']) {
+        assert.ok(guide.content.includes(term), term);
+      }
+      assert.match(files.get('skills/desktop-add-nsh-adapter/SKILL.md').bytes.toString(), /\]\(\.\/references\/tsx-and-nshm\.md\)/u);
       const policy = resource('nsh.adapter', 'scripts/nsh_runtime_policy.mjs');
       const { NSH_STABLE_REVISION, NSH_STABLE_VERSION } = await import(pathToFileURL(policy));
       const developer = output('load', '--root', project, '--role', 'developer', '--task',

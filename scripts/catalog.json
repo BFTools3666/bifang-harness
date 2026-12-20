@@ -29,7 +29,7 @@
       "branch": "main",
       "title": "Go Server",
       "summary": "Go + Gin 后端服务、数据迁移、REST/GraphQL、可选基础设施、应用更新分发与多平台打包。",
-      "keywords": ["Go", "Gin", "后端服务", "REST API", "GraphQL", "SQLite", "MySQL", "PostgreSQL", "MongoDB", "Swagger", "Redis", "WebSocket", "SSE", "gRPC", "消息队列", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "日志", "对象存储", "S3", "MinIO", "OSS", "COS", "数据库迁移", "应用更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T03", "文件恢复", "T04", "参数类型", "预编译语句"],
+      "keywords": ["Go", "Gin", "后端服务", "REST API", "GraphQL", "SQLite", "MySQL", "PostgreSQL", "MongoDB", "Swagger", "Redis", "WebSocket", "SSE", "gRPC", "消息队列", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "日志", "对象存储", "S3", "MinIO", "OSS", "COS", "数据库迁移", "应用更新", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T03", "文件恢复", "T04", "参数类型", "预编译语句"],
       "creation": {
         "order": 5,
         "adapter": "go-server.adapter",
@@ -54,8 +54,8 @@
       "url": "https://github.com/BFTools3666/bifang-skills-for-nsh",
       "branch": "main",
       "title": "NSH",
-      "summary": "Native Shell Mixed 全端应用，按需启用桌面、移动、Web 或终端界面与共享 Rust Core。",
-      "keywords": ["NSH", "Native Shell", "NSH 0.10.1", "nsh/extensions", "扩展包", "HostProfile", "linkedSignal", "ComboboxRef", "SliderRef", "sharedElement", "sharedBounds", "dragValue", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端", "nsh-extra", "camera", "location", "photos", "push", "speech", "share", "相机", "定位", "相册", "推送", "语音识别", "分享", "OAuth", "nsh-oauth2", "自启", "开机启动", "autostart", "通知", "Notifications", "全局快捷键", "GlobalShortcut", "应用更新", "整包升级", "OTA", "OTA 打包", "密钥管理", "Key 管理", "T01", "异步刷新", "T02", "宿主负载", "T06", "框架补丁", "补丁试应用"],
+      "summary": "Native Shell Mixed 全端应用，涵盖 TSX 与 NSHM 开发、整包及 OTA 更新和共享 Rust Core。",
+      "keywords": ["NSH", "Native Shell", "NSH 0.10.1", "TSX", "NSHM", "nsh.lock", "native_module", "原生模块", "原生桥接", "请求编排", "事件订阅", "跨桥调用", "应用升级", "升级逻辑", "首发整包", "整包更新", "全量更新", "热更新", "强更", "强制更新", "宿主能力", "nsh/extensions", "扩展包", "HostProfile", "linkedSignal", "ComboboxRef", "SliderRef", "sharedElement", "sharedBounds", "dragValue", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端", "nsh-extra", "camera", "location", "photos", "push", "speech", "share", "相机", "定位", "相册", "推送", "语音识别", "分享", "OAuth", "nsh-oauth2", "自启", "开机启动", "autostart", "通知", "Notifications", "全局快捷键", "GlobalShortcut", "应用更新", "整包升级", "OTA", "OTA 打包", "密钥管理", "Key 管理", "T01", "异步刷新", "T02", "宿主负载", "T06", "框架补丁", "补丁试应用"],
       "creation": {
         "order": 2,
         "adapter": "nsh.adapter",
@@ -81,7 +81,7 @@
       "branch": "main",
       "title": "毕方 QA 测试与证据验收",
       "summary": "测试人员按成员执行单元测试和已选 E2E，核验语义审查与现场证据，按目标报告结果和复测范围。",
-      "keywords": ["QA", "qa.verify", "测试人员", "单元测试", "E2E", "语义审查", "验收", "冒烟", "回归", "UI 走查", "故障恢复", "测试报告", "应用更新", "数据库迁移", "app-update check", "migration check", "专项验收", "异步验收", "性能验收", "文件恢复验收", "数据库类型验收", "字形验收", "框架补丁验收", "视觉验收", "交互验收"]
+      "keywords": ["QA", "qa.verify", "测试人员", "单元测试", "E2E", "语义审查", "验收", "冒烟", "回归", "UI 走查", "故障恢复", "测试报告", "应用更新", "OTA", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "数据库迁移", "app-update check", "migration check", "专项验收", "异步验收", "性能验收", "文件恢复验收", "数据库类型验收", "字形验收", "框架补丁验收", "视觉验收", "交互验收"]
     },
     "react": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-react",
@@ -95,7 +95,7 @@
       "branch": "main",
       "title": "React Web",
       "summary": "React + Vite + Mantine Web 应用、路由主题、列表页与静态构建。",
-      "keywords": ["React Web", "Vite", "Mantine", "网站", "管理后台", "Web 前端", "列表页", "更新管理端", "整包上传", "浏览器生命周期", "响应式布局", "实际渲染"],
+      "keywords": ["React Web", "Vite", "Mantine", "网站", "管理后台", "Web 前端", "列表页", "更新管理端", "应用更新", "OTA", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包上传", "浏览器生命周期", "响应式布局", "实际渲染"],
       "creation": {
         "order": 3,
         "adapter": "react-web.adapter",
@@ -122,7 +122,7 @@
       "branch": "main",
       "title": "Rust Server",
       "summary": "Rust Server 默认技术栈与业务规则，涵盖 Tokio、Axum/Tower、Scalar/OpenAPI、async-graphql、SeaORM Entity、SeaQuery、Rustls 和按需基础设施。",
-      "keywords": ["Rust Server", "Rust 技术标准", "Rust 事实标准", "Rust Server 技术栈", "Axum", "Tokio", "async-graphql", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "Entity", "SeaQuery", "TLS", "Rustls", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换", "数据库迁移", "应用更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T04", "参数类型", "预编译语句"],
+      "keywords": ["Rust Server", "Rust 技术标准", "Rust 事实标准", "Rust Server 技术栈", "Axum", "Tokio", "async-graphql", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "Entity", "SeaQuery", "TLS", "Rustls", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换", "数据库迁移", "应用更新", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T04", "参数类型", "预编译语句"],
       "creation": {
         "order": 6,
         "adapter": "rust-server.adapter",
@@ -135,7 +135,7 @@
       "branch": "main",
       "title": "Tauri",
       "summary": "Tauri 2 + Rust Core + React WebView 跨平台桌面应用与本机安装包。",
-      "keywords": ["Tauri", "Tauri 2", "桌面应用", "WebView", "IPC", "CSP", "签名", "公证", "托盘", "深链接", "DMG", "NSIS", "应用更新", "整包升级", "OTA", "窗口生命周期", "跨窗口任务"],
+      "keywords": ["Tauri", "Tauri 2", "桌面应用", "WebView", "IPC", "CSP", "签名", "公证", "托盘", "深链接", "DMG", "NSIS", "应用更新", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包升级", "OTA", "窗口生命周期", "跨窗口任务"],
       "creation": {
         "order": 1,
         "adapter": "tauri.adapter",

@@ -646,7 +646,7 @@ Monorepo 发布使用 Workspace 根 Git 提交和所选成员的版本与门禁�
 
 ### 应用更新与整包升级
 
-先按实际受影响的客户端、更新服务和管理端成员运行 `load --root <Workspace> --project <ID> --role <角色> --task <业务描述>`。已有项目沿用自身的上传、安装、更新和部署入口。用 `app-update check --root <规则所在仓库根> --request <证据JSON文件>` 复核规则出处、实际证据和正式发布授权。服务端公开验证资源按适用能力的打包指南随二进制归档交付。 [应用更新流程](WORKFLOWS.md#应用更新与整包升级) · [检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/app-update-check.md)
+新项目先确定首发整包的能力、更新方式和分发范围。按客户端、更新服务和管理端成员运行 `load --root <Workspace> --project <ID> --role <角色> --task "应用更新"`。NSH 项目用 `--task "TSX NSHM"` 核对原生边界，用 `--task "OTA"` 核对签发和激活。用 `app-update check --root <规则所在仓库根> --request <证据JSON文件>` 复核规则出处、实际证据和正式发布授权。服务端公开验证资源按适用能力的打包指南随二进制归档交付。 [应用更新流程](WORKFLOWS.md#应用更新与整包升级) · [检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/app-update-check.md)
 
 ### 数据库迁移证据检查
 
