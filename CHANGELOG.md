@@ -2,7 +2,7 @@
 
 ## 2026-12-20
 
-- Harness、NSH 和 Rust Skills 同时推送时，同一份远端源码快照只在一台 macOS 运行器执行全量回归。其余仓库等待并核对执行结果和报告。
+- Harness、NSH 和 Rust Skills 同时推送时，同一份远端源码快照只在一台 macOS 运行器执行全量回归。其余仓库等待并核对执行结果和报告。空白 CI 运行器降低普通依赖的开发构建优化级别以缩短冷编译时间。
 
 - [NSH 从零验证](GUIDE.md#nsh-从零验证) 已接入 Harness、NSH 与 Rust Skills 的 GitHub Actions。相关改动推送到 `main` 后自动核对提交，检查官方 CLI、空模块生命周期、远端 Skills、依赖图、原生窗口及离线 OTA，并保留诊断日志。
 
