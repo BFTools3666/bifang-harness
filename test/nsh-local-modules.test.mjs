@@ -26,7 +26,7 @@ async function fixture(t) {
   const config = path.join(member, 'nsh.json');
   const lock = path.join(member, 'nsh.lock');
   const add = (args, run = () => assert.fail('unexpected call to nsh')) =>
-    syncLocalModules({ workspace, project, member, core: 'sample_app_core', env: process.env, args, run });
+    syncLocalModules({ workspace, project, member, env: process.env, args, run });
   const state = path.join(workspace, '.harness/nsh-modules.json');
   const snapshot = () => [root, host, config, lock, state].map(file => fs.existsSync(file) ? read(file) : null);
   // Emulate the three files produced by the official CLI. Validation uses real cargo metadata.
@@ -52,6 +52,7 @@ async function fixture(t) {
 
 test('new managed member installs the registration entry, reconciles raw adds and verifies without edits', async t => {
   const f = await fixture(t);
+  const host = read(f.host);
   const args = ['--init', '--path', 'ext/nsh-local', '--dev-dependency', 'nsh-engine'];
   await f.add(args, f.cli('nsh-local','ext/nsh-local'));
   const before = f.snapshot();
@@ -59,7 +60,8 @@ test('new managed member installs the registration entry, reconciles raw adds an
   await f.add(['--path','ext/nsh-local']);
   assert.deepEqual(f.snapshot(), before);
   assert.match(read(f.root), /^nsh-engine = .*git = .*rev = /mu);
-  assert.match(read(f.host), /^nsh-local\.workspace = true$/mu);
+  assert.equal(read(f.host), host);
+  assert.doesNotMatch(read(f.root), /^nsh-local = /mu);
   const other = path.join(f.member, 'ext/other');
   fs.mkdirSync(path.join(other,'src'),{recursive:true});
   fs.writeFileSync(path.join(other,'src/lib.rs'), '');
@@ -67,8 +69,9 @@ test('new managed member installs the registration entry, reconciles raw adds an
     'edition.workspace = true\n[dependencies]\nnsh-core.workspace = true\n');
   f.cli('different-name','ext/other')('nsh',['add','--path','ext/other'],{cwd:f.member,env:{NSH_PREBUILD:'0'}});
   await f.add(undefined);
-  assert.match(read(f.host), /^different-name\.workspace = true$/mu);
-  assert.match(read(f.root), /different-name = \{ path = "sample_app_nsh\/sample_app_nsh\/ext\/other" \}/u);
+  assert.equal(read(f.host), host);
+  assert.match(read(f.root), /"sample_app_nsh\/sample_app_nsh\/ext\/other",/u);
+  assert.doesNotMatch(read(f.root), /^different-name = /mu);
   const after = f.snapshot();
   await f.add(undefined);
   assert.deepEqual(f.snapshot(), after);
@@ -168,6 +171,7 @@ test('a retained module can use another module and its development dependencies 
   assert.match(read(f.root), /nsh-engine = /u);
   assert.doesNotMatch(read(f.host), /bridge-a/u);
   assert.match(read(second), /bridge-a.workspace/u);
+  assert.match(read(f.root), /^bridge-a = \{ path = /mu);
   await f.change('remove', ['bridge-b'], () => detach(f,'bridge-b'));
   assert.equal(read(f.root), start);
 });
@@ -261,4 +265,90 @@ test('bare updates target local packages only and batch removal releases both ow
   });
   assert.equal(read(f.root), initial);
   assert.ok(!fs.existsSync(f.state));
+});
+
+test('empty NSHM only consumes nsh-core and is registered without a Rust consumer edge', async t => {
+  const f = await fixture(t);
+  const host = read(f.host);
+  const file = await createModule(f, 'nsh-blank');
+  assert.equal(read(f.host), host);
+  assert.equal(read(file).split('[dependencies]\n')[1], 'nsh-core.workspace = true\n');
+  assert.doesNotMatch(read(f.root), /^nsh-blank = /mu);
+  assert.match(read(f.root), /"sample_app_nsh\/sample_app_nsh\/ext\/nsh-blank",/u);
+  assert.equal(JSON.parse(read(f.state)).bindings[0].line, '');
+  const original = f.snapshot();
+  await f.add(undefined);
+  assert.deepEqual(f.snapshot(), original);
+  assert.equal(harnessJson('verify','--root',f.workspace,'--project','sample_app_nsh').evidence[0].status,'structure-verified');
+});
+
+test('real Rust dependencies are opt-in and survive subsequent checks and CLI rewrites', async t => {
+  const f = await fixture(t);
+  const host = read(f.host);
+  const root = read(f.root);
+  const file = await createModule(f, 'nsh-local');
+  const original = read(file);
+  await f.change('update', ['nsh-local', '--dependency', 'sample_app_core'], () => ({ status: 0 }));
+  assert.match(read(file), /^sample_app_core\.workspace = true$/mu);
+  assert.equal(read(f.host), host);
+  await f.add(['--path', 'ext/nsh-local', '--host-dependency']);
+  assert.match(read(f.host), /^nsh-local\.workspace = true$/mu);
+  const linked = f.snapshot();
+  fs.writeFileSync(f.host, read(f.host).replace('[dependencies]', '[dependencies]\nnsh-local = { path = "ext/nsh-local" }'));
+  await f.add(undefined);
+  assert.deepEqual(f.snapshot(), linked);
+  await f.change('update', ['nsh-local', '--remove-dependency', 'sample_app_core'], () => ({status: 0}));
+  assert.equal(read(file), original);
+  await f.change('remove', ['nsh-local'], () => detach(f,'nsh-local'));
+  assert.equal(read(f.root), root);
+  assert.equal(read(f.host), host);
+});
+
+test('a preexisting Rust consumer is retained without adopting its declaration', async t => {
+  const f = await fixture(t);
+  await createModule(f, 'bridge');
+  const inherited = read(f.host).replace('[dependencies]', '[dependencies]\nbridge.workspace = true # Rust consumer');
+  fs.writeFileSync(f.host, inherited.replace('[dependencies]', '[dependencies]\nbridge = { path = "ext/bridge" }'));
+  await f.add(undefined);
+  assert.equal(read(f.host), inherited);
+  await f.change('remove', ['bridge'], () => detach(f,'bridge'));
+  assert.equal(read(f.host), inherited);
+  assert.match(read(f.root), /ext\/bridge/u);
+});
+
+test('Rust consumers alone control a local dependency key while its NSHM stays installed', async t => {
+  const f = await fixture(t);
+  await createModule(f, 'bridge-a');
+  await createModule(f, 'bridge-b', 'bridge-a');
+  assert.match(read(f.root), /^bridge-a = /mu);
+  assert.doesNotMatch(read(f.root), /^bridge-b = /mu);
+  const run = () => ({ status: 0 });
+  await f.change('update', ['bridge-b', '--remove-dev-dependency', 'bridge-a'], run);
+  assert.doesNotMatch(read(f.root), /^bridge-a = /mu);
+  assert.match(read(f.root), /ext\/bridge-a",/u);
+  await f.change('update', ['bridge-b', '--dependency', 'bridge-a'], run);
+  assert.match(read(f.root), /^bridge-a = /mu);
+  await f.change('update', ['bridge-b', '--remove-dependency', 'bridge-a'], run);
+  assert.doesNotMatch(read(f.root), /^bridge-a = /mu);
+  await assert.rejects(f.change('update', ['bridge-b','--remove-dependency','nsh-core'], run), /nsh-core/u);
+  const domain = path.join(f.workspace, 'framework/sample_app_domain/Cargo.toml');
+  const original = read(domain);
+  fs.appendFileSync(domain, "\n[target.'cfg(windows)'.build-dependencies]\nbridge-a.workspace = true\n");
+  await f.add(undefined);
+  assert.match(read(f.root), /^bridge-a = /mu);
+  fs.writeFileSync(domain, original);
+  await f.add(undefined);
+  assert.doesNotMatch(read(f.root), /^bridge-a = /mu);
+});
+
+test('init opts in to project Core only when requested, without confusing normal and development uses', async t => {
+  const f = await fixture(t);
+  const rel = 'ext/bridge';
+  const args = ['--init','--path',rel,'--dependency','sample_app_core'];
+  await f.add(args, f.cli('bridge',rel));
+  const file = path.join(f.member,rel,'Cargo.toml');
+  assert.match(read(file), /^sample_app_core\.workspace = true$/mu);
+  assert.doesNotMatch(read(f.host), /^bridge\.workspace = true$/mu);
+  await f.add(args);
+  await assert.rejects(f.add(['--init','--path',rel,'--dev-dependency','sample_app_core']), /不覆盖/u);
 });

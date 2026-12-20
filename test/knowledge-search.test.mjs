@@ -46,7 +46,9 @@ test('workspace registration is discoverable and the guide uses the generated en
   const cache = temporaryDirectory(t);
   for (const query of ['nsh:add', 'nsh add', 'NSHM 接入', 'NSHM Cargo 工作区依赖登记',
     'nsh:update', 'nsh:remove', 'nsh update', 'nsh remove', 'NSHM更新', 'NSHM 移除', 'NSHM 依赖清理', 'NSHM 依赖同步',
-    'NSHM 更新与移除', 'NSHM更新、移除时的Cargo工作区依赖同步']) {
+    'NSHM 更新与移除', 'NSHM更新、移除时的Cargo工作区依赖同步', 'NSHM 空模块', 'NSHM空模块接入',
+    'NSHM 未使用依赖', 'unused dependency', 'unused workspace dependency', 'NSHM空模块接入时未使用依赖的警告',
+    'cargo::unused_dependencies', 'cargo::unused_workspace_dependencies']) {
     assert.ok(search(query).includes('nsh.adapter'), query);
     assert.ok(harnessJson('discover', '--query', query, '--cache-dir', cache).matches.some(x => x.id === 'nsh.adapter'));
     const guide = loadTaskGuides(catalog, plan, query).find(g => g.file.endsWith('/' + development));
@@ -54,6 +56,9 @@ test('workspace registration is discoverable and the guide uses the generated en
     assert.match(guide.content, /npm run nsh:update -- <包名>/u);
     assert.match(guide.content, /npm run nsh:remove -- <包名>/u);
     assert.match(guide.content, /nsh:check.*自动完成登记/u);
+    assert.match(guide.content, /空模块只依赖 .nsh-core./u);
+    assert.match(guide.content, /--host-dependency/u);
+    assert.match(guide.content, /--dependency <项目ID>_core/u);
   }
 });
 

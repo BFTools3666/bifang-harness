@@ -2,6 +2,7 @@
 
 ## 2026-12-20
 
+- 新建本地 Rust NSHM 时仅依赖 `nsh-core`。工作区成员和 Rust 直接依赖分开登记，避免空模块触发未使用依赖警告。项目 Core 可用 `--dependency` 接入，应用 Rust 代码直接引用模块时可用 `--host-dependency`。
 - 本地 Rust NSHM 的 `nsh:update` 和 `nsh:remove` 会同步 Cargo 工作区。移除模块保留源码，自动登记的依赖在工作区最后一个使用者退出后清理。
 - 支持用中英文连写和并列主题检索同包能力。加载 NSH 指南时，独立的“升级”会带出应用更新和验收要求，“NSH 升级”指向框架指南。
 - 受管 NSH 项目可用 `npm run nsh:add -- --path ext/<模块名> --init` 创建并接入 Rust NSHM。现有模块省略 `--init`。直接用官方 CLI 接入后，`nsh:check` 会补齐工作区登记。自定义包可带 `nsh-` 前缀，官方包仍须通过版本与来源校验。

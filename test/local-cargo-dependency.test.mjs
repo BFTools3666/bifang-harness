@@ -59,8 +59,27 @@ test('explicit member removal preserves comments, line endings and unrelated sec
 test('targeted module updates do not remove custom dependency options', () => {
   const edited = editLocalCargoPackage(crateText, { version: '1.0.0', add: ['helper', 'helper'] });
   assert.equal(editLocalCargoPackage(edited, { version: '0.1.0', remove: ['helper'] }), crateText);
+  const dev = editLocalCargoPackage(crateText, { addDev: ['tool'] });
+  assert.match(dev, /\[dev-dependencies\]\ntool\.workspace/u);
+  assert.equal(editLocalCargoPackage(dev, { removeDev: ['tool'] }), crateText);
   const custom = edited.replace('helper.workspace = true', 'helper = { workspace = true, features = ["extra"] }');
   assert.throws(() => editLocalCargoPackage(custom, { remove: ['helper'] }), /自定义/u);
   assert.throws(() => editLocalCargoPackage(edited, { add: ['helper'], remove: ['helper'] }), /无效/u);
   assert.throws(() => editLocalCargoPackage(edited, { version: '1.2' }), /x.y.z/u);
+});
+
+test('workspace-only members drop plain CLI paths but preserve genuine consumer settings', () => {
+  const input = memberText.replace(' # local', '');
+  const result = plan({ memberText: input, direct: false });
+  assert.equal(result.memberText, input.replace(/^bridge-lib = .*\n/mu, ''));
+  assert.deepEqual(plan({ ...result, direct: false }), result);
+  assert.equal(workspaceRegistry(result.rootText).has('bridge-lib'), false);
+  const consumed = plan({ ...result, direct: false, referenced: true });
+  assert.equal(workspaceRegistry(consumed.rootText).get('bridge-lib').path, 'desktop/app/ext/bridge');
+  const direct = plan({ ...result, direct: true });
+  assert.match(direct.memberText, /^bridge-lib\.workspace = true$/mu);
+  assert.deepEqual(plan({ ...direct, direct: false }), direct);
+  assert.equal(plan({ direct: false }).memberText, plan().memberText);
+  const features = input.replace('path = "ext/bridge"', 'path = "ext/bridge", features = ["extra"]');
+  assert.match(plan({ memberText: features, direct: false }).memberText, /workspace = true, features = \["extra"\]/u);
 });

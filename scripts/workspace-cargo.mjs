@@ -414,8 +414,9 @@ export function liftProjectWorkspace({ root, directory, rootText, frameworkCrate
   return workspace.text();
 }
 
-/** 只规划选定成员内的一条路径依赖，不批量接管其他依赖，也不直接写文件。 */
-export function planLocalCargoDependency({ root, member, crate, rootText, memberText, crateText, additions = [] }) {
+/** 独立链接的库只需在根登记。已有继承声明和自定义依赖选项仍由消费者保留。 */
+export function planLocalCargoDependency({ root, member, crate, rootText, memberText, crateText, additions = [],
+  direct = true, referenced = false }) {
   if (!relativeInside(root, member) || !relativeInside(member, crate) || path.resolve(member) === path.resolve(crate)) {
     throw new Error('本地 crate 必须在工作区成员目录内');
   }
@@ -441,15 +442,22 @@ export function planLocalCargoDependency({ root, member, crate, rootText, member
       if (entry?.key === name) matches.push({ entry, index, line });
     }
   }
-  if (matches.length !== 1) throw new Error('需要唯一的 [dependencies] 项：' + name);
-  const { entry, index, line } = matches[0];
+  if (matches.length > 1) throw new Error('需要唯一的 [dependencies] 项：' + name);
+  const { entry, index, line } = matches[0] ?? {};
   const current = workspace.registry.get(name);
-  const isInherited = entry.path.length === 2 && entry.path[1] === 'workspace' && entry.value === true ||
-    entry.path.length === 1 && inherited(entry.value);
-  if (isInherited) {
-    if (current?.path !== location || current.package && current.package !== name) {
-      throw new Error('工作区路径与本地 crate 不符：' + name);
+  if (workspace.section('workspace.dependencies.' + name) ||
+      current !== undefined && (current.path !== location || current.package && current.package !== name)) {
+    throw new Error('工作区路径与本地 crate 不符：' + name);
+  }
+  if (!entry) {
+    if (!current && (direct || referenced)) workspace.register(name, { path: location }, location);
+    if (direct) {
+      if (!deps) throw new Error('缺少 [dependencies]：' + name);
+      deps.lines.splice(1, 0, name + '.workspace = true');
     }
+  } else if (entry.path.length === 2 && entry.path[1] === 'workspace' && entry.value === true ||
+      entry.path.length === 1 && inherited(entry.value)) {
+    if (!current) workspace.register(name, { path: location }, location);
   } else {
     const spec = entry.value;
     if (entry.path.length !== 1 || typeof spec?.path !== 'string' || path.resolve(member, spec.path) !== path.resolve(crate) ||
@@ -457,13 +465,15 @@ export function planLocalCargoDependency({ root, member, crate, rootText, member
       throw new Error('本地依赖的名称或来源冲突：' + name);
     }
     const { path: local, features, optional, ...settings } = spec;
-    workspace.register(name, registrySpec({ path: local, ...settings }, member, root), relative(member));
+    const suffix = line.slice(readValue(line, line.indexOf('=') + 1).end);
+    const standalone = !direct && Object.keys(spec).length === 1 && !suffix.trim();
+    if (!standalone || referenced) workspace.register(name, registrySpec({ path: local, ...settings }, member, root), relative(member));
     const options = { workspace: true };
     if (features !== undefined) options.features = features;
     if (optional !== undefined) options.optional = optional;
     const value = Object.keys(options).length > 1 ? ' = ' + renderValue(options) : '.workspace = true';
-    const suffix = line.slice(readValue(line, line.indexOf('=') + 1).end);
-    deps.lines[index] = line.match(/^\s*/u)[0] + name + value + suffix;
+    if (standalone) deps.lines.splice(index, 1);
+    else deps.lines[index] = line.match(/^\s*/u)[0] + name + value + suffix;
   }
   for (const [key, spec] of additions) workspace.register(key, spec, location);
   if (!members.includes(location)) {
@@ -531,8 +541,8 @@ export function withoutWorkspaceMembers(text, locations) {
   return result;
 }
 
-/** 只更新明确指定的本地库版本与继承的开发依赖。已有复杂声明不自动降级。 */
-export function editLocalCargoPackage(text, { version, add = [], remove = [] }) {
+/** 只更新明确指定的本地库版本与继承的依赖。已有复杂声明不自动降级。 */
+export function editLocalCargoPackage(text, { version, add = [], remove = [], addDev = [], removeDev = [] }) {
   const sections = splitSections(text);
   if (version !== undefined) {
     if (!/^(?:0|[1-9]\d*)(?:\.(?:0|[1-9]\d*)){2}$/u.test(version)) throw new Error('模块版本须为 x.y.z');
@@ -541,26 +551,31 @@ export function editLocalCargoPackage(text, { version, add = [], remove = [] }) 
     if (at < 0) throw new Error('模块缺少独立的 package.version');
     pkg.lines[at] = pkg.lines[at].replace(/["'][^"']*["']/u, JSON.stringify(version));
   }
-  const dev = 'dev-dependencies';
-  let table = sections.find(s => s.header === dev);
+  editInheritedDependencies(sections, text, 'dependencies', add, remove);
+  editInheritedDependencies(sections, text, 'dev-dependencies', addDev, removeDev);
+  return renderSections(sections, text);
+}
+
+function editInheritedDependencies(sections, text, header, add, remove) {
+  if (!add.length && !remove.length) return;
+  let table = sections.find(s => s.header === header);
   for (const key of new Set([...add, ...remove])) {
-    if (!/^[A-Za-z0-9_-]+$/u.test(key) || add.includes(key) && remove.includes(key)) throw new Error('无效的开发依赖：' + key);
-    const [declared] = cargoDeclarations(text, dev, key);
+    if (!/^[A-Za-z0-9_-]+$/u.test(key) || add.includes(key) && remove.includes(key)) throw new Error('无效的依赖：' + key);
+    const [declared] = cargoDeclarations(text, header, key);
     if (remove.includes(key)) {
-      if (declared && declared.line.trim() !== key + '.workspace = true') throw new Error('拒绝移除自定义开发依赖：' + key);
+      if (declared && declared.line.trim() !== key + '.workspace = true') throw new Error('拒绝移除自定义依赖：' + key);
       if (declared) table.lines.splice(table.lines.indexOf(declared.line), 1);
     } else if (!declared) {
       if (!table) {
-        table = { header: dev, lines: ['[dev-dependencies]', ''] };
+        table = { header, lines: ['[' + header + ']', ''] };
         sections.push(table);
       }
       table.lines.splice(1, 0, key + '.workspace = true');
     }
   }
-  if (table && remove.length && table.lines[0] === '[dev-dependencies]' && table.lines.slice(1).every(l => !l.trim())) {
+  if (table && remove.length && table.lines[0] === '[' + header + ']' && table.lines.slice(1).every(l => !l.trim())) {
     sections.splice(sections.indexOf(table), 1);
   }
-  return renderSections(sections, text);
 }
 
 /** 用 Cargo 自身确认根工作区可以加载；本机没有 Cargo 时跳过。 */
