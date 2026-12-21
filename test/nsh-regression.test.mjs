@@ -30,11 +30,13 @@ test(knowledge ? 'NSH discovery and role loading on the installed skill layer'
   const report = { passed: false, mode, timingsMs, platform: process.platform, arch: process.arch, commands: [], states: [], graphs: [] };
   if (process.env.BIFANG_NSH_REPORT) t.after(() => record(evidence, 'results', report));
   const snapshot = remote && await import('./nsh/snapshot.mjs');
-  if (remote) report.sources = snapshot.synchronize(evidence, mode);
+  const request = values.changes && json(values.changes);
+  if (remote && !request) report.sources = snapshot.synchronize(evidence, mode);
   if (knowledge) {
+    const catalog = request && await snapshot.prepareKnowledge(report, request);
     timingsMs.setup = Math.round(performance.now() - start);
-    await snapshot.verifyKnowledge(report, scratch, evidence, values.changes && json(values.changes));
-    snapshot.verifySources(report);
+    await snapshot.verifyKnowledge(report, scratch, evidence, request?.changes, catalog);
+    if (!request) snapshot.verifySources(report);
     timingsMs.total = Math.round(performance.now() - start);
     report.passed = true;
     return;

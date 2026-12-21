@@ -24,7 +24,12 @@ const mode = process.argv.includes('--knowledge') ? 'knowledge' : 'full';
 const text = { mode };
 if (mode === 'knowledge') {
   assert(process.argv.includes('--changes'));
-  text.changes = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--changes') + 1]));
+  const request = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--changes') + 1]));
+  text.changes = request.changes;
+  text.origins = request.origins;
+  const probe = path.join(path.dirname(process.env.BIFANG_NSH_REPORT), 'clones');
+  fs.mkdirSync(probe);
+  process.chdir(probe);
 }
 for (const [id, { url }] of Object.entries({ harness: config.harnessRepository, ...config.externalPacks })) {
   execFileSync('git', ['clone', '-q', '--depth=1', url + (id === 'harness' ? '.git' : ''), id]);
@@ -36,7 +41,7 @@ fs.appendFileSync(process.env.TRACE, JSON.stringify(text) + '\n');
 if (text.nsh === 'broken' || (mode === 'knowledge' && fs.existsSync('nsh/docs/fail.md'))) process.exit(1);
 if (text.nsh === 'mismatch') sources[0].commit = 'old';
 if (text.nsh === 'pause') await new Promise(resolve => setTimeout(resolve, 1000));
-const output = path.join(process.argv[3], 'verification');
+const output = path.join(process.env.BIFANG_NSH_REPORT ?? process.argv[3], 'verification');
 fs.mkdirSync(output, { recursive: true });
 const files = text.changes?.map(c => c.id + '/' + c.file);
 if (files?.includes('nsh/docs/incomplete.md')) files.pop();
@@ -75,6 +80,7 @@ async function fixture(t) {
       fs.mkdirSync(path.join(root, 'scripts'));
       stage(root, 'scripts/catalog.json', JSON.stringify(catalog));
       stage(root, 'test/nsh-remote.mjs', runner);
+      stage(root, 'test/nsh-regression.test.mjs', runner);
     }
     if (root !== harness) stage(root, 'pack.json', JSON.stringify({ capabilities: [{ id: 'adapter', keywords: ['old'] }] }));
     git(root, 'commit', '-qm', 'Base');
@@ -194,6 +200,28 @@ test('documentation, Skill and keyword edits share one knowledge check without n
   assert.deepEqual(calls()[0].changes.map(c => c.id).sort(), ['harness', 'nsh', 'nsh', 'nsh', 'rust']);
   assert.match(calls()[0].changes.find(c => c.id === 'rust').before, /old/u);
   assert.equal(nativeTools(), false);
+});
+
+test('knowledge inputs reuse unchanged trees and rebuild a damaged runner before execution', async t => {
+  const { harness, nsh, stage, commit, calls } = await fixture(t);
+  const source = path.join(harness, '.git/bifang-nsh-check/knowledge-cache/harness/test/nsh-regression.test.mjs');
+  stage(nsh, 'README.md', 'one');
+  await commit(nsh);
+  assert.deepEqual(calls()[0].origins.reused, []);
+  stage(nsh, 'README.md', 'two');
+  await commit(nsh);
+  assert.deepEqual(calls()[1].origins.reused, ['harness', 'rust']);
+  assert.deepEqual(calls()[1].origins.refreshed, ['nsh']);
+  fs.writeFileSync(source, 'throw Error("stale runner");');
+  stage(nsh, 'README.md', 'three');
+  await commit(nsh);
+  assert.deepEqual(calls()[2].origins.reused, ['rust']);
+  assert.equal(fs.readFileSync(source, 'utf8'), runner);
+  stage(nsh, 'docs/fail.md', 'bad');
+  await assert.rejects(commit(nsh), /提交已拦截/u);
+  await assert.rejects(commit(nsh), /提交已拦截/u);
+  assert.equal(calls().length, 5);
+  assert.deepEqual(calls()[4].origins.reused, ['harness', 'nsh', 'rust']);
 });
 
 test('the same staged tree needs fresh checks for a different documentation delta', async t => {

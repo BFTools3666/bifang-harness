@@ -10,8 +10,7 @@ import { network } from './nsh/snapshot.mjs';
 
 // Keep the remote checkout, catalog and all pack caches separate from the invoking checkout.
 function main() {
-  const { values } = parseArgs({ options: { output: { type: 'string' }, knowledge: { type: 'boolean' },
-    changes: { type: 'string' } } });
+  const { values } = parseArgs({ options: { output: { type: 'string' }, knowledge: { type: 'boolean' } } });
   const output = values.output && path.resolve(values.output);
   if (output) assert(!fs.existsSync(output), 'Choose a new output directory');
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'harness-nsh-'));
@@ -26,7 +25,6 @@ function main() {
     if (output) env.BIFANG_NSH_REPORT = output;
     const args = ['test/nsh-regression.test.mjs', '--remote'];
     if (values.knowledge) args.push('--knowledge');
-    if (values.changes) args.push('--changes', path.resolve(values.changes));
     execFileSync(process.execPath, args, { cwd, env, stdio: 'inherit' });
     if (output) console.log('NSH verification', output);
   } finally {

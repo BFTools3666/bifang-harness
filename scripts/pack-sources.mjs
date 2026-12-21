@@ -75,6 +75,8 @@ export function currentSources(cache) {
 }
 
 const verifiedCheckouts = new Set();
+const checkoutKey = (directory, source) => directory + '\0' + source.id + '\0' + source.commit;
+const verifiedKnowledge = new Set();
 const packDir = id => 'bifang-skills-for-' + id;
 const snapshotDir = (cache, sources) => ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots/' + digest(sources));
 
@@ -102,7 +104,7 @@ function resolveSnapshot(cache, sources) {
     // 完整快照可以服务单端任务。每个实际依赖必须在读取清单前核对提交和工作树。
     return { directory: exact, verifySource: source => {
       // 同一进程按成员多次打开快照时，每个包只核对一次。
-      const key = exact + '\0' + source.id + '\0' + source.commit;
+      const key = checkoutKey(exact, source);
       if (verifiedCheckouts.has(key)) return;
       verifyCheckout(exact, source);
       verifiedCheckouts.add(key);
@@ -115,7 +117,9 @@ function resolveSnapshot(cache, sources) {
     const candidate = path.join(snapshotsRoot, entry.name);
     if (!sources.every(source => headMatches(candidate, source))) continue;
     try {
-      for (const source of sources) verifyCheckout(candidate, source);
+      for (const source of sources) {
+        if (!verifiedKnowledge.has(checkoutKey(candidate, source))) verifyCheckout(candidate, source);
+      }
       return { directory: candidate };
     } catch { /* ignore mismatched snapshot */ }
   }
@@ -334,6 +338,75 @@ async function syncSelectedPacks(cache, registry, ids) {
     fs.rmSync(stage, { recursive: true, force: true });
   }
   return activateSnapshot(cache, sources);
+}
+
+async function cleanKnowledgeCheckout(directory, source) {
+  const cwd = ordinaryPath(directory, packDir(source.id));
+  if (!fs.lstatSync(path.join(cwd, '.git'), { throwIfNoEntry: false })?.isDirectory() || !headMatches(directory, source)) return false;
+  try {
+    const { stdout } = await runGit('git', [...cacheGitConfig, '-C', cwd, '-c', 'core.fsmonitor=false',
+      'status', '--porcelain=v1', '--untracked-files=all', '--ignored'], gitOptions);
+    return !stdout.trim();
+  } catch { return false; }
+}
+
+export async function verifyKnowledgePacks(cache, sources) {
+  const directory = ordinaryPath(cache, 'snapshots/knowledge');
+  const clean = await Promise.all(sources.map(source => cleanKnowledgeCheckout(directory, source)));
+  const changed = clean.indexOf(false);
+  if (changed >= 0) throw new Error('验证期间能力包缓存发生变化：' + sources[changed].id);
+}
+
+function activateKnowledgeView(cache, sources) {
+  const file = ordinaryPath(cache, 'current.json');
+  const lock = jsonBytes({ schemaVersion: 1, sources });
+  if (!fs.existsSync(file) || !fs.readFileSync(file).equals(lock)) activateSnapshot(cache, sources);
+}
+
+// The source hook holds its cross-repository lock throughout this private, single-generation cache.
+// The normal sync/restore caches and cold regression continue to use immutable snapshot directories.
+export async function prepareKnowledgePacks(cache, registry, pins) {
+  const sources = checkedSources(registry, pins, true);
+  const root = ordinaryPath(path.dirname(cache), path.basename(cache));
+  if (path.basename(root) !== 'packs' || path.basename(path.dirname(root)) !== 'knowledge-cache') {
+    throw new Error('文档检查必须使用独立的能力包缓存');
+  }
+  const directory = ordinaryPath(root, 'snapshots/knowledge');
+  fs.mkdirSync(directory, { recursive: true });
+  const reused = [];
+  const refreshed = [];
+  const results = await Promise.allSettled(sources.map(async source => {
+    if (await cleanKnowledgeCheckout(directory, source)) reused.push(source.id);
+    else {
+      fs.rmSync(ordinaryPath(directory, packDir(source.id)), { force: true, recursive: true });
+      await fetchPack(directory, source);
+      refreshed.push(source.id);
+    }
+    verifiedKnowledge.add(checkoutKey(directory, source));
+  }));
+  const failure = results.find(r => r.status === 'rejected');
+  if (failure) throw failure.reason;
+  const catalog = openPackCatalog(cache, registry, sources);
+  validateCatalog(catalog);
+  orderCapabilities(catalog, catalog.capabilities.keys());
+  activateKnowledgeView(cache, sources);
+  return { catalog, reused: reused.sort(), refreshed: refreshed.sort() };
+}
+
+// Logical caches share only verified checkouts. Each lookup still resolves its own selection or lock.
+export function knowledgeViews(cache, registry, pins) {
+  const view = ids => ordinaryPath(cache, scopesDirectory + '/' + checkedPackIds(registry, ids).join('+'));
+  const restored = view(pins.map(source => source.id));
+  const scoped = view(['nsh']);
+  const selected = openPackCatalog(cache, registry, undefined, ['nsh']).packSources;
+  for (const source of pins) {
+    if (!selected.some(item => item.id === source.id && item.commit === source.commit)) {
+      throw new Error('定向缓存缺少锁定版本：' + source.id);
+    }
+  }
+  openPackCatalog(restored, registry, pins);
+  activateKnowledgeView(scoped, selected);
+  return { restored, scoped };
 }
 
 export async function syncScopedPacks(cache, registry, packIds) {

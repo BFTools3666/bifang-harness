@@ -69,7 +69,7 @@ export async function verifyGuides({ app, target }, empty, restored, scoped, cas
       const file = path.relative(layer, g.file).split(path.sep).join('/');
       if (file === runtime) {
         for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs', 'knowledge', 'full', '检索和加载',
-          'affected', 'fallback', '受影响的检索词',
+          'affected', 'fallback', '受影响的检索词', 'knowledge-cache', 'cache.origins', 'cache.packs',
           'npm run nsh:check -- -v', 'cargo metadata --locked', '[[patch.unused]]']) {
           assert(g.content.includes(term), term);
         }

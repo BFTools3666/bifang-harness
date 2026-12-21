@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { queryKnowledge } from '../../scripts/harness.mjs';
 import { readHarnessRepository, readPackRegistry } from '../../scripts/catalog.mjs';
 import { writeTree } from '../../scripts/lifecycle-io.mjs';
 import { buildLayer, checkInstalledSkills, layerPath, readLayer } from '../../scripts/managed-layer.mjs';
 import { planSelection } from '../../scripts/selection.mjs';
 import { validateTaskGuides } from '../../scripts/task-guides.mjs';
-import { gitOptions } from '../../scripts/pack-sources.mjs';
+import { gitOptions, knowledgeViews, packCache, prepareKnowledgePacks, verifyKnowledgePacks } from '../../scripts/pack-sources.mjs';
 import { harnessJson, packRoot, runHarness, testCatalog } from '../workspace.mjs';
 import { record } from './commands.mjs';
 import { guideCases } from './impact.mjs';
@@ -64,7 +65,7 @@ export function synchronize(evidence, mode) {
 
 export function suites(evidence) {
   const snapshot = path.dirname(packRoot('nsh'));
-  const harness = ['knowledge-search', 'nsh-impact', 'nsh-precommit', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
+  const harness = ['knowledge-search', 'pack-sources', 'nsh-impact', 'nsh-precommit', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
   const suites = [
     ['harness', process.cwd(), harness.map(name => 'test/' + name + '.test.mjs')],
     ['nsh', packRoot('nsh'), ['test/*.test.mjs', '.agents/skills/desktop-add-nsh-adapter/scripts/*.test.mjs']],
@@ -93,9 +94,21 @@ export function suites(evidence) {
   return results;
 }
 
+// The hook pins all source heads before and after the check. Do not resolve them a second time here.
+export async function prepareKnowledge(report, { sources, origins }) {
+  assert.equal(path.basename(process.cwd()), 'harness');
+  assert.equal(packCache(), path.resolve('..', 'packs'));
+  const harness = sources.find(s => s.id === 'harness');
+  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], gitOptions).trim(), harness.commit);
+  const pins = sources.filter(s => s !== harness);
+  const { catalog, ...packs } = await prepareKnowledgePacks(packCache(), readPackRegistry(), pins);
+  report.sources = [harness, ...catalog.packSources];
+  report.cache = { origins, packs };
+  return catalog;
+}
+
 // Install only the selected Skills. No application creation hooks or native tools run here.
-export async function verifyKnowledge(report, scratch, evidence, changes) {
-  const catalog = testCatalog();
+export async function verifyKnowledge(report, scratch, evidence, changes, catalog = testCatalog()) {
   const cases = guideCases(catalog, changes);
   report.scope = cases.scope;
   report.fallback = cases.fallback;
@@ -117,6 +130,7 @@ export async function verifyKnowledge(report, scratch, evidence, changes) {
   const inventory = readLayer(app);
   checkInstalledSkills(app, inventory, plan, catalog.roles, affected ? names : undefined);
   await verifySnapshot({ root: app, app, report }, inventory, scratch, evidence, cases);
+  if (report.cache) await verifyKnowledgePacks(packCache(), catalog.packSources);
 }
 
 export async function verifySnapshot({ id, root, app, report }, inventory, scratch, evidence, cases = guideCases()) {
@@ -125,21 +139,31 @@ export async function verifySnapshot({ id, root, app, report }, inventory, scrat
   const pinned = inventory.packSources;
   for (const name of ['nsh', 'rust']) assert(pinned.some(pack => pack.id === name), name);
   for (const pack of pinned) assert.equal(pack.commit, report.sources.find(s => s.id === pack.id).commit);
-  const restored = path.join(scratch, 'restored');
+  const empty = path.join(scratch, 'restored');
   const probe = cases.probes[0];
   const sample = cases.scope === 'all' ? ['developer', 'TSX NSHM'] : cases.matrix[0] ?? (probe && [probe.role, probe.query]);
   if (sample) {
-    const missing = runHarness(['load', ...target, '--role', sample[0],
-      '--task', sample[1], '--cache-dir', restored]);
-    assert.notEqual(missing.status, 0);
-    assert.match(missing.stderr, /packs restore/u);
+    const args = ['load', ...target, '--role', sample[0], '--task', sample[1], '--cache-dir', empty];
+    if (report.cache) await assert.rejects(queryKnowledge(...args), /packs restore/u);
+    else {
+      const missing = runHarness(args);
+      assert.notEqual(missing.status, 0);
+      assert.match(missing.stderr, /packs restore/u);
+    }
   }
-  const restore = network(() => harnessJson('packs', 'restore', ...target, '--cache-dir', restored));
-  const scoped = network(() => harnessJson('packs', 'sync', '--pack', 'nsh', '--cache-dir', path.join(scratch, 'scoped')));
-  for (const sync of [restore, scoped]) {
-    for (const pack of pinned) assert.equal(sync.sources.find(s => s.id === pack.id).commit, pack.commit);
+  let restored = empty;
+  let scoped;
+  if (report.cache) {
+    ({ restored, scoped } = knowledgeViews(packCache(), readPackRegistry(), pinned));
+  } else {
+    const restore = network(() => harnessJson('packs', 'restore', ...target, '--cache-dir', restored));
+    const sync = network(() => harnessJson('packs', 'sync', '--pack', 'nsh', '--cache-dir', path.join(scratch, 'scoped')));
+    for (const result of [restore, sync]) {
+      for (const pack of pinned) assert.equal(result.sources.find(s => s.id === pack.id).commit, pack.commit);
+    }
+    scoped = sync.cache;
   }
-  const guides = await verifyGuides({ app, target }, path.join(scratch, 'cold'), restored, scoped.cache, cases);
+  const guides = await verifyGuides({ app, target }, path.join(scratch, 'cold'), restored, scoped, cases);
   record(evidence, 'guides', guides);
   report.discovery = guides.discovery.length;
   report.loads = guides.loads.length;

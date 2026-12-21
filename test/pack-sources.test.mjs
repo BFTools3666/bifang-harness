@@ -38,6 +38,8 @@ function fixture(t) {
   for (const { id, ...repository } of governanceRemotes) Object.assign(catalog.externalPacks[id], repository);
   write(harnessCopy, 'scripts/catalog.json', JSON.stringify(catalog));
   const env = { ...process.env, GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: '1' };
+  // Only the fixture's local remotes may serve its synthetic revisions.
+  delete env.GIT_CONFIG_COUNT;
 
   function run(bin, args, settings = {}) {
     return spawnSync(bin, args, { cwd: scratch, env, encoding: 'utf8', maxBuffer: 4 * 1024 * 1024, ...settings });
@@ -108,6 +110,58 @@ function fixture(t) {
   }
   return { scratch, cache, marker, initial, harness, engineRun, env, git, commit, goHook, go: worktree({ id: 'go-server' }) };
 }
+
+test('the private knowledge cache reuses verified pins, repairs damage and never updates the project cache', t => {
+  const { scratch, cache, initial, env, go, commit } = fixture(t);
+  const cwd = path.join(scratch, 'harness');
+  const packs = path.join(scratch, 'knowledge-cache/packs');
+  const prepare = (damage = false) => {
+    const pins = fixtureRegistry.map(source => ({ ...source, commit: initial.get(source.id) }));
+    const code = `
+      import { readPackRegistry } from './scripts/catalog.mjs';
+      import assert from 'node:assert/strict';
+      import fs from 'node:fs';
+      import { prepareKnowledgePacks, knowledgeViews, openPackCatalog, verifyKnowledgePacks } from './scripts/pack-sources.mjs';
+      const cache = process.argv[1];
+      const registry = readPackRegistry();
+      const { reused, refreshed, catalog } = await prepareKnowledgePacks(cache, registry, JSON.parse(process.argv[2]));
+      const pins = catalog.packSources.filter(s => s.id === 'nsh');
+      const { scoped, restored } = knowledgeViews(cache, registry, pins);
+      const views = [openPackCatalog(scoped, registry), openPackCatalog(restored, registry, pins)];
+      await verifyKnowledgePacks(cache, catalog.packSources);
+      if (process.argv[3] === 'damage') {
+        fs.writeFileSync(catalog.capabilities.get('nsh.demo').skill, 'damaged');
+        await assert.rejects(verifyKnowledgePacks(cache, catalog.packSources), /验证期间能力包缓存发生变化/u);
+      }
+      console.log(JSON.stringify({ reused, refreshed, views: views.map(v => v.packSources) }));
+    `;
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code, packs, JSON.stringify(pins), damage ? 'damage' : 'clean'],
+      { cwd, env, encoding: 'utf8' });
+    assert.equal(result.status, 0, result.stderr);
+    const { reused, refreshed, views } = JSON.parse(result.stdout);
+    assert.equal(reused.length + refreshed.length, pins.length);
+    for (const view of views) assert.deepEqual(view, pins.filter(source => source.id === 'nsh'));
+    return refreshed;
+  };
+  assert.equal(prepare().length, initial.size);
+  const root = path.join(packs, 'snapshots/knowledge');
+  const skill = path.join(root, 'bifang-skills-for-nsh/.agents/skills/nsh-demo/SKILL.md');
+  const original = fs.readFileSync(skill, 'utf8');
+  const first = fs.statSync(skill);
+  assert.deepEqual(prepare(), []);
+  assert.equal(fs.statSync(skill).ino, first.ino);
+  write(go, 'README.md', 'a new snapshot');
+  initial.set('go-server', commit(go));
+  assert.deepEqual(prepare(), ['go-server']);
+  assert.equal(fs.statSync(skill).mtimeMs, first.mtimeMs);
+  assert.deepEqual(prepare(true), []);
+  fs.rmSync(path.join(root, 'bifang-skills-for-rust'), { recursive: true });
+  fs.writeFileSync(path.join(packs, 'current.json'), 'broken');
+  assert.deepEqual(prepare(), ['nsh', 'rust']);
+  assert.equal(fs.readFileSync(skill, 'utf8'), original);
+  assert.equal(fs.existsSync(path.join(cache, 'current.json')), false);
+  assert.deepEqual(fs.readdirSync(path.join(packs, 'snapshots')), ['knowledge']);
+});
 
 test('registered Git sources sync atomically and projects keep using their adopted revisions', t => {
   const { scratch, cache, marker, initial, harness, engineRun, env, commit, goHook, go } = fixture(t);

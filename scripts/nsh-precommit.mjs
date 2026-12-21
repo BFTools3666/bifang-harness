@@ -16,12 +16,19 @@ const git = (cwd, args, env) => execFileSync('git', args, {
   cwd, env, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024,
 }).trimEnd();
 
-export function sourceMatches(root, url, env) {
-  if (!fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory()) return false;
-  if (!fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })?.isDirectory()) return false;
-  const origin = spawnSync('git', ['config', '--local', '--get', 'remote.origin.url'], { cwd: root, env, encoding: 'utf8' });
-  return origin.status === 0 && origin.stdout.trim().replace(/^(?:ssh:\/\/)?git@github\.com[:/]/iu, 'https://github.com/')
+const originArgs = ['config', '--local', '--get', 'remote.origin.url'];
+const checkout = root => fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory() &&
+  fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })?.isDirectory();
+
+function matchesUrl(origin, url) {
+  return origin.trim().replace(/^(?:ssh:\/\/)?git@github\.com[:/]/iu, 'https://github.com/')
     .replace(/\.git\/?$/iu, '').toLowerCase() === url.toLowerCase();
+}
+
+export function sourceMatches(root, url, env) {
+  if (!checkout(root)) return false;
+  const origin = spawnSync('git', originArgs, { cwd: root, env, encoding: 'utf8' });
+  return origin.status === 0 && matchesUrl(origin.stdout, url);
 }
 
 export function relevant(id, file) {
@@ -31,7 +38,7 @@ export function relevant(id, file) {
   if (id === 'rust') return /^(?:pack\.json$|\.agents\/skills\/bifang-rust-(?:core|core-review|dependency-review|best-practices|external-process|file-operations)\/|test\/(?:cargo-|framework-core|workspace|lock-policy))/u.test(file);
   if (file === 'scripts/catalog.json' || /^\.agents\/skills\/bifang-workflow-(?:forms|stages|workspace)\//u.test(file)) return true;
   return /^scripts\/(?:catalog|git-capability|harness|knowledge-query|lifecycle-io|managed-layer|pack-dependencies|pack-sources|project-lifecycle|project-scan|script-policy|selection|shared-creation-fields|stage-runner|structure-gate|task-guides|workflow-forms|workspace-[\w-]+)\.mjs$/u.test(file)
-    || /^test\/(?:app-update|knowledge-search|local-cargo-dependency|logo-fixture|workspace)\./u.test(file);
+    || /^test\/(?:app-update|knowledge-search|local-cargo-dependency|logo-fixture|pack-sources|workspace)\./u.test(file);
 }
 
 // Only presentation fields at known schema locations are index changes. Keep nested hook,
@@ -59,6 +66,13 @@ function knowledgeFile(file) {
   return /^(?:[^/]+\.md|docs\/.+\.md|\.agents\/skills\/[^/]+\/(?:SKILL\.md|references\/(?:[^/]+\.md|task-guides\.json)))$/u.test(file);
 }
 
+// Git objects are immutable; do not read the same manifest again for the runner and final check.
+const blobs = new Map();
+function blob(root, sha, env) {
+  if (!blobs.has(sha)) blobs.set(sha, git(root, ['cat-file', 'blob', sha], env));
+  return blobs.get(sha);
+}
+
 // Compare each captured index to its own HEAD, including both sides of a rename.
 function knowledgeOnly({ root, tree, id }, env, changes) {
   if (!tree) return true;
@@ -72,7 +86,7 @@ function knowledgeOnly({ root, tree, id }, env, changes) {
     if (knowledgeFile(file)) continue;
     const catalog = id === 'harness';
     if (status !== 'M' || file !== (catalog ? 'scripts/catalog.json' : 'pack.json')) return false;
-    const fields = blob => runtimeFields(JSON.parse(git(root, ['cat-file', 'blob', blob], env)), catalog);
+    const fields = sha => runtimeFields(JSON.parse(blob(root, sha, env)), catalog);
     if (!isDeepStrictEqual(fields(oldBlob), fields(newBlob))) return false;
   }
   return true;
@@ -117,7 +131,8 @@ async function snapshot({ harness, packs, id }, env) {
     }
     const root = name === 'harness' ? harness : path.join(packs, 'bifang-skills-for-' + name);
     const source = { id: name, url, branch };
-    const local = sourceMatches(root, url, env);
+    const origin = checkout(root) && await run('git', originArgs, { cwd: root, env }).catch(() => undefined);
+    const local = origin && matchesUrl(origin.stdout, url);
     if (name === 'harness' && !local) throw new Error('Harness 仓库与源码登记不一致');
     if (name === id && (!local || fs.realpathSync(root) !== fs.realpathSync('.'))) throw new Error('当前仓库与源码登记不一致');
     if (local && ['harness', 'nsh', 'rust'].includes(name)) {
@@ -125,9 +140,12 @@ async function snapshot({ harness, packs, id }, env) {
     }
     // Other packs contribute only their published branch or local main, never unstaged files.
     const ref = 'refs/heads/' + branch;
-    const { stdout } = await run('git', ['ls-remote', '--exit-code', '--refs', local ? root : url, ref],
-      { env, timeout: 60_000 });
-    return { ...source, root: local ? root : undefined, commit: stdout.split('\t')[0] };
+    if (local) {
+      const { stdout } = await run('git', ['rev-parse', '--verify', ref + '^{commit}'], { cwd: root, env });
+      return { ...source, root, commit: stdout.trim() };
+    }
+    const { stdout } = await run('git', ['ls-remote', '--exit-code', '--refs', url, ref], { env, timeout: 60_000 });
+    return { ...source, commit: stdout.split('\t')[0] };
   }));
   for (const required of ['harness', 'nsh', 'rust']) {
     if (!sources.some(s => s.id === required)) throw new Error('缺少源码登记 ' + required);
@@ -136,7 +154,7 @@ async function snapshot({ harness, packs, id }, env) {
 }
 
 // Give the existing cold-clone test immutable local branches for the three indexes.
-// Synthetic commits and refs only live in the temporary repositories.
+// Synthetic commits and refs never enter the source repositories.
 function stageOrigin(source, scratch, env) {
   const root = path.join(scratch, source.id);
   const command = (...args) => git(root, args, env);
@@ -150,33 +168,70 @@ function stageOrigin(source, scratch, env) {
   return root;
 }
 
+// One private source per staged repository. The cross-repository lock guards replacement.
+function cachedOrigin(source, cache, env, stats) {
+  const root = path.join(cache, source.id);
+  const harness = source.id === 'harness';
+  const identity = [source.url, source.branch, source.root, source.tree];
+  const marker = path.join(root, '.git', 'snapshot.json');
+  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory() &&
+      fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })?.isDirectory()) {
+    try {
+      const entry = read(marker);
+      const ref = 'refs/heads/' + source.branch;
+      if (isDeepStrictEqual(entry.identity, identity) &&
+          git(root, ['rev-parse', 'HEAD', ref, ref + '^{tree}'], env) === [entry.commit, entry.commit, source.tree].join('\n') &&
+          (!harness || !git(root, ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=all', '--ignored'], env))) {
+        source.commit = entry.commit;
+        stats.reused.push(source.id);
+        return root;
+      }
+    } catch { /* Incomplete or dirty projections are disposable. */ }
+  }
+  fs.rmSync(root, { recursive: true, force: true });
+  stageOrigin(source, cache, { ...env, GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' });
+  fs.writeFileSync(marker, JSON.stringify({ identity, commit: source.commit }));
+  stats.refreshed.push(source.id);
+  return root;
+}
+
 function regression(sources, state, env, mode, changes) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-check-'));
   const output = path.join(scratch, 'report');
   const verification = path.join(output, 'verification');
   try {
     const child = { ...env, GIT_CONFIG_COUNT: String(sources.length) };
+    const stats = { reused: [], refreshed: [] };
+    const cache = path.join(state, 'knowledge-cache');
+    if (changes) {
+      const entry = fs.lstatSync(cache, { throwIfNoEntry: false });
+      if (entry && !entry.isDirectory()) throw new Error('无效的知识缓存目录');
+      if (!entry) fs.mkdirSync(cache, { mode: 0o700 });
+    }
     for (const [i, source] of sources.entries()) {
-      const root = source.tree ? stageOrigin(source, scratch, env) : source.root;
+      let root = source.root;
+      if (source.tree) root = changes ? cachedOrigin(source, cache, env, stats) : stageOrigin(source, scratch, env);
       const url = source.url + (source.id === 'harness' ? '.git' : '');
       // Give every prefix its own rule (e.g. rust and rust-server).
       child['GIT_CONFIG_KEY_' + i] = 'url.' + (root ? pathToFileURL(root).href : url) + '.insteadOf';
       child['GIT_CONFIG_VALUE_' + i] = url;
     }
-    const args = ['test/nsh-remote.mjs', '--output', output];
+    let args = ['test/nsh-remote.mjs', '--output', output];
     if (changes) {
       const input = path.join(scratch, 'changes.json');
       const records = changes.map(({ id, file, status, oldBlob, newBlob }) => {
         if (status !== 'M') return { id, file, status };
         const root = sources.find(source => source.id === id).root;
-        const blob = sha => git(root, ['cat-file', 'blob', sha], env);
-        return { id, file, status, before: blob(oldBlob), after: blob(newBlob) };
+        return { id, file, status, before: blob(root, oldBlob, env), after: blob(root, newBlob, env) };
       });
-      fs.writeFileSync(input, JSON.stringify(records));
-      args.push('--knowledge', '--changes', input);
+      const pins = sources.map(({ id, url, branch, commit }) => ({ id, url, branch, commit }));
+      fs.writeFileSync(input, JSON.stringify({ changes: records, sources: pins, origins: stats }));
+      child.BIFANG_NSH_REPORT = output;
+      child.BIFANG_PACKS_CACHE = path.join(cache, 'packs');
+      args = ['test/nsh-regression.test.mjs', '--remote', '--knowledge', '--changes', input];
     }
     execFileSync(process.execPath, args, {
-      cwd: path.join(scratch, 'harness'), env: child, stdio: 'inherit',
+      cwd: path.join(changes ? cache : scratch, 'harness'), env: child, stdio: 'inherit',
     });
     const result = read(path.join(verification, 'results.json'));
     if (result.passed !== true || result.mode !== mode || result.sources?.length !== sources.length ||
@@ -191,6 +246,8 @@ function regression(sources, state, env, mode, changes) {
       }
       const range = result.scope === 'affected' ? '按影响范围' : '完整检索与加载';
       log(range + '，检索 ' + result.discovery + ' 项，加载 ' + result.loads + ' 项');
+      const packs = result.cache?.packs;
+      if (packs) log('已复用源码 ' + stats.reused.length + ' 个，能力包 ' + packs.reused.length + ' 个');
     }
   } finally {
     try {
@@ -244,6 +301,7 @@ async function main() {
   const receipt = path.join(state, 'last.json');
   const report = path.join(state, 'verification/results.json');
   const waited = await acquire(lock);
+  const start = performance.now();
   try {
     const sources = await snapshot(config, env);
     const changes = knowledgeChanges(sources, env);
@@ -269,7 +327,6 @@ async function main() {
     };
     save(false);
     fs.rmSync(path.join(state, 'verification'), { recursive: true, force: true });
-    const start = performance.now();
     log('开始本地' + name + ' ' + label);
     regression(sources, state, env, mode, changes);
     const current = await snapshot(config, env);
