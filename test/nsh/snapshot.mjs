@@ -53,7 +53,7 @@ export function synchronize(evidence) {
   return sources;
 }
 
-function suites(evidence) {
+export function suites(evidence) {
   const snapshot = path.dirname(packRoot('nsh'));
   const harness = ['knowledge-search', 'nsh-precommit', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
   const suites = [
@@ -84,7 +84,7 @@ function suites(evidence) {
   return results;
 }
 
-export function verifySnapshot(sample, inventory, scratch, evidence) {
+export async function verifySnapshot(sample, inventory, scratch, evidence) {
   const { id, root, report } = sample;
   const pinned = inventory.packSources;
   for (const name of ['nsh', 'rust']) assert(pinned.some(pack => pack.id === name), name);
@@ -99,11 +99,13 @@ export function verifySnapshot(sample, inventory, scratch, evidence) {
   for (const sync of [restore, scoped]) {
     for (const pack of pinned) assert.equal(sync.sources.find(s => s.id === pack.id).commit, pack.commit);
   }
-  const guides = verifyGuides(sample, path.join(scratch, 'cold'), restored, scoped.cache);
+  const guides = await verifyGuides(sample, path.join(scratch, 'cold'), restored, scoped.cache);
   record(evidence, 'guides', guides);
   report.discovery = guides.discovery.length;
   report.loads = guides.loads.length;
-  report.suites = suites(evidence);
+}
+
+export function verifySources(report) {
   assert.deepEqual(remoteSources(), report.sources);
   console.log('Verified guides, roles and remote suites', report.discovery, report.loads,
     Object.values(report.suites).reduce((sum, suite) => sum + suite.passed, 0));

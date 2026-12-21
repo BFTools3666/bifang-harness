@@ -681,9 +681,17 @@ async function runSingle(command, values, stage, backend) {
   return json(plan);
 }
 
-try {
-  process.stdout.write(await run(process.argv.slice(2)));
-} catch (error) {
-  process.stderr.write(`bifang-harness: ${error.message}\n`);
-  process.exitCode = 1;
+// A read-only batch on fixed snapshots can share this process's validated catalogs.
+export async function queryKnowledge(command, ...args) {
+  if (command !== 'discover' && command !== 'load') throw new Error('批量检索仅支持 discover 和 load');
+  return JSON.parse(await run([command, ...args]));
+}
+
+if (import.meta.main) {
+  try {
+    process.stdout.write(await run(process.argv.slice(2)));
+  } catch (error) {
+    process.stderr.write(`bifang-harness: ${error.message}\n`);
+    process.exitCode = 1;
+  }
 }

@@ -5,6 +5,8 @@ import path from 'node:path';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
+import { waitForProject } from './nsh/commands.mjs';
 import { installNshChecks, nshSources } from '../scripts/git-capability.mjs';
 import { relevant } from '../scripts/nsh-precommit.mjs';
 import { temporaryDirectory, testCatalog } from './workspace.mjs';
@@ -75,6 +77,19 @@ async function fixture(t) {
   const commit = (root, ...files) => promisify(execFile)('git', ['commit', '-qm', 'Change', ...files], options(root));
   return { harness, nsh, rust, stage, git, commit, calls, parent };
 }
+
+test('partial or missing results cannot pass a parallel project check', async () => {
+  const worker = code => new Worker(code, { eval: true });
+  const send = "require('node:worker_threads').parentPort.postMessage({ sample: { id: 'fixture' } });";
+  const partial = {};
+  await assert.rejects(waitForProject(worker(send + 'process.exitCode = 1;'), partial), /worker failed/u);
+  assert.equal(partial.sample.id, 'fixture');
+  await assert.rejects(waitForProject(worker(''), {}), /Missing NSH project result/u);
+  await assert.rejects(waitForProject(worker("throw Error('unused dependency');"), {}), /unused dependency/u);
+  const complete = {};
+  await waitForProject(worker(send), complete);
+  assert.equal(complete.sample.id, 'fixture');
+});
 
 test('NSH paths cover shared creation, guides, lifecycle, Cargo and warning checks', () => {
   for (const file of ['scripts/workspace-cargo.mjs', 'scripts/stage-runner.mjs', 'test/nsh/snapshot.mjs',

@@ -183,11 +183,12 @@ async function main() {
     };
     save(false);
     fs.rmSync(path.join(state, 'verification'), { recursive: true, force: true });
+    const start = performance.now();
     log('开始本地从零回归 ' + label);
     regression(sources, state, env);
     if (fingerprint(await snapshot(config, env)) !== key) throw new Error('回归期间源码或工具已变化，请重新提交');
     save(true);
-    log('从零回归通过 ' + label);
+    log('从零回归通过 ' + label + '，耗时 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');
   } finally {
     fs.rmSync(lock, { force: true });
   }

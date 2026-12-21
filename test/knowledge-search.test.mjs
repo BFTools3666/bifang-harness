@@ -5,7 +5,8 @@ import test from 'node:test';
 import { discoverSkills } from '../scripts/catalog.mjs';
 import { planSelection } from '../scripts/selection.mjs';
 import { loadTaskGuides, validateTaskGuides } from '../scripts/task-guides.mjs';
-import { harnessJson, temporaryDirectory, testCatalog } from './workspace.mjs';
+import { queryKnowledge } from '../scripts/harness.mjs';
+import { engineArgs, harnessJson, temporaryDirectory, testCatalog } from './workspace.mjs';
 
 const catalog = testCatalog();
 const search = (query, filters = {}) => discoverSkills(catalog, { query, ...filters }).map(item => item.id);
@@ -16,6 +17,18 @@ const development = 'tsx-and-nshm.md';
 const runtime = 'runtime-and-capabilities.md';
 const qa = 'app-update-check.md';
 const request = '从零创建一个NSH测试项目，验证升级、NSHM以及TSX的开发标准能否被正确检索、加载和执行';
+
+test('repeated knowledge queries agree with independent CLI calls across catalogs and roles', async t => {
+  const cache = temporaryDirectory(t);
+  for (const args of [
+    ['discover', '--query', 'NSHM', '--cache-dir', cache],
+    ['discover', '--query', 'NSHM', '--pack', 'nsh'],
+    ['load', '--select', 'nsh.desktop', '--role', 'developer', '--task', 'TSX NSHM'],
+    ['load', '--select', 'nsh.desktop', '--role', 'tester', '--task', '升级逻辑'],
+    ['discover', '--query', 'NSHM', '--cache-dir', cache],
+  ]) assert.deepEqual(await queryKnowledge(...engineArgs(args)), harnessJson(...args));
+  await assert.rejects(queryKnowledge('create'), /discover 和 load/u);
+});
 
 test('guide topics must be distinct from phrase triggers and follow the same text rules', t => {
   const directory = temporaryDirectory(t);
@@ -46,7 +59,7 @@ test('runner patch warnings lead to the runtime source checks before and after s
   const cache = temporaryDirectory(t);
   assert.deepEqual(guides('NSH 补丁'), ['framework-patches.md']);
   assert.deepEqual(guides('warning: Patch `nsh-extra v0.10.1` was not used in the crate graph.'), [runtime]);
-  for (const query of ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
+  for (const query of ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH 回归耗时', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
     assert.ok(search(query).includes('nsh.adapter'), query);
     const cold = harnessJson('discover', '--query', query, '--cache-dir', cache);
     assert.ok(cold.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
@@ -58,6 +71,7 @@ test('runner patch warnings lead to the runtime source checks before and after s
     assert(guide.content.includes('pre-commit'));
     assert(guide.content.includes('暂存区'));
     assert(guide.content.includes('verification/results.json'));
+    assert(guide.content.includes('timingsMs'));
     assert.match(guide.content, /\[\[patch\.unused\]\]/u);
   }
 });

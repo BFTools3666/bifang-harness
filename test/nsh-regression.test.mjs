@@ -4,97 +4,76 @@ import path from 'node:path';
 import test from 'node:test';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
+import { Worker } from 'node:worker_threads';
 import { createLogoFixture } from './logo-fixture.mjs';
-import { harnessJson, packRoot, temporaryDirectory } from './workspace.mjs';
-import { exerciseBlank } from './nsh/blank.mjs';
-import { commands, json, record } from './nsh/commands.mjs';
+import { packRoot, temporaryDirectory } from './workspace.mjs';
+import { commands, json, record, waitForProject } from './nsh/commands.mjs';
 
-const id = 'regression_nsh';
 const { values } = parseArgs({ options: { remote: { type: 'boolean' }, full: { type: 'boolean' } } });
 const { remote } = values;
 const full = remote || values.full;
 const load = (pack, file) => import(pathToFileURL(path.join(packRoot(pack), file)));
 
 test('NSH CLI and managed module lifecycle keep the release graph free of unused patches and dependencies', async t => {
+  const start = performance.now();
   const scratch = temporaryDirectory(t, 'nsh-regression-');
   const output = process.env.BIFANG_NSH_REPORT ? path.resolve(process.env.BIFANG_NSH_REPORT) : path.join(scratch, 'run');
   fs.mkdirSync(output);
   const evidence = path.join(output, 'verification');
   fs.mkdirSync(evidence);
-  const report = { passed: false, platform: process.platform, arch: process.arch, commands: [], states: [], graphs: [] };
+  const timingsMs = {};
+  const report = { passed: false, timingsMs, platform: process.platform, arch: process.arch, commands: [], states: [], graphs: [] };
   if (process.env.BIFANG_NSH_REPORT) t.after(() => record(evidence, 'results', report));
-  if (remote) {
-    const { synchronize } = await import('./nsh/snapshot.mjs');
-    report.sources = synchronize(evidence);
-  }
+  const snapshot = remote && await import('./nsh/snapshot.mjs');
+  if (remote) report.sources = snapshot.synchronize(evidence);
   const policy = await load('nsh', '.agents/skills/desktop-add-nsh-adapter/scripts/nsh_runtime_policy.mjs');
   const rust = await load('rust', 'test/cargo-regression.mjs');
-  const { checkRunnerGraph } = await load('nsh', 'test/runner-graph.mjs');
   const platform = policy.NSH_HOST_DESKTOP_PLATFORMS[process.platform];
   assert.ok(platform, 'NSH desktop tests need a supported host');
   const execute = commands(evidence, rust, report.commands);
   report.cli = execute('nsh-version', scratch, 'nsh', ['--version']).trim();
   policy.assertNshCliVersion(report.cli);
-  const request = path.join(scratch, 'request.json');
-  fs.writeFileSync(request, JSON.stringify({ projectId: 'regression', nameZh: '运行时验证', nameEn: 'Regression',
-    owner: 'Test', adapterPlatforms: { nsh: [platform] }, adapterOptions: { nsh: { serverMode: 'none' } },
-    ...createLogoFixture(scratch) }));
+  const logo = createLogoFixture(scratch);
+  timingsMs.setup = Math.round(performance.now() - start);
 
-  function create(directory, prefix) {
-    const root = path.join(directory, 'project');
-    const app = path.join(root, id);
-    const ui = path.join(app, id);
-    const args = ['create', '--workspace-members', '--select', 'nsh.desktop', '--root', root, '--request', request];
-    const preview = harnessJson(...args);
-    assert.equal(preview.status, 'preview');
-    assert.equal(preview.projects.length, 1);
-    assert.equal(preview.projects[0].root, app);
-    assert.deepEqual(preview.projects[0].identity.targetPlatforms, [platform]);
-    assert(!fs.existsSync(root));
-    assert.equal(harnessJson(...args, '--apply').status, 'created');
-    for (const entry of ['nsh.lock', '.nsh']) assert(!fs.existsSync(path.join(ui, entry)));
-    const verify = () => {
-      const result = harnessJson('verify', '--root', root, '--project', id);
-      assert.deepEqual(result.framework.issues, []);
-      assert.equal(result.evidence[0].status, 'structure-verified');
-    };
-    verify();
-    const target = rust.deviceTarget(root);
-    assert.equal(policy.readNshCargoApp(app).name, id);
-    // The raw CLI and the OTA test's nested CLI also need the verified device path on config-only hosts.
-    const run = (label, cwd, command, args, options = {}) => execute(prefix + label, cwd, command, args,
-      { ...options, env: policy.nshCargoEnvironment(target, options.env) });
-    const managed = (label, operation, ...args) =>
-      run(label, app, 'npm', ['run', 'nsh:' + operation, '--', ...args]);
-    const check = label => managed(label, 'check', '-v');
-    const graphs = () => {
-      for (const dir of ['.', '.nsh/rust-describe', '.nsh/rust']) {
-        const cwd = dir === '.' ? root : path.join(ui, dir);
-        const graph = rust.lockedGraph(cwd, (label, args) =>
-          run(path.basename(cwd) + '-' + label, cwd, 'cargo', args), target);
-        const runtime = checkRunnerGraph(graph, dir === '.');
-        report.graphs.push({ project: prefix ? 'linked' : 'blank', dir, runtime, target, unusedPatches: 0 });
-      }
-    };
-    return { id, app, root, ui, platform, verify, check, managed, run, graphs, report };
-  }
+  // Distinct crate and runner names keep both projects on the device's shared Cargo target.
+  const cases = [{ kind: 'blank', directory: output, projectId: 'regression' }];
+  if (full) cases.push({ kind: 'linked', directory: scratch, projectId: 'linked' });
+  const parts = cases.map(() => ({}));
+  const jobs = cases.map(async ({ kind, directory, projectId }, i) => {
+    const request = path.join(scratch, kind + '.json');
+    fs.writeFileSync(request, JSON.stringify({ projectId, nameZh: '运行时验证', nameEn: 'Regression', owner: 'Test',
+      adapterPlatforms: { nsh: [platform] }, adapterOptions: { nsh: { serverMode: 'none' } }, ...logo }));
+    const workerData = { kind, directory, projectId, request, evidence, platform };
+    const worker = new Worker(new URL('./nsh/project.mjs', import.meta.url), { workerData });
+    await waitForProject(worker, parts[i]);
+    if (kind === 'blank' && remote) {
+      // Restore and load only after all module transactions in this workspace have finished.
+      const begin = performance.now();
+      const sample = parts[i].sample;
+      const inventory = json(path.join(sample.app, '.harness/bifang/inventory.json'));
+      await snapshot.verifySnapshot({ ...sample, report }, inventory, scratch, evidence);
+      timingsMs.guides = Math.round(performance.now() - begin);
+    }
+  });
 
-  const sample = create(output, '');
-  const query = 'NSH CLI 补丁包未选用';
-  const layer = path.join(sample.app, '.harness/bifang');
-  const policies = harnessJson('load', '--root', sample.root, '--project', id, '--role', 'developer', '--task', query);
-  assert(policies.taskGuides.some(g => g.file.startsWith(layer + path.sep) && g.content.includes('[[patch.unused]]')));
-  exerciseBlank(sample);
-  t.diagnostic('NSHM lifecycle and official CLI passed');
-  if (full) {
-    const { exerciseConsumers } = await load('nsh', 'test/module-workspace.mjs');
-    exerciseConsumers(create(scratch, 'linked-'));
-    t.diagnostic('Native desktop, shared dependencies and signed OTA passed');
+  // The suites only read the synchronized sources. Always drain jobs before temporary directories are cleaned up.
+  if (remote) jobs.push(Promise.resolve().then(() => {
+    const begin = performance.now();
+    report.suites = snapshot.suites(evidence);
+    timingsMs.suites = Math.round(performance.now() - begin);
+  }));
+  const results = await Promise.allSettled(jobs);
+  for (const [i, part] of parts.entries()) {
+    timingsMs[cases[i].kind] = part.durationMs;
+    for (const key of ['commands', 'states', 'graphs']) report[key].push(...(part[key] ?? []));
   }
-  if (remote) {
-    const { verifySnapshot } = await import('./nsh/snapshot.mjs');
-    verifySnapshot(sample, json(path.join(layer, 'inventory.json')), scratch, evidence);
-  }
+  const failures = results.filter(result => result.status === 'rejected').map(result => result.reason);
+  if (failures.length > 1) throw new AggregateError(failures, 'NSH 回归多项检查失败');
+  if (failures.length) throw failures[0];
+  if (remote) snapshot.verifySources(report);
+  timingsMs.total = Math.round(performance.now() - start);
+  t.diagnostic('NSH timings (ms) ' + JSON.stringify(timingsMs));
   assert.equal(report.graphs.length, full ? 6 : 3);
   assert(report.graphs.every(g => g.target === report.graphs[0].target && g.unusedPatches === 0));
   assert.deepEqual(report.commands.filter(c => c.expectedWarning).map(c => c.label), ['warning-control']);
