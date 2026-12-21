@@ -7,7 +7,7 @@ import { parentPort } from 'node:worker_threads';
 import { withKnowledgeBatch } from '../../scripts/harness.mjs';
 import { readHarnessRepository, readPackRegistry } from '../../scripts/catalog.mjs';
 import { ordinaryPath, writeTree } from '../../scripts/lifecycle-io.mjs';
-import { buildLayer, checkInstalledSkills, diffFiles, layerPath, readLayer } from '../../scripts/managed-layer.mjs';
+import { buildLayer, checkInstalledSkills, diffFiles, layerPath, layerSourceCache, readLayer } from '../../scripts/managed-layer.mjs';
 import { planSelection } from '../../scripts/selection.mjs';
 import { validateTaskGuides } from '../../scripts/task-guides.mjs';
 import { gitOptions, knowledgeViews, packCache, prepareKnowledgePacks, verifyKnowledgePacks } from '../../scripts/pack-sources.mjs';
@@ -103,7 +103,6 @@ export async function prepareKnowledge(report, { sources, origins, local, prepar
   assert.equal(path.basename(harnessRoot), 'harness');
   assert.equal(packCache(), path.resolve(harnessRoot, '../packs'));
   const harness = sources.find(s => s.id === 'harness');
-  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { ...gitOptions, cwd: harnessRoot }).trim(), harness.commit);
   const pins = sources.filter(s => s !== harness);
   const [{ results, error }] = await once(prepared, 'message');
   if (error) throw error;
@@ -151,10 +150,11 @@ export async function verifyKnowledge(report, scratch, evidence, changes, catalo
   const affected = cases.scope === 'affected';
   if (affected) report.skills = [...names];
   const capabilities = [...catalog.capabilities.values()].filter(c => !affected || names.has(skillName(c)));
-  validateTaskGuides({ capabilities });
+  const cache = layerSourceCache();
+  validateTaskGuides({ ...catalog, capabilities }, cache);
   const plan = planSelection(catalog, ['nsh.desktop']);
   const app = report.cache && process.platform !== 'win32' ? ordinaryPath(path.dirname(packCache()), 'installed') : path.join(scratch, 'knowledge');
-  const bundle = buildLayer(plan, catalog, harnessRoot);
+  const bundle = buildLayer(plan, catalog, harnessRoot, cache);
   installKnowledgeLayer(app, bundle);
   const verify = async (lookup, inventory) => {
     assert.equal(inventory.sha256, bundle.lock.sha256);

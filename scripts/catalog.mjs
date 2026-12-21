@@ -584,6 +584,12 @@ export function readSkill(capability, catalog) {
     ...(resources.size ? { resources: [...resources].map(([url, file]) => ({ url, file })) } : {}) };
 }
 
+export function checkReferences(catalog, owner, content) {
+  for (const [url, file] of skillReferences(content, catalog, owner)) {
+    if (!fs.existsSync(file)) throw new Error(owner.id + ' 引用了缺失的文件：' + url);
+  }
+}
+
 export function discoverSkills(catalog, options) {
   return prepareDiscovery(catalog, options)(options.query);
 }
@@ -640,23 +646,18 @@ export function validateCatalog(catalog) {
   }
   const names = new Set();
   const registered = new Set();
-  function checkReferences(owner, content) {
-    for (const [url, file] of skillReferences(content, catalog, owner)) {
-      if (!fs.existsSync(file)) throw new Error(owner.id + ' 引用了缺失的文件：' + url);
-    }
-  }
   for (const entry of [...catalog.roles.values(), ...catalog.capabilities.values()]) {
     const { name, content } = readSkill(entry);
     if (names.has(name)) throw new Error(`Skill 名称重复：${name}`);
     names.add(name);
     registered.add(entry.skill);
-    checkReferences(entry, content);
+    checkReferences(catalog, entry, content);
   }
   for (const capability of catalog.capabilities.values()) {
     if (capability.downstreamSkill !== capability.skill) {
       const content = fs.readFileSync(capability.downstreamSkill, 'utf8');
       skillMetadata(capability, content);
-      checkReferences({ ...capability, skill: capability.downstreamSkill }, content);
+      checkReferences(catalog, { ...capability, skill: capability.downstreamSkill }, content);
     }
     if (capability.hooks.ship && !capability.packageForm) throw new Error(capability.id + ' 缺少打包指引表单');
     if (capability.creationForm) {

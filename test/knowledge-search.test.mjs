@@ -70,6 +70,19 @@ test('guide topics must be distinct from phrase triggers and follow the same tex
   }
 });
 
+test('check the original relative links in indexed guides before rendering the installed layer', t => {
+  const root = temporaryDirectory(t);
+  const directory = path.join(root, 'references');
+  fs.mkdirSync(directory);
+  const capability = { id: 'fixture.guide', pack: 'fixture', skill: path.join(root, 'SKILL.md'), omitFromDownstream: [] };
+  const source = { packs: [{ id: 'fixture', root }], capabilities: [capability] };
+  fs.writeFileSync(path.join(directory, 'task-guides.json'), JSON.stringify([{ file: 'references/how.md', triggers: ['NSH'] }]));
+  fs.writeFileSync(path.join(directory, 'how.md'), '[local](./detail.md#topic)');
+  assert.throws(() => validateTaskGuides(source), /引用了缺失的文件.*detail\.md/u);
+  fs.writeFileSync(path.join(directory, 'detail.md'), '# Topic');
+  validateTaskGuides(source);
+});
+
 test('mixed Chinese and technical names resolve before and after pack sync', t => {
   const cache = temporaryDirectory(t);
   for (const query of ['TSX开发', 'ｎｓｈｍ开发', 'TSX、NSHM开发', 'TSX与NSHM 开发', 'TSX / NSHM', request]) {

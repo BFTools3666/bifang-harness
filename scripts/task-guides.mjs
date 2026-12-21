@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { assertFields, readJson } from './catalog.mjs';
+import { assertFields, checkReferences, readJson } from './catalog.mjs';
 import { normalizeQuery as normalize, taskTopics } from './knowledge-query.mjs';
 import { ordinaryPath, projectStatePath } from './lifecycle-io.mjs';
 
@@ -42,8 +42,17 @@ function readIndex(directory, capability) {
   return entries;
 }
 
-export function validateTaskGuides(catalog) {
-  for (const capability of catalog.capabilities.values()) readIndex(path.dirname(capability.skill), capability);
+export function validateTaskGuides(catalog, cache) {
+  for (const capability of catalog.capabilities.values()) {
+    const directory = path.dirname(capability.skill);
+    for (const entry of readIndex(directory, capability)) {
+      if (entry.file === 'SKILL.md') continue; // validateCatalog already checks the entry point.
+      // Validate before installation turns unmapped relative links into plain text.
+      const skill = path.join(directory, entry.file);
+      const bytes = cache ? cache.read(skill) : fs.readFileSync(skill);
+      checkReferences(catalog, { ...capability, skill }, bytes.toString('utf8'));
+    }
+  }
 }
 
 function prepareTerms(entry) {

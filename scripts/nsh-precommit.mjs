@@ -160,7 +160,7 @@ async function originUrl(root, env, origins) {
   delete origins[root];
   const result = await run('git', originArgs, { cwd: root, env }).catch(() => undefined);
   if (hash && result && simpleConfig(root) === hash) origins[root] = { hash, url: result.stdout.trim() };
-  return result?.stdout;
+  return result?.stdout.trim();
 }
 
 function pinnedFiles(pin, commit) {
@@ -241,14 +241,21 @@ async function packHead(root, branch, origin, env) {
 async function snapshot({ harness, packs, id, origins }, env) {
   const staged = async (root, name) => (await run('git', ['write-tree'], { cwd: root, env: name === id ? process.env : env })).stdout.trim();
   const stagedRoots = new Map();
-  const [tree, harnessUrl] = await Promise.all([staged(harness, 'harness'), originUrl(harness, env, origins),
+  const readCatalog = async () => {
+    const tree = await staged(harness, 'harness');
+    const key = tree + ':scripts/catalog.json';
+    if (!blobs.has(key)) {
+      const { stdout } = await run('git', ['show', key], { cwd: harness, env, maxBuffer: 32 * 1024 * 1024 });
+      blobs.set(key, stdout);
+    }
+    return { tree, catalog: JSON.parse(blobs.get(key)) };
+  };
+  const [{ tree, catalog }, harnessUrl] = await Promise.all([readCatalog(), originUrl(harness, env, origins),
     ...['nsh', 'rust'].map(async name => {
       const root = path.join(packs, 'bifang-skills-for-' + name);
-      if (origins[root] && origins[root].hash === simpleConfig(root)) stagedRoots.set(root, await staged(root, name));
+      const installed = origins[root]?.url;
+      if (installed && await originUrl(root, env, origins) === installed) stagedRoots.set(root, await staged(root, name));
     })]);
-  const key = tree + ':scripts/catalog.json';
-  if (!blobs.has(key)) blobs.set(key, git(harness, ['show', key], env));
-  const catalog = JSON.parse(blobs.get(key));
   const registry = { harness: catalog.harnessRepository, ...catalog.externalPacks };
   const sources = await Promise.all(Object.entries(registry).map(async ([name, { url, branch }]) => {
     if (!/^[a-z0-9-]+$/u.test(name) || !/^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/u.test(url)) {
@@ -356,10 +363,15 @@ async function regression(sources, state, env, mode, changes, origins, recheck) 
       });
       checking = startLocalPacks(jobs, env);
     }
-    const staged = await Promise.allSettled(sources.map(source => {
+    const staging = sources.map(source => {
       if (!source.tree) return source.root;
       return changes ? cachedOrigin(source, cache, env, stats) : stageOrigin(source, scratch, env);
-    }));
+    });
+    if (changes) for (const source of sources.filter(s => s.tree)) {
+      const modified = changes.filter(c => c.id === source.id && c.status === 'M');
+      staging.push(readBlobs(source.root, modified.flatMap(c => [c.oldBlob, c.newBlob]), env));
+    }
+    const staged = await Promise.allSettled(staging);
     const failure = staged.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;
     stats.refreshed.sort();
@@ -373,10 +385,6 @@ async function regression(sources, state, env, mode, changes, origins, recheck) 
       child['GIT_CONFIG_VALUE_' + i] = url;
     }
     if (changes) {
-      await Promise.all(sources.filter(s => s.tree).map(async source => {
-        const modified = changes.filter(c => c.id === source.id && c.status === 'M');
-        await readBlobs(source.root, modified.flatMap(c => [c.oldBlob, c.newBlob]), env);
-      }));
       const records = changes.map(({ id, file, status, oldBlob, newBlob }) => {
         if (status !== 'M') return { id, file, status };
         return { id, file, status, before: blobs.get(oldBlob), after: blobs.get(newBlob) };
@@ -390,7 +398,11 @@ async function regression(sources, state, env, mode, changes, origins, recheck) 
         env: child, argv: ['--remote', '--knowledge'], transferList: [port2],
         workerData: { changes: records, sources: pins, origins: stats, local, prepared: port2 },
       });
-      checking.ready.then(message => {
+      const harness = sources.find(s => s.id === 'harness');
+      const head = run('git', ['rev-parse', 'HEAD'], { cwd: path.join(cache, 'harness'), env })
+        .then(r => r.stdout.trim() === harness.commit, () => false);
+      const inputs = Promise.all([checking.ready, head]).then(([message, matches]) => {
+        if (!matches) message.error = new Error('Harness 缓存版本不一致');
         for (const job of message.results ?? []) {
           const pin = sources.find(s => s.id === job.id);
           if (job.commit !== (pin?.tree ?? pin?.commit)) message.error = new Error('本地能力包校验版本不一致');
@@ -398,10 +410,11 @@ async function regression(sources, state, env, mode, changes, origins, recheck) 
         }
         port1.postMessage(message);
         port1.close();
+        return message;
       });
       worker.once('message', message => { if (message === 'guides-checked') checking.finish(true); });
       const [code] = await once(worker, 'exit');
-      const { error } = await checking.ready;
+      const { error } = await inputs;
       if (error) throw error;
       if (code !== 0) throw new Error('检索和加载验证失败');
     } else {
