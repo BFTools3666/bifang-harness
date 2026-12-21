@@ -16,7 +16,7 @@ import { projectFromStateDirectory, projectRoot } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { openCurrentGitCatalog, openCurrentQaCatalog, openCurrentRustCatalog, openPackCatalog, packCache, packStatus, syncPacks, syncScopedPacks } from './pack-sources.mjs';
 import { readNextVersion, readProjectVersion, verifyReleaseVersion } from './project-version.mjs';
-import { manageDevelopmentBranch, syncDevelopmentBranch } from './git-capability.mjs';
+import { gitDriver, installNshChecks, manageDevelopmentBranch, nshSources, syncDevelopmentBranch } from './git-capability.mjs';
 import { describeBatchForm, describeForm, describeProjectSelection, formStages, projectPackageForm, resolveFormPhase } from './workflow-forms.mjs';
 import { addWorkspaceProject, createWorkspace, createWorkspaceProjects } from './workspace-lifecycle.mjs';
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
@@ -397,9 +397,20 @@ async function run([command, ...args]) {
     throw new Error('需要 --root <用户提供的保存目录>');
   }
   if (command === 'branch' && stage === 'sync') {
-    const root = developmentGitRoot(values);
-    return json(await syncDevelopmentBranch({ root, catalog: currentGitCatalog(values), remote: values.remote,
-      base: values.base, cargoConfigFile: currentCargoGate(values) }));
+    const target = developmentGitRoot(values);
+    const sources = nshSources(root, values['packs-dir'], target);
+    let git = currentGitCatalog(values);
+    if (sources && !values['packs-dir']) {
+      const driver = git && await gitDriver({ steps: [git.capabilities.get('git.release')] }, { root: target });
+      if (!driver?.installNshHook) {
+        await syncScopedPacks(packCache(values['cache-dir']), readPackRegistry(), ['git']);
+        git = currentGitCatalog(values);
+      }
+    }
+    const result = await syncDevelopmentBranch({ root: target, catalog: git, remote: values.remote,
+      base: values.base, cargoConfigFile: currentCargoGate(values) });
+    if (sources) await installNshChecks(sources, git);
+    return json(result);
   }
   if (values.selection !== undefined && values.select !== undefined) {
     throw new Error('--selection 与 --select 请选择一种');
@@ -594,6 +605,10 @@ async function runSingle(command, values, stage, backend) {
         ...locations,
         '建议清理不再使用的脚本和依赖。仍在使用的辅助脚本可迁移到 Node.js 标准库，并同步更新调用、安装配置和文档。',
       ].join('\n') + '\n');
+    }
+    if (values['packs-dir']) {
+      const sources = nshSources(root, values['packs-dir'], root);
+      if (sources && (sources.roots.nsh || sources.roots.rust)) await installNshChecks(sources, catalog);
     }
     return json({ roles: catalog.roles.size, packs: catalog.packs.length, capabilities: catalog.capabilities.size, valid: true });
   }

@@ -55,7 +55,7 @@ export function synchronize(evidence) {
 
 function suites(evidence) {
   const snapshot = path.dirname(packRoot('nsh'));
-  const harness = ['knowledge-search', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
+  const harness = ['knowledge-search', 'nsh-precommit', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
   const suites = [
     ['harness', process.cwd(), harness.map(name => 'test/' + name + '.test.mjs')],
     ['nsh', packRoot('nsh'), ['test/*.test.mjs', '.agents/skills/desktop-add-nsh-adapter/scripts/*.test.mjs']],

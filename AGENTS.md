@@ -20,7 +20,7 @@ Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使
 
 ## NSH 源码回归
 
-修改 NSH 运行时、模板、NSHM 接线或依赖规则时，按 [NSH 从零验证](GUIDE.md#nsh-从零验证) 在本机检查。需要复验远端主线时，在 Harness 源码仓运行 `node test/nsh-remote.mjs`。
+涉及 NSH 的源码改动由 Agent 通过 `branch sync` 同步，本地能力包校验也会补装 `pre-commit`。首次提交前，在 Harness、NSH 和 Rust 源码仓分别暂存本次相关改动。提交时按暂存区内容自动执行[NSH 从零验证](GUIDE.md#nsh-从零验证)，相同快照复用通过记录。让检查失败的改动须修复后重新提交，无需用户另行运行回归。
 
 ## 下游项目
 

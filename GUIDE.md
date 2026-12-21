@@ -810,23 +810,15 @@ BIFANG_TEST_PACKS_DIR=.. node --test test/*.test.mjs
 
 ### NSH 从零验证
 
-在 Harness 源码仓根目录执行以下命令，即可在本机验证最新远端主线。推送代码不会自动启动回归。
+维护上游 Harness、NSH 和 Rust 源码时，正常提交即可。Agent 在改码前通过 Harness 的 `branch sync` 同步源码，成功后自动安装或更新本机 Git `pre-commit`。源码校验 `validate --packs-dir .. --check-map` 也会补装。新克隆的仓库在首次完成上述任一步骤后生效。只处理与登记的 origin 匹配的源码仓，下游项目和能力包缓存沿用各自的检查。
 
-```sh
-node test/nsh-remote.mjs
-```
+- **触发范围**包括 NSH 能力、模板和测试，Harness 的项目创建、知识检索与加载、依赖和运行入口，Rust 共用 Core、Cargo 与依赖检查，以及修改 NSH 说明的文档。无关提交直接跳过。
+- **跨仓修改**先在各仓暂存本次改动，再依次提交。检查按三个仓库的暂存区构造临时 Git 源，使用 Git 实际提供的提交索引。未暂存的修复无法替待提交内容通过检查。其余同目录能力包读取主分支提交，缺少本地源码时读取登记的远端主线。
+- **复用条件**为相同的源码树、配套能力包版本和工具环境。并行提交共享一次检查，后续提交复用最近一次成功结果。验证失败、版本不符或检查期间输入改变会阻止提交。修复后正常提交即可重试。
+- **查看结果**时，打开 Harness 源码仓的 `.git/bifang-nsh-check/last.json` 核对源码树。在同目录的 `verification/results.json`、`verification/guides.json` 和 `verification/logs/` 查看最近一次回归的结果、检索与加载记录和原始日志。临时项目会自动清理。
 
-脚本重新克隆 Harness，从空缓存同步能力包，创建临时项目并打开原生测试窗口。开始和结束时都会核对 Harness 和各能力包的提交 SHA。测试期间主线发生变化会使本次验证失败。命令不会提交或推送代码。
+回归从空缓存同步能力包并新建项目，覆盖空模块接入、更新、失败回滚、移除、共享依赖清理、官方 CLI 直接接入后的同步、TSX 调用 Rust、原生窗口及离线签名 OTA 试运行与回退。还会核对完整同步、按需同步和按项目恢复时的检索与角色加载结果，执行同一份源码的 Harness、NSH 和 Rust 相关测试。
 
-本机需具备当前运行策略指定的 NSH CLI 和桌面组件、Node.js、npm、pnpm、Rust 工具链及设备共享 Cargo 构建目录。远端验证需要联网。要保留项目与日志，可加 `--output ../nsh-regression-results`，指定一个尚不存在的目录。查看其中的 `verification/results.json`、`verification/guides.json` 和 `verification/logs/`。省略该参数时，测试结束后清理临时目录。
+检查保留 `nsh check -v`、`nsh build -v` 和 `nsh test -v` 的原始诊断，核对工作区与运行器的锁文件和依赖图。出现未选用补丁、意外的未使用依赖警告或 macOS 链接器的 `__eh_frame section too large` 时测试失败。对照用例故意引入一次未使用依赖，确认警告可见后恢复文件。
 
-**验证尚未推送的本地源码**时，先把 Harness 和能力包放在同一父目录，再按需要选择一个命令。
-
-| 检查范围 | 命令 |
-| --- | --- |
-| 官方 CLI 和 NSHM 生命周期 | `BIFANG_TEST_PACKS_DIR=.. node --test test/nsh-regression.test.mjs` |
-| 加上 TSX 调用 Rust、共享依赖、原生窗口和离线签名 OTA 试运行与回退 | `BIFANG_TEST_PACKS_DIR=.. node test/nsh-regression.test.mjs --full` |
-
-常规回归覆盖空模块接入、更新、失败回滚、移除和官方 CLI 直接接入后的同步。它运行 `nsh check -v`、`nsh build -v`、`nsh test -v`，检查工作区与运行器的锁文件和依赖图。出现未选用补丁、意外的未使用依赖警告或 macOS 链接器的 `__eh_frame section too large` 时测试失败。测试还故意引入一次未使用依赖，确认警告可见后恢复文件。
-
-远端验证包含上述全量检查，还比较能力包完整同步、按需同步和按项目恢复时的检索与角色加载结果，并运行同一份源码的 Harness、NSH 和 Rust 相关测试。
+本机需具备当前运行策略指定的 NSH CLI 和桌面组件、Node.js、npm、pnpm、Rust 工具链及设备共享 Cargo 构建目录。首次下载依赖或缺少能力包时需要联网。提交检查复用 `test/nsh-remote.mjs` 的完整流程，推送不会触发云端任务。

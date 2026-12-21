@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { digest, importCapabilityScript, skillResourceFor } from './lifecycle-io.mjs';
 import { managedRustMembers, rustQuality } from './deslop.mjs';
+import { readHarnessRepository, readPackRegistry } from './catalog.mjs';
+import { sourceMatches } from './nsh-precommit.mjs';
 import { cargoBuildResource } from './stage-runner.mjs';
 
 const repository = steps => importCapabilityScript(steps, 'git.release', 'scripts/repository.mjs',
@@ -10,6 +12,31 @@ const repository = steps => importCapabilityScript(steps, 'git.release', 'script
 export async function gitDriver(plan, options) {
   const { git } = await repository(plan.steps);
   return git(options);
+}
+
+// Only active upstream checkouts participate. Pack caches and generated projects never install this hook.
+export function nshSources(harnessRoot, packsDir, target) {
+  const harness = fs.realpathSync(harnessRoot);
+  const current = fs.realpathSync(target);
+  if (current !== harness && !/^bifang-skills-for-(?:nsh|rust)$/u.test(path.basename(current))) return;
+  if (!sourceMatches(harness, readHarnessRepository().url)) return;
+  const packs = fs.realpathSync(packsDir ?? path.dirname(current));
+  const roots = { harness };
+  for (const { id, url } of readPackRegistry()) {
+    if (id !== 'nsh' && id !== 'rust') continue;
+    const root = path.join(packs, 'bifang-skills-for-' + id);
+    if (sourceMatches(root, url)) roots[id] = root;
+  }
+  if (Object.values(roots).includes(current)) return { harness, packs, roots };
+}
+
+export async function installNshChecks({ harness, packs, roots }, catalog) {
+  const script = fs.readFileSync(new URL('./nsh-precommit.mjs', import.meta.url));
+  for (const [id, root] of Object.entries(roots)) {
+    const driver = await gitDriver({ steps: [catalog.capabilities.get('git.release')] }, { root });
+    if (!driver.installNshHook) throw new Error('Git 能力包缺少 NSH 提交检查');
+    driver.installNshHook({ 'nsh-precommit.mjs': script, 'sources.json': Buffer.from(JSON.stringify({ id, harness, packs })) });
+  }
 }
 
 export function rustCommitScripts(plan, cargoConfigFile) {

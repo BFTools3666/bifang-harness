@@ -1,0 +1,152 @@
+import assert from 'node:assert/strict';
+import { execFile, execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
+import { installNshChecks, nshSources } from '../scripts/git-capability.mjs';
+import { relevant } from '../scripts/nsh-precommit.mjs';
+import { temporaryDirectory, testCatalog } from './workspace.mjs';
+
+// Exercise the real hook, indexes, clones and result check. Only the desktop run and tool versions are fixtures.
+const runner = String.raw`
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import assert from 'node:assert/strict';
+assert(!process.env.GIT_INDEX_FILE && !process.env.BIFANG_TEST_PACKS_DIR && !process.env.NODE_TEST_CONTEXT);
+const config = JSON.parse(fs.readFileSync('scripts/catalog.json'));
+const sources = [];
+const text = {};
+for (const [id, { url }] of Object.entries({ harness: config.harnessRepository, ...config.externalPacks })) {
+  execFileSync('git', ['clone', '-q', '--depth=1', url + (id === 'harness' ? '.git' : ''), id]);
+  sources.push({ id, commit: execFileSync('git', ['-C', id, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });
+  const file = id + '/test/nsh.txt';
+  text[id] = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 'deleted';
+}
+fs.appendFileSync(process.env.TRACE, JSON.stringify(text) + '\n');
+if (text.nsh === 'broken') process.exit(1);
+if (text.nsh === 'mismatch') sources[0].commit = 'old';
+if (text.nsh === 'pause') await new Promise(resolve => setTimeout(resolve, 1000));
+const output = path.join(process.argv[3], 'verification');
+fs.mkdirSync(output, { recursive: true });
+fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, sources }));
+`;
+
+async function fixture(t) {
+  const parent = temporaryDirectory(t, 'nsh hook ');
+  const harness = path.join(parent, 'bifang-harness');
+  const nsh = path.join(parent, 'bifang-skills-for-nsh');
+  const rust = path.join(parent, 'bifang-skills-for-rust');
+  const trace = path.join(parent, 'trace');
+  const preload = path.join(parent, 'version.cjs');
+  fs.writeFileSync(preload, "const api = require('node:child_process'), run = api.execFileSync;" +
+    "api.execFileSync = (tool, ...args) => ['cargo', 'rustc', 'nsh'].includes(tool) ? 'fixture' : run(tool, ...args);" +
+    "require('node:module').syncBuiltinESMExports();");
+  const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(parent, 'config'), GIT_CONFIG_NOSYSTEM: '1',
+    NODE_OPTIONS: '--require ' + JSON.stringify(preload), TRACE: trace };
+  const options = cwd => ({ cwd, env, encoding: 'utf8', stdio: 'pipe' });
+  const git = (root, ...args) => execFileSync('git', args, options(root)).trim();
+  const stage = (root, name, data) => {
+    fs.writeFileSync(path.join(root, name), data);
+    git(root, 'add', '--', name);
+  };
+  const repo = root => ({ url: 'https://github.com/BFTools3666/' + path.basename(root), branch: 'main' });
+  const catalog = { harnessRepository: repo(harness), externalPacks: { nsh: repo(nsh), rust: repo(rust) } };
+  for (const root of [harness, nsh, rust]) {
+    git(parent, 'init', '--template=', '-b', 'main', root);
+    git(root, 'config', 'user.name', 'Developer');
+    git(root, 'config', 'user.email', 'tester@example.invalid');
+    git(root, 'remote', 'add', 'origin', repo(root).url + '.git');
+    fs.mkdirSync(path.join(root, 'test'));
+    stage(root, 'test/nsh.txt', 'base');
+    if (root === harness) {
+      fs.mkdirSync(path.join(root, 'scripts'));
+      stage(root, 'scripts/catalog.json', JSON.stringify(catalog));
+      stage(root, 'test/nsh-remote.mjs', runner);
+    }
+    git(root, 'commit', '-qm', 'Base');
+  }
+  const sources = nshSources(harness, parent, rust);
+  assert.deepEqual(sources.roots, { harness, nsh, rust });
+  await installNshChecks(sources, testCatalog());
+  const calls = () => fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse) : [];
+  const commit = (root, ...files) => promisify(execFile)('git', ['commit', '-qm', 'Change', ...files], options(root));
+  return { harness, nsh, rust, stage, git, commit, calls, parent };
+}
+
+test('NSH paths cover shared creation, guides, lifecycle, Cargo and warning checks', () => {
+  for (const file of ['scripts/workspace-cargo.mjs', 'scripts/stage-runner.mjs', 'test/nsh/snapshot.mjs',
+    'test/nsh-regression.test.mjs', 'scripts/task-guides.mjs']) assert(relevant('harness', file), file);
+  for (const file of ['test/cargo-regression.mjs', '.agents/skills/bifang-rust-core/assets/core-workspace/Cargo.toml']) {
+    assert(relevant('rust', file), file);
+  }
+  assert(relevant('nsh', '.agents/skills/desktop-add-nsh-adapter/references/tsx-and-nshm.md'));
+  assert(!relevant('rust', '.agents/skills/bifang-rust-migration/SKILL.md'));
+  assert(!relevant('harness', 'scripts/release-lifecycle.mjs'));
+});
+
+test('unrelated edits skip work, three staged trees share success, only selected paths enter the check', async t => {
+  const { harness, nsh, rust, stage, git, commit, calls } = await fixture(t);
+  stage(harness, 'README.md', 'ordinary change');
+  await commit(harness);
+  assert.equal(calls().length, 0);
+  for (const root of [harness, nsh, rust]) stage(root, 'test/nsh.txt', 'changed');
+  fs.writeFileSync(path.join(nsh, 'test/nsh.txt'), 'broken');
+  fs.writeFileSync(path.join(harness, 'test/nsh-remote.mjs'), 'process.exit(1)');
+  await commit(rust);
+  assert.match((await commit(nsh)).stderr, /复用/u);
+  assert.match((await commit(harness)).stderr, /复用/u);
+  assert.deepEqual(calls(), [{ harness: 'changed', nsh: 'changed', rust: 'changed' }]);
+  assert.equal(fs.readFileSync(path.join(nsh, 'test/nsh.txt'), 'utf8'), 'broken');
+  stage(nsh, 'another.md', 'unselected');
+  fs.writeFileSync(path.join(nsh, 'test/nsh.txt'), 'selected');
+  await commit(nsh, '--only', '--', 'test/nsh.txt');
+  assert.equal(git(nsh, 'diff', '--cached', '--name-only'), 'another.md');
+  assert.equal(calls().at(-1).nsh, 'selected');
+  git(rust, 'mv', 'test/nsh.txt', 'unrelated.txt');
+  await commit(rust);
+  assert.equal(calls().at(-1).rust, 'deleted');
+});
+
+test('unstaged fixes, failed checks and mismatched reports cannot authorize a commit', async t => {
+  const { nsh, git, stage, commit, calls } = await fixture(t);
+  const before = git(nsh, 'rev-parse', 'HEAD');
+  stage(nsh, 'test/nsh.txt', 'broken');
+  fs.writeFileSync(path.join(nsh, 'test/nsh.txt'), 'fixed');
+  await assert.rejects(commit(nsh), /提交已拦截/u);
+  await assert.rejects(commit(nsh), /提交已拦截/u);
+  assert.equal(calls().length, 2);
+  assert.equal(git(nsh, 'show', ':test/nsh.txt'), 'broken');
+  stage(nsh, 'test/nsh.txt', 'mismatch');
+  await assert.rejects(commit(nsh), /版本与暂存区不符/u);
+  assert.equal(git(nsh, 'rev-parse', 'HEAD'), before);
+  stage(nsh, 'test/nsh.txt', 'fixed');
+  await commit(nsh);
+  assert.equal(calls().length, 4);
+});
+
+test('changes to a staged peer during verification invalidate the result', async t => {
+  const { nsh, rust, stage, commit, calls } = await fixture(t);
+  stage(nsh, 'test/nsh.txt', 'pause');
+  const rejected = assert.rejects(commit(nsh), /回归期间源码/u);
+  for (let i = 0; i < 150 && !calls().length; i++) await delay(50);
+  stage(rust, 'test/nsh.txt', 'new');
+  await rejected;
+  stage(nsh, 'test/nsh.txt', 'ready');
+  await commit(nsh);
+  assert.equal(calls().at(-1).rust, 'new');
+});
+
+test('parallel commits reuse a single run and ignore unrelated repositories', async t => {
+  const { harness, nsh, rust, git, parent, stage, commit, calls } = await fixture(t);
+  stage(nsh, 'test/nsh.txt', 'pause');
+  stage(rust, 'README.md', 'NSHM');
+  await Promise.all([commit(nsh), commit(rust)]);
+  assert.equal(calls().length, 1);
+  git(nsh, 'remote', 'set-url', 'origin', 'https://github.com/another/project');
+  assert.equal(nshSources(harness, parent, nsh), undefined);
+  assert.equal(nshSources(harness, parent, parent), undefined);
+  assert.deepEqual(nshSources(harness, parent, harness).roots, { harness, rust });
+});
