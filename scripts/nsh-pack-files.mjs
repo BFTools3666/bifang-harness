@@ -12,23 +12,35 @@ import { walk } from './lifecycle-io.mjs';
 const git = promisify(execFile);
 const options = { maxBuffer: 32 * 1024 * 1024, timeout: 60_000 };
 
-function matches(target, files) {
-  if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) return false;
+function matchesFile(file, entry) {
+  if (entry.executable !== Boolean(fs.statSync(file).mode & 0o111)) return false;
+  const bytes = fs.readFileSync(file);
+  return createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex') === entry.id;
+}
+
+function checkFiles(target, files, updates) {
+  if (!fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) return;
   let count = 0;
+  let reused = true;
   try {
     for (const [name, file] of walk(target)) {
       const entry = files.get(name);
-      if (!entry || entry.executable !== Boolean(fs.statSync(file).mode & 0o111)) return false;
-      const bytes = fs.readFileSync(file);
-      const id = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-      if (id !== entry.id) return false;
+      if (!entry) return;
+      if (!matchesFile(file, entry)) {
+        // Only the first pass can replace a known edit. Reopen it and verify the actual Git blob.
+        if (entry.executable || !updates?.has(name)) return;
+        fs.unlinkSync(file);
+        fs.writeFileSync(file, updates.get(name), { flag: 'wx' });
+        if (!matchesFile(file, entry)) return;
+        reused = false;
+      }
       count++;
     }
-  } catch { return false; }
-  return count === files.size;
+  } catch { return; }
+  if (count === files.size) return { reused };
 }
 
-export async function prepareLocalPack({ root, target, id, commit, manifest }, env) {
+export async function prepareLocalPack({ root, target, id, commit, manifest, updates }, env) {
   manifest ??= (await git('git', ['-C', root, 'ls-tree', '-rz', commit], { ...options, env })).stdout;
   const files = new Map();
   for (const line of manifest.split('\0').slice(0, -1)) {
@@ -37,8 +49,9 @@ export async function prepareLocalPack({ root, target, id, commit, manifest }, e
     if (!['100644', '100755'].includes(mode) || type !== 'blob') throw new Error('能力包需要普通文件：' + id);
     files.set(line.slice(tab + 1), { id: oid, executable: mode === '100755' });
   }
-  const reused = matches(target, files);
-  if (!reused) {
+  const checked = checkFiles(target, files, updates);
+  const verify = () => Boolean(checkFiles(target, files));
+  if (!checked) {
     fs.rmSync(target, { force: true, recursive: true });
     fs.mkdirSync(target);
     const parent = path.dirname(target);
@@ -46,9 +59,9 @@ export async function prepareLocalPack({ root, target, id, commit, manifest }, e
       GIT_INDEX_FILE: path.join(parent, '.' + id + '.index') };
     await git('git', ['-c', 'core.autocrlf=false', '-c', 'core.hooksPath=' + path.join(parent, '.disabled-hooks'),
       'restore', '--source=' + commit, '--worktree', '--', '.'], { ...options, env: isolated, cwd: target });
-    if (!matches(target, files)) throw new Error('能力包检出不一致：' + id);
+    if (!verify()) throw new Error('能力包检出不一致：' + id);
   }
-  return { id, target, commit, reused, verify: () => matches(target, files) };
+  return { id, target, commit, reused: checked?.reused ?? false, verify };
 }
 
 if (import.meta.main && parentPort) {

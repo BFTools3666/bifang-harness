@@ -356,10 +356,16 @@ async function regression(sources, state, env, mode, changes, origins, recheck) 
       // Local trees are already pinned. Check them while preparing the staged Harness and loading its runner.
       const directory = ordinaryPath(cache, 'packs/snapshots/knowledge');
       fs.mkdirSync(directory, { recursive: true });
+      await Promise.all(sources.filter(s => s.tree).map(source => {
+        const modified = changes.filter(c => c.id === source.id && c.status === 'M');
+        return readBlobs(source.root, modified.flatMap(c => [c.oldBlob, c.newBlob]), env);
+      }));
       const jobs = sources.filter(s => s.root && s.id !== 'harness' && process.platform !== 'win32').map(s => {
         const pin = origins[s.root]?.files;
         const manifest = pinnedFiles(pin, s.commit);
-        return { root: s.root, target: ordinaryPath(directory, 'bifang-skills-for-' + s.id), id: s.id, commit: s.tree ?? s.commit, manifest };
+        const updates = new Map(changes.filter(c => c.id === s.id && c.status === 'M').map(c => [c.file, blobs.get(c.newBlob)]));
+        const target = ordinaryPath(directory, 'bifang-skills-for-' + s.id);
+        return { root: s.root, target, id: s.id, commit: s.tree ?? s.commit, manifest, updates };
       });
       checking = startLocalPacks(jobs, env);
     }
@@ -367,10 +373,6 @@ async function regression(sources, state, env, mode, changes, origins, recheck) 
       if (!source.tree) return source.root;
       return changes ? cachedOrigin(source, cache, env, stats) : stageOrigin(source, scratch, env);
     });
-    if (changes) for (const source of sources.filter(s => s.tree)) {
-      const modified = changes.filter(c => c.id === source.id && c.status === 'M');
-      staging.push(readBlobs(source.root, modified.flatMap(c => [c.oldBlob, c.newBlob]), env));
-    }
     const staged = await Promise.allSettled(staging);
     const failure = staged.find(result => result.status === 'rejected');
     if (failure) throw failure.reason;

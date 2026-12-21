@@ -231,6 +231,27 @@ test('knowledge inputs reuse unchanged trees and rebuild a damaged runner before
   assert.deepEqual(calls()[4].origins.reused, ['harness', 'nsh', 'rust']);
 });
 
+test('an edited guide reuses unrelated files and falls back to Git if text cannot reproduce the blob',
+  { skip: process.platform === 'win32' }, async t => {
+    const { harness, nsh, stage, commit } = await fixture(t);
+    const pack = path.join(harness, '.git/bifang-nsh-check/knowledge-cache/packs/snapshots/knowledge/bifang-skills-for-nsh');
+    const stable = path.join(pack, 'test/nsh.txt');
+    const guide = path.join(pack, 'README.md');
+    stage(nsh, 'README.md', 'before');
+    await commit(nsh);
+    fs.utimesSync(stable, 1, 1);
+    stage(nsh, 'README.md', '暂存内容\n');
+    fs.writeFileSync(path.join(nsh, 'README.md'), 'not staged');
+    await commit(nsh);
+    assert.equal(fs.readFileSync(guide, 'utf8'), '暂存内容\n');
+    assert.equal(fs.statSync(stable).mtimeMs, 1000);
+    const binary = Buffer.from([0xff, 0x0a]);
+    stage(nsh, 'README.md', binary);
+    await commit(nsh);
+    assert.deepEqual(fs.readFileSync(guide), binary);
+    assert.notEqual(fs.statSync(stable).mtimeMs, 1000);
+  });
+
 test('the knowledge worker reads exact batched blobs, rechecks origins and cannot exit without a report', async t => {
   const { harness, nsh, stage, git, commit, calls } = await fixture(t);
   const previous = '第一行\n包含中文和空行\n\n';
