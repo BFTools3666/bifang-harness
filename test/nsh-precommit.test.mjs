@@ -20,7 +20,8 @@ import assert from 'node:assert/strict';
 assert(!process.env.GIT_INDEX_FILE && !process.env.BIFANG_TEST_PACKS_DIR && !process.env.NODE_TEST_CONTEXT);
 const config = JSON.parse(fs.readFileSync('scripts/catalog.json'));
 const sources = [];
-const text = {};
+const mode = process.argv.includes('--knowledge') ? 'knowledge' : 'full';
+const text = { mode };
 for (const [id, { url }] of Object.entries({ harness: config.harnessRepository, ...config.externalPacks })) {
   execFileSync('git', ['clone', '-q', '--depth=1', url + (id === 'harness' ? '.git' : ''), id]);
   sources.push({ id, commit: execFileSync('git', ['-C', id, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });
@@ -28,12 +29,12 @@ for (const [id, { url }] of Object.entries({ harness: config.harnessRepository, 
   text[id] = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 'deleted';
 }
 fs.appendFileSync(process.env.TRACE, JSON.stringify(text) + '\n');
-if (text.nsh === 'broken') process.exit(1);
+if (text.nsh === 'broken' || (mode === 'knowledge' && fs.existsSync('nsh/docs/fail.md'))) process.exit(1);
 if (text.nsh === 'mismatch') sources[0].commit = 'old';
 if (text.nsh === 'pause') await new Promise(resolve => setTimeout(resolve, 1000));
 const output = path.join(process.argv[3], 'verification');
 fs.mkdirSync(output, { recursive: true });
-fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, sources }));
+fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, sources, mode }));
 `;
 
 async function fixture(t) {
@@ -44,13 +45,14 @@ async function fixture(t) {
   const trace = path.join(parent, 'trace');
   const preload = path.join(parent, 'version.cjs');
   fs.writeFileSync(preload, "const api = require('node:child_process'), run = api.execFileSync;" +
-    "api.execFileSync = (tool, ...args) => ['cargo', 'rustc', 'nsh'].includes(tool) ? 'fixture' : run(tool, ...args);" +
+    "api.execFileSync = (tool, ...args) => ['cargo', 'rustc', 'nsh'].includes(tool) ? (require('node:fs').appendFileSync(process.env.TRACE + '.tools', tool), 'fixture') : run(tool, ...args);" +
     "require('node:module').syncBuiltinESMExports();");
   const env = { ...process.env, GIT_CONFIG_GLOBAL: path.join(parent, 'config'), GIT_CONFIG_NOSYSTEM: '1',
     NODE_OPTIONS: '--require ' + JSON.stringify(preload), TRACE: trace };
   const options = cwd => ({ cwd, env, encoding: 'utf8', stdio: 'pipe' });
   const git = (root, ...args) => execFileSync('git', args, options(root)).trim();
   const stage = (root, name, data) => {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
     fs.writeFileSync(path.join(root, name), data);
     git(root, 'add', '--', name);
   };
@@ -68,6 +70,7 @@ async function fixture(t) {
       stage(root, 'scripts/catalog.json', JSON.stringify(catalog));
       stage(root, 'test/nsh-remote.mjs', runner);
     }
+    if (root !== harness) stage(root, 'pack.json', JSON.stringify({ capabilities: [{ id: 'adapter', keywords: ['old'] }] }));
     git(root, 'commit', '-qm', 'Base');
   }
   const sources = nshSources(harness, parent, rust);
@@ -75,7 +78,8 @@ async function fixture(t) {
   await installNshChecks(sources, testCatalog());
   const calls = () => fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse) : [];
   const commit = (root, ...files) => promisify(execFile)('git', ['commit', '-qm', 'Change', ...files], options(root));
-  return { harness, nsh, rust, stage, git, commit, calls, parent };
+  const nativeTools = () => fs.existsSync(trace + '.tools');
+  return { harness, nsh, rust, stage, git, commit, calls, parent, nativeTools };
 }
 
 test('partial or missing results cannot pass a parallel project check', async () => {
@@ -98,6 +102,8 @@ test('NSH paths cover shared creation, guides, lifecycle, Cargo and warning chec
     assert(relevant('rust', file), file);
   }
   assert(relevant('nsh', '.agents/skills/desktop-add-nsh-adapter/references/tsx-and-nshm.md'));
+  assert(relevant('rust', '.agents/skills/bifang-rust-file-operations/references/task-guides.json'));
+  assert(!relevant('nsh', '.gitignore'));
   assert(!relevant('rust', '.agents/skills/bifang-rust-migration/SKILL.md'));
   assert(!relevant('harness', 'scripts/release-lifecycle.mjs'));
 });
@@ -113,7 +119,7 @@ test('unrelated edits skip work, three staged trees share success, only selected
   await commit(rust);
   assert.match((await commit(nsh)).stderr, /复用/u);
   assert.match((await commit(harness)).stderr, /复用/u);
-  assert.deepEqual(calls(), [{ harness: 'changed', nsh: 'changed', rust: 'changed' }]);
+  assert.deepEqual(calls(), [{ mode: 'full', harness: 'changed', nsh: 'changed', rust: 'changed' }]);
   assert.equal(fs.readFileSync(path.join(nsh, 'test/nsh.txt'), 'utf8'), 'broken');
   stage(nsh, 'another.md', 'unselected');
   fs.writeFileSync(path.join(nsh, 'test/nsh.txt'), 'selected');
@@ -164,4 +170,85 @@ test('parallel commits reuse a single run and ignore unrelated repositories', as
   assert.equal(nshSources(harness, parent, nsh), undefined);
   assert.equal(nshSources(harness, parent, parent), undefined);
   assert.deepEqual(nshSources(harness, parent, harness).roots, { harness, rust });
+});
+
+test('documentation, Skill and keyword edits share one knowledge check without native tools', async t => {
+  const { harness, nsh, rust, stage, git, commit, calls, nativeTools } = await fixture(t);
+  const catalog = JSON.parse(git(harness, 'show', ':scripts/catalog.json'));
+  catalog.externalPacks.nsh.keywords = ['NSHM'];
+  stage(harness, 'scripts/catalog.json', JSON.stringify(catalog));
+  stage(nsh, '.agents/skills/adapter/SKILL.md', 'NSH module');
+  stage(nsh, '.agents/skills/adapter/references/task-guides.json', '[]');
+  stage(nsh, '.agents/skills/adapter/references/guide.md', 'NSHM');
+  stage(rust, 'pack.json', JSON.stringify({ capabilities: [{ id: 'adapter', keywords: ['new'] }] }));
+  await commit(harness);
+  await commit(nsh);
+  await commit(rust);
+  assert.deepEqual(calls().map(c => c.mode), ['knowledge']);
+  assert.equal(nativeTools(), false);
+});
+
+test('a knowledge receipt cannot authorize the same tree when its base lacks a script', async t => {
+  const { nsh, stage, git, commit, calls, nativeTools } = await fixture(t);
+  stage(nsh, 'README.md', 'NSH');
+  await commit(nsh);
+  const tree = git(nsh, 'write-tree');
+  git(nsh, 'rm', '--cached', 'test/nsh.txt');
+  const base = git(nsh, 'commit-tree', git(nsh, 'write-tree'), '-m', 'Base without test');
+  git(nsh, 'update-ref', 'HEAD', base);
+  git(nsh, 'add', 'test/nsh.txt');
+  assert.equal(git(nsh, 'write-tree'), tree);
+  await commit(nsh);
+  assert.deepEqual(calls().map(c => c.mode), ['knowledge', 'full']);
+  assert(nativeTools());
+});
+
+test('a staged peer script forces full checks even for a docs commit, then full success covers remaining docs', async t => {
+  const { harness, nsh, rust, stage, commit, calls, nativeTools } = await fixture(t);
+  stage(harness, 'GUIDE.md', 'NSH');
+  stage(nsh, 'README.md', 'NSH');
+  stage(rust, '.agents/skills/bifang-rust-core/scripts/workspace.mjs', 'export const change = 1;');
+  await commit(harness);
+  await commit(rust);
+  await commit(nsh);
+  assert.deepEqual(calls().map(c => c.mode), ['full']);
+  assert(nativeTools());
+});
+
+test('templates, renames, configuration, dependencies and mixed index edits must run full checks', async t => {
+  const { harness, nsh, rust, stage, git, commit, calls } = await fixture(t);
+  const template = '.agents/skills/adapter/assets/template/README.md';
+  stage(nsh, template, 'template');
+  await commit(nsh);
+  git(nsh, 'mv', template, 'README.md');
+  await commit(nsh);
+  stage(nsh, '.agents/skills/adapter/references/creation-form.json', '{}');
+  await commit(nsh);
+  stage(rust, 'Cargo.lock', 'lockfile');
+  await commit(rust);
+  stage(nsh, 'pack.json', JSON.stringify({ capabilities: [{ id: 'adapter', keywords: ['new'], requires: ['rust.core'] }] }));
+  await commit(nsh);
+  const catalog = JSON.parse(git(harness, 'show', ':scripts/catalog.json'));
+  Object.assign(catalog.externalPacks.nsh, { keywords: ['new'], creation: { order: 2 } });
+  stage(harness, 'scripts/catalog.json', JSON.stringify(catalog));
+  await commit(harness);
+  assert.deepEqual(calls().map(c => c.mode), Array(6).fill('full'));
+});
+
+test('knowledge failure blocks a staged change and commit --only ignores other staged code', async t => {
+  const { nsh, stage, git, commit, calls, nativeTools } = await fixture(t);
+  const head = git(nsh, 'rev-parse', 'HEAD');
+  stage(nsh, 'docs/fail.md', 'NSH');
+  fs.unlinkSync(path.join(nsh, 'docs/fail.md'));
+  await assert.rejects(commit(nsh), /提交已拦截/u);
+  assert.equal(git(nsh, 'rev-parse', 'HEAD'), head);
+  assert.equal(git(nsh, 'show', ':docs/fail.md'), 'NSH');
+  git(nsh, 'add', '-u');
+  stage(nsh, 'test/nsh.txt', 'changed');
+  stage(nsh, 'README.md', 'NSH');
+  await commit(nsh, '--only', '--', 'README.md');
+  assert.equal(git(nsh, 'diff', '--cached', '--name-only'), 'test/nsh.txt');
+  assert.equal(nativeTools(), false);
+  await commit(nsh);
+  assert.deepEqual(calls().map(c => c.mode), ['knowledge', 'knowledge', 'full']);
 });

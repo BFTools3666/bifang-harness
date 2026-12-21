@@ -9,12 +9,15 @@ import { createLogoFixture } from './logo-fixture.mjs';
 import { packRoot, temporaryDirectory } from './workspace.mjs';
 import { commands, json, record, waitForProject } from './nsh/commands.mjs';
 
-const { values } = parseArgs({ options: { remote: { type: 'boolean' }, full: { type: 'boolean' } } });
-const { remote } = values;
-const full = remote || values.full;
+const { values } = parseArgs({ options: { remote: { type: 'boolean' }, full: { type: 'boolean' }, knowledge: { type: 'boolean' } } });
+const { remote, knowledge } = values;
+if (knowledge && (!remote || values.full)) throw new Error('--knowledge requires --remote without --full');
+const full = !knowledge && (remote || values.full);
+const mode = knowledge ? 'knowledge' : full ? 'full' : 'blank';
 const load = (pack, file) => import(pathToFileURL(path.join(packRoot(pack), file)));
 
-test('NSH CLI and managed module lifecycle keep the release graph free of unused patches and dependencies', async t => {
+test(knowledge ? 'NSH discovery and role loading on the installed skill layer'
+  : 'NSH CLI and managed module lifecycle keep the release graph free of unused patches and dependencies', async t => {
   const start = performance.now();
   const scratch = temporaryDirectory(t, 'nsh-regression-');
   const output = process.env.BIFANG_NSH_REPORT ? path.resolve(process.env.BIFANG_NSH_REPORT) : path.join(scratch, 'run');
@@ -22,10 +25,18 @@ test('NSH CLI and managed module lifecycle keep the release graph free of unused
   const evidence = path.join(output, 'verification');
   fs.mkdirSync(evidence);
   const timingsMs = {};
-  const report = { passed: false, timingsMs, platform: process.platform, arch: process.arch, commands: [], states: [], graphs: [] };
+  const report = { passed: false, mode, timingsMs, platform: process.platform, arch: process.arch, commands: [], states: [], graphs: [] };
   if (process.env.BIFANG_NSH_REPORT) t.after(() => record(evidence, 'results', report));
   const snapshot = remote && await import('./nsh/snapshot.mjs');
-  if (remote) report.sources = snapshot.synchronize(evidence);
+  if (remote) report.sources = snapshot.synchronize(evidence, mode);
+  if (knowledge) {
+    timingsMs.setup = Math.round(performance.now() - start);
+    await snapshot.verifyKnowledge(report, scratch, evidence);
+    snapshot.verifySources(report);
+    timingsMs.total = Math.round(performance.now() - start);
+    report.passed = true;
+    return;
+  }
   const policy = await load('nsh', '.agents/skills/desktop-add-nsh-adapter/scripts/nsh_runtime_policy.mjs');
   const rust = await load('rust', 'test/cargo-regression.mjs');
   const platform = policy.NSH_HOST_DESKTOP_PLATFORMS[process.platform];
@@ -49,11 +60,9 @@ test('NSH CLI and managed module lifecycle keep the release graph free of unused
     await waitForProject(worker, parts[i]);
     if (kind === 'blank' && remote) {
       // Restore and load only after all module transactions in this workspace have finished.
-      const begin = performance.now();
       const sample = parts[i].sample;
       const inventory = json(path.join(sample.app, '.harness/bifang/inventory.json'));
       await snapshot.verifySnapshot({ ...sample, report }, inventory, scratch, evidence);
-      timingsMs.guides = Math.round(performance.now() - begin);
     }
   });
 

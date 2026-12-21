@@ -13,7 +13,7 @@ const ui = [
   'NSHM 接入', 'NSHM Cargo 工作区依赖登记', 'TSX', 'NSHM', 'TSX NSHM', 'TSX开发', 'NSHM开发',
   'TSX 开发', 'NSHM 开发', '原生模块', '请求编排', '事件订阅',
 ];
-const framework = ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH 回归耗时', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io',
+const framework = ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH 回归耗时', 'NSH 文档提交', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io',
   'NSH 升级', 'NSH升级', 'NSH 框架升级', '升级 NSH'];
 const updates = ['升级', '应用升级', '升级逻辑', '强更'];
 const combined = ['TSX、NSHM 和升级逻辑', '验证升级、NSHM以及TSX的开发标准', 'TSX NSHM 升级逻辑',
@@ -73,12 +73,12 @@ async function discover(empty, scoped) {
   return discovery;
 }
 
-export async function verifyGuides({ root, app, id }, empty, restored, scoped) {
+export async function verifyGuides({ app, target }, empty, restored, scoped) {
   const layer = path.join(app, '.harness/bifang');
   const discovery = await discover(empty, scoped);
   const links = new Set();
   async function load(cache, role, query) {
-    const result = await queryKnowledge('load', '--root', root, '--project', id, '--role', role, '--task', query, '--cache-dir', cache);
+    const result = await queryKnowledge('load', ...target, '--role', role, '--task', query, '--cache-dir', cache);
     if (role === 'developer') {
       const body = result.steps.find(s => s.id === 'nsh.app-update')?.content ?? '';
       assert(body.includes('checkForPackage') && body.includes('checkForUpdate'), query);
@@ -88,7 +88,7 @@ export async function verifyGuides({ root, app, id }, empty, restored, scoped) {
       assert.equal(read(g.file), g.content);
       const file = path.relative(layer, g.file).split(path.sep).join('/');
       if (file === runtime) {
-        for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs',
+        for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs', 'knowledge', 'full', '检索和加载',
           'npm run nsh:check -- -v', 'cargo metadata --locked', '[[patch.unused]]']) {
           assert(g.content.includes(term), term);
         }

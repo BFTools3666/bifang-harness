@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
-import { promisify } from 'node:util';
+import { isDeepStrictEqual, promisify } from 'node:util';
 
 const run = promisify(execFile);
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -26,11 +26,55 @@ export function sourceMatches(root, url, env) {
 
 export function relevant(id, file) {
   if (/(?:^|[-_./])nshm?(?:[-_./]|$)/iu.test(file)) return true;
-  if (id === 'nsh') return /^(?:pack\.json$|\.agents\/|test\/|scripts\/)/u.test(file);
-  if (id === 'rust') return /^(?:pack\.json$|\.agents\/skills\/bifang-rust-(?:core|dependency-review)\/|test\/(?:cargo-|framework-core|workspace|lock-policy))/u.test(file);
+  if (/^(?:Cargo\.(?:toml|lock)|package(?:-lock)?\.json|pnpm-lock\.yaml|rust-toolchain\.toml)$/u.test(file)) return true;
+  if (id === 'nsh') return knowledgeFile(file) || /^(?:pack\.json$|\.agents\/|test\/|scripts\/|templates?\/|assets\/|src\/)/u.test(file);
+  if (id === 'rust') return /^(?:pack\.json$|\.agents\/skills\/bifang-rust-(?:core|core-review|dependency-review|best-practices|external-process|file-operations)\/|test\/(?:cargo-|framework-core|workspace|lock-policy))/u.test(file);
   if (file === 'scripts/catalog.json' || /^\.agents\/skills\/bifang-workflow-(?:forms|stages|workspace)\//u.test(file)) return true;
   return /^scripts\/(?:catalog|git-capability|harness|knowledge-query|lifecycle-io|managed-layer|pack-dependencies|pack-sources|project-lifecycle|project-scan|script-policy|selection|shared-creation-fields|stage-runner|structure-gate|task-guides|workflow-forms|workspace-[\w-]+)\.mjs$/u.test(file)
     || /^test\/(?:app-update|knowledge-search|local-cargo-dependency|logo-fixture|workspace)\./u.test(file);
+}
+
+// Only presentation fields at known schema locations are index changes. Keep nested hook,
+// dependency, selection and source declarations intact for a structural comparison.
+function runtimeFields(manifest, catalog) {
+  function strip(entry) {
+    delete entry.title;
+    delete entry.keywords;
+    delete entry.summary;
+  }
+  function pack(entry) {
+    delete entry.title;
+    for (const capability of entry.capabilities ?? []) strip(capability);
+  }
+  if (catalog) {
+    for (const source of Object.values(manifest.externalPacks)) strip(source);
+    for (const entry of manifest.builtInPacks ?? []) pack(entry);
+    for (const role of manifest.roles ?? []) delete role.title;
+  } else pack(manifest);
+  return manifest;
+}
+
+function knowledgeFile(file) {
+  if (/(?:^|\/)(?:assets|templates?|scripts?|fixtures?|tests?|vendor)\//iu.test(file)) return false;
+  return /^(?:[^/]+\.md|docs\/.+\.md|\.agents\/skills\/[^/]+\/(?:SKILL\.md|references\/(?:[^/]+\.md|task-guides\.json)))$/u.test(file);
+}
+
+// Compare each captured index to its own HEAD, including both sides of a rename.
+function knowledgeOnly({ root, tree, id }, env) {
+  if (!tree) return true;
+  const diff = git(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--raw', '--no-abbrev',
+    '-z', 'HEAD', tree, '--'], env).split('\0');
+  for (let index = 0; index < diff.length - 1; index += 2) {
+    const [before, after, oldBlob, newBlob, status] = diff[index].slice(1).split(' ');
+    const file = diff[index + 1];
+    if (![before, after].every(mode => mode === '100644' || mode === '000000')) return false;
+    if (knowledgeFile(file)) continue;
+    const catalog = id === 'harness';
+    if (status !== 'M' || file !== (catalog ? 'scripts/catalog.json' : 'pack.json')) return false;
+    const fields = blob => runtimeFields(JSON.parse(git(root, ['cat-file', 'blob', blob], env)), catalog);
+    if (!isDeepStrictEqual(fields(oldBlob), fields(newBlob))) return false;
+  }
+  return true;
 }
 
 function triggered(id) {
@@ -95,7 +139,7 @@ function stageOrigin(source, scratch, env) {
   return root;
 }
 
-function regression(sources, state, env) {
+function regression(sources, state, env, mode) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-check-'));
   const output = path.join(scratch, 'report');
   const verification = path.join(output, 'verification');
@@ -108,11 +152,13 @@ function regression(sources, state, env) {
       child['GIT_CONFIG_KEY_' + i] = 'url.' + (root ? pathToFileURL(root).href : url) + '.insteadOf';
       child['GIT_CONFIG_VALUE_' + i] = url;
     }
-    execFileSync(process.execPath, ['test/nsh-remote.mjs', '--output', output], {
+    const args = ['test/nsh-remote.mjs', '--output', output];
+    if (mode === 'knowledge') args.push('--knowledge');
+    execFileSync(process.execPath, args, {
       cwd: path.join(scratch, 'harness'), env: child, stdio: 'inherit',
     });
     const result = read(path.join(verification, 'results.json'));
-    if (result.passed !== true || result.sources?.length !== sources.length ||
+    if (result.passed !== true || result.mode !== mode || result.sources?.length !== sources.length ||
         !sources.every(s => result.sources.some(r => r.id === s.id && r.commit === s.commit))) {
       throw new Error('回归未通过或源码版本与暂存区不符');
     }
@@ -125,10 +171,13 @@ function regression(sources, state, env) {
   }
 }
 
+function toolVersions() {
+  return ['nsh', 'rustc', 'cargo'].map(tool => execFileSync(tool, ['--version'], { encoding: 'utf8' }).trim());
+}
+
 function fingerprint(sources) {
-  const versions = ['nsh', 'rustc', 'cargo'].map(tool => execFileSync(tool, ['--version'], { encoding: 'utf8' }).trim());
   return digest(JSON.stringify([digest(fs.readFileSync(import.meta.filename)), process.platform, process.arch,
-    process.version, versions, sources.map(s => [s.id, s.url, s.branch, s.tree ?? s.commit])]));
+    process.version, sources.map(s => [s.id, s.url, s.branch, s.tree ?? s.commit])]));
 }
 
 async function acquire(lock) {
@@ -167,28 +216,36 @@ async function main() {
   const waited = await acquire(lock);
   try {
     const sources = await snapshot(config, env);
+    const mode = sources.every(source => knowledgeOnly(source, env)) ? 'knowledge' : 'full';
+    const versions = mode === 'full' ? toolVersions() : undefined;
+    const name = mode === 'full' ? '从零回归' : '检索和加载验证';
     const key = fingerprint(sources);
     const label = key.slice(0, 12);
     const previous = fs.existsSync(receipt) && read(receipt);
-    if (previous.key === key) {
+    // A full run also verifies the guides. A knowledge-only result can never authorize a build change.
+    const reusable = mode === 'full' ? previous.mode === 'full' && isDeepStrictEqual(previous.versions, versions)
+      : ['knowledge', 'full'].includes(previous.mode);
+    if (previous.key === key && reusable) {
       if (previous.passed === true && fs.existsSync(report) && digest(fs.readFileSync(report)) === previous.reportSha256) {
-        return log('复用已通过的从零回归 ' + label);
+        return log('复用已通过的' + (previous.mode === 'full' ? '从零回归' : name) + ' ' + label);
       }
-      if (waited) throw new Error('并行提交的从零回归失败 ' + label);
+      if (waited) throw new Error('并行提交的' + name + '失败 ' + label);
     }
     const save = passed => {
       const reportSha256 = passed ? digest(fs.readFileSync(report)) : undefined;
-      fs.writeFileSync(receipt + '.tmp', JSON.stringify({ key, passed, reportSha256, sources, time: new Date().toISOString() }, null, 2) + '\n');
+      fs.writeFileSync(receipt + '.tmp', JSON.stringify({ key, mode, versions, passed, reportSha256, sources, time: new Date().toISOString() }, null, 2) + '\n');
       fs.renameSync(receipt + '.tmp', receipt);
     };
     save(false);
     fs.rmSync(path.join(state, 'verification'), { recursive: true, force: true });
     const start = performance.now();
-    log('开始本地从零回归 ' + label);
-    regression(sources, state, env);
-    if (fingerprint(await snapshot(config, env)) !== key) throw new Error('回归期间源码或工具已变化，请重新提交');
+    log('开始本地' + name + ' ' + label);
+    regression(sources, state, env, mode);
+    const current = await snapshot(config, env);
+    if (fingerprint(current) !== key || (mode === 'full' ? !isDeepStrictEqual(versions, toolVersions())
+      : !current.every(source => knowledgeOnly(source, env)))) throw new Error('回归期间源码或工具已变化，请重新提交');
     save(true);
-    log('从零回归通过 ' + label + '，耗时 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');
+    log(name + '通过 ' + label + '，耗时 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');
   } finally {
     fs.rmSync(lock, { force: true });
   }

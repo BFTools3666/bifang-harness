@@ -3,8 +3,12 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { readHarnessRepository, readPackRegistry } from '../../scripts/catalog.mjs';
+import { writeTree } from '../../scripts/lifecycle-io.mjs';
+import { buildLayer, checkInstalledSkills, layerPath, readLayer } from '../../scripts/managed-layer.mjs';
+import { planSelection } from '../../scripts/selection.mjs';
+import { validateTaskGuides } from '../../scripts/task-guides.mjs';
 import { gitOptions } from '../../scripts/pack-sources.mjs';
-import { harnessJson, packRoot, runHarness } from '../workspace.mjs';
+import { harnessJson, packRoot, runHarness, testCatalog } from '../workspace.mjs';
 import { record } from './commands.mjs';
 import { verifyGuides } from './guides.mjs';
 
@@ -38,16 +42,18 @@ function remoteSources() {
     ...packs.map(({ id, url, branch, latest }) => ({ id, url, branch, commit: latest }))];
 }
 
-export function synchronize(evidence) {
+export function synchronize(evidence, mode) {
   const cache = process.env.BIFANG_PACKS_CACHE;
   assert(cache && !process.env.BIFANG_TEST_PACKS_DIR && !fs.existsSync(cache), 'Expected an empty pack cache');
   const cold = harnessJson('discover', '--query', 'NSH CLI 补丁包未选用', '--pack', 'nsh');
   assert(cold.matches.some(item => item.id === 'nsh.adapter' && item.synced === false));
   assert(!fs.existsSync(cache));
   network(() => harnessJson('packs', 'sync'));
-  const validation = harnessJson('validate', '--check-map');
-  assert.equal(validation.valid, true);
-  record(evidence, 'validation', validation);
+  if (mode === 'full') {
+    const validation = harnessJson('validate', '--check-map');
+    assert.equal(validation.valid, true);
+    record(evidence, 'validation', validation);
+  }
   const sources = remoteSources();
   console.log('Checked remote sources', sources.length);
   return sources;
@@ -84,29 +90,44 @@ export function suites(evidence) {
   return results;
 }
 
-export async function verifySnapshot(sample, inventory, scratch, evidence) {
-  const { id, root, report } = sample;
+// Install only the selected Skills. No application creation hooks or native tools run here.
+export async function verifyKnowledge(report, scratch, evidence) {
+  const catalog = testCatalog();
+  validateTaskGuides(catalog);
+  const plan = planSelection(catalog, ['nsh.desktop']);
+  const app = path.join(scratch, 'knowledge');
+  const { files } = buildLayer(plan, catalog, process.cwd());
+  writeTree(path.join(app, layerPath), files);
+  const inventory = readLayer(app);
+  checkInstalledSkills(app, inventory, plan, catalog.roles);
+  await verifySnapshot({ root: app, app, report }, inventory, scratch, evidence);
+}
+
+export async function verifySnapshot({ id, root, app, report }, inventory, scratch, evidence) {
+  const begin = performance.now();
+  const target = id ? ['--root', root, '--project', id] : ['--root', root];
   const pinned = inventory.packSources;
   for (const name of ['nsh', 'rust']) assert(pinned.some(pack => pack.id === name), name);
   for (const pack of pinned) assert.equal(pack.commit, report.sources.find(s => s.id === pack.id).commit);
   const restored = path.join(scratch, 'restored');
-  const missing = runHarness(['load', '--root', root, '--project', id, '--role', 'developer',
+  const missing = runHarness(['load', ...target, '--role', 'developer',
     '--task', 'TSX NSHM', '--cache-dir', restored]);
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /packs restore/u);
-  const restore = network(() => harnessJson('packs', 'restore', '--root', root, '--project', id, '--cache-dir', restored));
+  const restore = network(() => harnessJson('packs', 'restore', ...target, '--cache-dir', restored));
   const scoped = network(() => harnessJson('packs', 'sync', '--pack', 'nsh', '--cache-dir', path.join(scratch, 'scoped')));
   for (const sync of [restore, scoped]) {
     for (const pack of pinned) assert.equal(sync.sources.find(s => s.id === pack.id).commit, pack.commit);
   }
-  const guides = await verifyGuides(sample, path.join(scratch, 'cold'), restored, scoped.cache);
+  const guides = await verifyGuides({ app, target }, path.join(scratch, 'cold'), restored, scoped.cache);
   record(evidence, 'guides', guides);
   report.discovery = guides.discovery.length;
   report.loads = guides.loads.length;
+  report.timingsMs.guides = Math.round(performance.now() - begin);
 }
 
 export function verifySources(report) {
   assert.deepEqual(remoteSources(), report.sources);
-  console.log('Verified guides, roles and remote suites', report.discovery, report.loads,
-    Object.values(report.suites).reduce((sum, suite) => sum + suite.passed, 0));
+  console.log('Verified discovery and role loading', report.discovery, report.loads);
+  if (report.suites) console.log('Passed tests', Object.values(report.suites).reduce((sum, suite) => sum + suite.passed, 0));
 }

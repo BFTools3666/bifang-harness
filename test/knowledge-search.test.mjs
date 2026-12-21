@@ -59,7 +59,7 @@ test('runner patch warnings lead to the runtime source checks before and after s
   const cache = temporaryDirectory(t);
   assert.deepEqual(guides('NSH 补丁'), ['framework-patches.md']);
   assert.deepEqual(guides('warning: Patch `nsh-extra v0.10.1` was not used in the crate graph.'), [runtime]);
-  for (const query of ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH 回归耗时', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
+  for (const query of ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH 回归耗时', 'NSH 文档提交', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
     assert.ok(search(query).includes('nsh.adapter'), query);
     const cold = harnessJson('discover', '--query', query, '--cache-dir', cache);
     assert.ok(cold.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
@@ -72,6 +72,7 @@ test('runner patch warnings lead to the runtime source checks before and after s
     assert(guide.content.includes('暂存区'));
     assert(guide.content.includes('verification/results.json'));
     assert(guide.content.includes('timingsMs'));
+    assert(guide.content.includes('检索和加载'));
     assert.match(guide.content, /\[\[patch\.unused\]\]/u);
   }
 });
