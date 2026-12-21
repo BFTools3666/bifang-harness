@@ -229,7 +229,7 @@ export function diffFiles(before, after) {
   return changes;
 }
 
-export function checkInstalledSkills(project, layer, plan, roles) {
+export function checkInstalledSkills(project, layer, plan, roles, names) {
   const directory = projectStatePath(project, 'bifang');
   const selection = readJson(ordinaryPath(directory, 'capabilities.json'));
   const active = plan.steps.map(step => step.id);
@@ -240,6 +240,7 @@ export function checkInstalledSkills(project, layer, plan, roles) {
   const rows = fs.readFileSync(ordinaryPath(directory, 'SKILLS.md'), 'utf8').split(/\r?\n/u);
   const files = new Set(layer.files.map(file => file.path));
   for (const step of [...roles.values(), ...plan.steps]) {
+    if (names && !names.has(skillName(step))) continue;
     const entry = 'skills/' + skillName(step) + '/SKILL.md';
     const row = rows.find(line => line.startsWith('| `' + step.id + '` | '));
     const routes = [entry];

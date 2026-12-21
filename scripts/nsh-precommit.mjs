@@ -60,7 +60,7 @@ function knowledgeFile(file) {
 }
 
 // Compare each captured index to its own HEAD, including both sides of a rename.
-function knowledgeOnly({ root, tree, id }, env) {
+function knowledgeOnly({ root, tree, id }, env, changes) {
   if (!tree) return true;
   const diff = git(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--raw', '--no-abbrev',
     '-z', 'HEAD', tree, '--'], env).split('\0');
@@ -68,6 +68,7 @@ function knowledgeOnly({ root, tree, id }, env) {
     const [before, after, oldBlob, newBlob, status] = diff[index].slice(1).split(' ');
     const file = diff[index + 1];
     if (![before, after].every(mode => mode === '100644' || mode === '000000')) return false;
+    changes.push({ id, file, status, oldBlob, newBlob });
     if (knowledgeFile(file)) continue;
     const catalog = id === 'harness';
     if (status !== 'M' || file !== (catalog ? 'scripts/catalog.json' : 'pack.json')) return false;
@@ -75,6 +76,16 @@ function knowledgeOnly({ root, tree, id }, env) {
     if (!isDeepStrictEqual(fields(oldBlob), fields(newBlob))) return false;
   }
   return true;
+}
+
+function knowledgeChanges(sources, env) {
+  const changes = [];
+  return sources.every(source => knowledgeOnly(source, env, changes)) ? changes : undefined;
+}
+
+// The same tree can have different parents. A later commit may narrow the diff, never enlarge it.
+function covers(previous, changes) {
+  return previous && changes && changes.every(change => previous.some(item => isDeepStrictEqual(item, change)));
 }
 
 function triggered(id) {
@@ -139,7 +150,7 @@ function stageOrigin(source, scratch, env) {
   return root;
 }
 
-function regression(sources, state, env, mode) {
+function regression(sources, state, env, mode, changes) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-check-'));
   const output = path.join(scratch, 'report');
   const verification = path.join(output, 'verification');
@@ -153,7 +164,17 @@ function regression(sources, state, env, mode) {
       child['GIT_CONFIG_VALUE_' + i] = url;
     }
     const args = ['test/nsh-remote.mjs', '--output', output];
-    if (mode === 'knowledge') args.push('--knowledge');
+    if (changes) {
+      const input = path.join(scratch, 'changes.json');
+      const records = changes.map(({ id, file, status, oldBlob, newBlob }) => {
+        if (status !== 'M') return { id, file, status };
+        const root = sources.find(source => source.id === id).root;
+        const blob = sha => git(root, ['cat-file', 'blob', sha], env);
+        return { id, file, status, before: blob(oldBlob), after: blob(newBlob) };
+      });
+      fs.writeFileSync(input, JSON.stringify(records));
+      args.push('--knowledge', '--changes', input);
+    }
     execFileSync(process.execPath, args, {
       cwd: path.join(scratch, 'harness'), env: child, stdio: 'inherit',
     });
@@ -161,6 +182,15 @@ function regression(sources, state, env, mode) {
     if (result.passed !== true || result.mode !== mode || result.sources?.length !== sources.length ||
         !sources.every(s => result.sources.some(r => r.id === s.id && r.commit === s.commit))) {
       throw new Error('回归未通过或源码版本与暂存区不符');
+    }
+    if (changes) {
+      const counts = [result.discovery, result.loads];
+      if (!['affected', 'all'].includes(result.scope) || !counts.every(n => Number.isSafeInteger(n) && n >= 0) ||
+          !counts.some(n => n > 0) || !isDeepStrictEqual(result.files, changes.map(c => c.id + '/' + c.file))) {
+        throw new Error('缺少检索与加载验证范围或结果');
+      }
+      const range = result.scope === 'affected' ? '按影响范围' : '完整检索与加载';
+      log(range + '，检索 ' + result.discovery + ' 项，加载 ' + result.loads + ' 项');
     }
   } finally {
     try {
@@ -216,7 +246,8 @@ async function main() {
   const waited = await acquire(lock);
   try {
     const sources = await snapshot(config, env);
-    const mode = sources.every(source => knowledgeOnly(source, env)) ? 'knowledge' : 'full';
+    const changes = knowledgeChanges(sources, env);
+    const mode = changes ? 'knowledge' : 'full';
     const versions = mode === 'full' ? toolVersions() : undefined;
     const name = mode === 'full' ? '从零回归' : '检索和加载验证';
     const key = fingerprint(sources);
@@ -224,7 +255,7 @@ async function main() {
     const previous = fs.existsSync(receipt) && read(receipt);
     // A full run also verifies the guides. A knowledge-only result can never authorize a build change.
     const reusable = mode === 'full' ? previous.mode === 'full' && isDeepStrictEqual(previous.versions, versions)
-      : ['knowledge', 'full'].includes(previous.mode);
+      : previous.mode === 'full' || (previous.mode === 'knowledge' && covers(previous.changes, changes));
     if (previous.key === key && reusable) {
       if (previous.passed === true && fs.existsSync(report) && digest(fs.readFileSync(report)) === previous.reportSha256) {
         return log('复用已通过的' + (previous.mode === 'full' ? '从零回归' : name) + ' ' + label);
@@ -233,17 +264,17 @@ async function main() {
     }
     const save = passed => {
       const reportSha256 = passed ? digest(fs.readFileSync(report)) : undefined;
-      fs.writeFileSync(receipt + '.tmp', JSON.stringify({ key, mode, versions, passed, reportSha256, sources, time: new Date().toISOString() }, null, 2) + '\n');
+      fs.writeFileSync(receipt + '.tmp', JSON.stringify({ key, mode, changes, versions, passed, reportSha256, sources, time: new Date().toISOString() }, null, 2) + '\n');
       fs.renameSync(receipt + '.tmp', receipt);
     };
     save(false);
     fs.rmSync(path.join(state, 'verification'), { recursive: true, force: true });
     const start = performance.now();
     log('开始本地' + name + ' ' + label);
-    regression(sources, state, env, mode);
+    regression(sources, state, env, mode, changes);
     const current = await snapshot(config, env);
     if (fingerprint(current) !== key || (mode === 'full' ? !isDeepStrictEqual(versions, toolVersions())
-      : !current.every(source => knowledgeOnly(source, env)))) throw new Error('回归期间源码或工具已变化，请重新提交');
+      : !covers(changes, knowledgeChanges(current, env)))) throw new Error('回归期间源码或工具已变化，请重新提交');
     save(true);
     log(name + '通过 ' + label + '，耗时 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');
   } finally {

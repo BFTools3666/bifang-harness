@@ -46,6 +46,12 @@ export function validateTaskGuides(catalog) {
   for (const capability of catalog.capabilities.values()) readIndex(path.dirname(capability.skill), capability);
 }
 
+export function matchedTerms(entry, query, topics = taskTopics(query)) {
+  const matched = entry.triggers.filter(trigger => matchesTrigger(query, trigger));
+  for (const topic of entry.topics ?? []) if (topics.has(normalize(topic))) matched.push(topic);
+  return matched;
+}
+
 /** 任务检索只读取同一项目已选择能力包的知识。读取参考不会激活能力。 */
 export function loadTaskGuides(catalog, plan, task, project, installed) {
   const query = normalize(task);
@@ -64,8 +70,7 @@ export function loadTaskGuides(catalog, plan, task, project, installed) {
     const directory = files.has(relative + '/' + index)
       ? projectStatePath(project, 'bifang/' + relative) : source;
     for (const entry of readIndex(directory, capability)) {
-      const matched = entry.triggers.filter(trigger => matchesTrigger(query, trigger));
-      for (const topic of entry.topics ?? []) if (topics.has(normalize(topic))) matched.push(topic);
+      const matched = matchedTerms(entry, query, topics);
       if (!matched.length) continue;
       const file = ordinaryPath(directory, entry.file);
       guides.push({ capability: capability.id, file, matched, content: fs.readFileSync(file, 'utf8') });

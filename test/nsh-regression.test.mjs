@@ -9,8 +9,10 @@ import { createLogoFixture } from './logo-fixture.mjs';
 import { packRoot, temporaryDirectory } from './workspace.mjs';
 import { commands, json, record, waitForProject } from './nsh/commands.mjs';
 
-const { values } = parseArgs({ options: { remote: { type: 'boolean' }, full: { type: 'boolean' }, knowledge: { type: 'boolean' } } });
+const { values } = parseArgs({ options: { remote: { type: 'boolean' }, full: { type: 'boolean' }, knowledge: { type: 'boolean' },
+  changes: { type: 'string' } } });
 const { remote, knowledge } = values;
+if (values.changes && !knowledge) throw new Error('--changes requires --knowledge');
 if (knowledge && (!remote || values.full)) throw new Error('--knowledge requires --remote without --full');
 const full = !knowledge && (remote || values.full);
 const mode = knowledge ? 'knowledge' : full ? 'full' : 'blank';
@@ -31,7 +33,7 @@ test(knowledge ? 'NSH discovery and role loading on the installed skill layer'
   if (remote) report.sources = snapshot.synchronize(evidence, mode);
   if (knowledge) {
     timingsMs.setup = Math.round(performance.now() - start);
-    await snapshot.verifyKnowledge(report, scratch, evidence);
+    await snapshot.verifyKnowledge(report, scratch, evidence, values.changes && json(values.changes));
     snapshot.verifySources(report);
     timingsMs.total = Math.round(performance.now() - start);
     report.passed = true;

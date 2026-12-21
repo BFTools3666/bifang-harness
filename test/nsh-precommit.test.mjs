@@ -22,6 +22,10 @@ const config = JSON.parse(fs.readFileSync('scripts/catalog.json'));
 const sources = [];
 const mode = process.argv.includes('--knowledge') ? 'knowledge' : 'full';
 const text = { mode };
+if (mode === 'knowledge') {
+  assert(process.argv.includes('--changes'));
+  text.changes = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--changes') + 1]));
+}
 for (const [id, { url }] of Object.entries({ harness: config.harnessRepository, ...config.externalPacks })) {
   execFileSync('git', ['clone', '-q', '--depth=1', url + (id === 'harness' ? '.git' : ''), id]);
   sources.push({ id, commit: execFileSync('git', ['-C', id, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });
@@ -34,7 +38,9 @@ if (text.nsh === 'mismatch') sources[0].commit = 'old';
 if (text.nsh === 'pause') await new Promise(resolve => setTimeout(resolve, 1000));
 const output = path.join(process.argv[3], 'verification');
 fs.mkdirSync(output, { recursive: true });
-fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, sources, mode }));
+const files = text.changes?.map(c => c.id + '/' + c.file);
+if (files?.includes('nsh/docs/incomplete.md')) files.pop();
+fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, sources, mode, scope: 'affected', files, discovery: 1, loads: 1 }));
 `;
 
 async function fixture(t) {
@@ -185,7 +191,25 @@ test('documentation, Skill and keyword edits share one knowledge check without n
   await commit(nsh);
   await commit(rust);
   assert.deepEqual(calls().map(c => c.mode), ['knowledge']);
+  assert.deepEqual(calls()[0].changes.map(c => c.id).sort(), ['harness', 'nsh', 'nsh', 'nsh', 'rust']);
+  assert.match(calls()[0].changes.find(c => c.id === 'rust').before, /old/u);
   assert.equal(nativeTools(), false);
+});
+
+test('the same staged tree needs fresh checks for a different documentation delta', async t => {
+  const { nsh, stage, git, commit, calls } = await fixture(t);
+  stage(nsh, 'README.md', 'old');
+  await commit(nsh);
+  stage(nsh, 'README.md', 'new');
+  fs.writeFileSync(path.join(nsh, 'README.md'), 'unstaged');
+  await commit(nsh);
+  const tree = git(nsh, 'write-tree');
+  git(nsh, 'update-ref', 'HEAD', git(nsh, 'rev-parse', 'HEAD~2'));
+  assert.equal(git(nsh, 'write-tree'), tree);
+  await commit(nsh);
+  assert.equal(calls().length, 3);
+  assert.deepEqual(calls()[1].changes, [{ id: 'nsh', file: 'README.md', status: 'M', before: 'old', after: 'new' }]);
+  assert.equal(calls()[2].changes[0].status, 'A');
 });
 
 test('a knowledge receipt cannot authorize the same tree when its base lacks a script', async t => {
@@ -238,6 +262,9 @@ test('templates, renames, configuration, dependencies and mixed index edits must
 test('knowledge failure blocks a staged change and commit --only ignores other staged code', async t => {
   const { nsh, stage, git, commit, calls, nativeTools } = await fixture(t);
   const head = git(nsh, 'rev-parse', 'HEAD');
+  stage(nsh, 'docs/incomplete.md', 'NSH');
+  await assert.rejects(commit(nsh), /缺少检索与加载验证范围/u);
+  git(nsh, 'rm', 'docs/incomplete.md', '--cached');
   stage(nsh, 'docs/fail.md', 'NSH');
   fs.unlinkSync(path.join(nsh, 'docs/fail.md'));
   await assert.rejects(commit(nsh), /提交已拦截/u);
@@ -250,5 +277,5 @@ test('knowledge failure blocks a staged change and commit --only ignores other s
   assert.equal(git(nsh, 'diff', '--cached', '--name-only'), 'test/nsh.txt');
   assert.equal(nativeTools(), false);
   await commit(nsh);
-  assert.deepEqual(calls().map(c => c.mode), ['knowledge', 'knowledge', 'full']);
+  assert.deepEqual(calls().map(c => c.mode), ['knowledge', 'knowledge', 'knowledge', 'full']);
 });

@@ -4,82 +4,62 @@ import path from 'node:path';
 import { sha256 } from '../../scripts/lifecycle-io.mjs';
 import { queryKnowledge } from '../../scripts/harness.mjs';
 import { read } from './commands.mjs';
+import { appTopics, combined, guideCases, runtime, update } from './impact.mjs';
 
-const ui = [
-  'NSHM 空模块', 'NSHM空模块接入', 'NSHM空模块接入时未使用依赖的警告', 'cargo::unused_dependencies',
-  'cargo::unused_workspace_dependencies', 'unused dependency', 'unused workspace dependency',
-  'nsh:update', 'nsh:remove', 'nsh update', 'nsh remove', 'NSHM更新', 'NSHM 移除', 'NSHM 依赖同步',
-  'NSHM 依赖清理', 'NSHM 更新与移除', 'NSHM更新、移除时的Cargo工作区依赖同步', 'nsh:add', 'nsh add',
-  'NSHM 接入', 'NSHM Cargo 工作区依赖登记', 'TSX', 'NSHM', 'TSX NSHM', 'TSX开发', 'NSHM开发',
-  'TSX 开发', 'NSHM 开发', '原生模块', '请求编排', '事件订阅',
-];
-const framework = ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH 回归耗时', 'NSH 文档提交', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io',
-  'NSH 升级', 'NSH升级', 'NSH 框架升级', '升级 NSH'];
-const updates = ['升级', '应用升级', '升级逻辑', '强更'];
-const combined = ['TSX、NSHM 和升级逻辑', '验证升级、NSHM以及TSX的开发标准', 'TSX NSHM 升级逻辑',
-  '从零创建一个NSH测试项目，验证升级、NSHM以及TSX的开发标准能否被正确检索、加载和执行'];
-const ref = 'skills/desktop-add-nsh-adapter/references/';
-const dev = ref + 'tsx-and-nshm.md';
-const update = 'skills/bifang-nsh-app-update/SKILL.md';
-const ota = 'skills/bifang-nsh-app-update/references/ota-packaging-and-keys.md';
-const qa = 'skills/bifang-qa/references/app-update-check.md';
-const runtime = ref + 'runtime-and-capabilities.md';
-const matrix = [
-  ...ui.map(q => ['developer', q, [dev]]),
-  ...updates.map(q => ['developer', q, [update, qa]]),
-  ...framework.map(q => ['developer', q, [runtime]]),
-  ...combined.map(q => ['developer', q, [dev, update, qa]]),
-  ['developer', '宿主能力', [update]],
-  ['developer', '应用更新', [update, ota, qa]],
-  ['developer', '热更新', [update]],
-  ['developer', 'OTA', [update, ota, qa]],
-  ['developer', 'TSX NSHM 升级逻辑 OTA', [dev, update, ota, qa]],
-  ['developer', '验证升级', [update, qa]],
-  ['developer', '升级NSHM', [dev]],
-  ['developer', '共享订阅与请求乱序', [ref + 'async-consistency.md', 'skills/bifang-rust-best-practices/references/async-cancellation.md']],
-  ['project-manager', '首发整包', [update, qa]],
-  ['project-manager', 'TSX 与 NSHM', [dev]],
-  ['tester', '强更', [update, qa]],
-  ['tester', '升级逻辑', [update, qa]],
-  ['tester', 'NSHM TSX OTA', [dev, update, ota, qa]],
-  ['operations', 'OTA 打包', [update, ota, qa]],
-  ...['开发新功能', '无关问题', '升级依赖', '升级 Harness'].map(q => ['developer', q, []]),
-];
-
-async function discover(empty, scoped) {
+async function discover(empty, scoped, cases) {
   const active = process.env.BIFANG_PACKS_CACHE;
-  const ids = async (cache, query, ...args) => (await queryKnowledge('discover', '--query', query, ...args, '--cache-dir', cache))
-    .matches.map(item => item.id);
-  const appTopics = [...updates, '应用更新', 'OTA', '宿主能力'];
-  const queries = [...ui, ...framework, ...appTopics, ...combined, 'ｎｓｈｍ开发', 'TSX / NSHM'];
+  async function ids(cache, query, ...args) {
+    const { matches } = await queryKnowledge('discover', '--query', query, ...args, '--cache-dir', cache);
+    if (!args.length) {
+      for (const word of cases.keywords.filter(k => k.query === query && k.cold === (cache === empty))) {
+        const hit = matches.find(item => item.id === word.capability);
+        assert.equal(hit?.keywords.includes(query) ?? false, word.present, word.capability + ' / ' + query);
+      }
+    }
+    if (cache === empty && cases.queries.includes(query)) {
+      assert(matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
+    }
+    return matches.map(item => item.id);
+  }
+  const { queries, exclusions } = cases;
   const discovery = [];
   for (const query of queries) {
     const cold = await ids(empty, query);
     const warm = await ids(active, query);
     const selected = await ids(active, query, '--pack', 'nsh');
-    assert(cold.includes('nsh.adapter'), query);
     assert.deepEqual(warm.filter(x => x.startsWith('nsh.')), selected, query);
     if (combined.includes(query)) assert.deepEqual(warm.toSorted(), ['nsh.adapter', 'nsh.app-update'], query);
     else assert.equal(selected[0], appTopics.includes(query) ? 'nsh.app-update' : 'nsh.adapter', query);
     assert.deepEqual(await ids(scoped, query, '--pack', 'nsh'), selected, query);
     discovery.push({ query, cold, warm, selected });
   }
-  for (const query of ['TSX9开发', 'NSHM Axum', 'TSX、NSHM，未知词']) {
+  // Check a new or retired keyword even when it has no prior regression query.
+  for (const query of new Set(cases.keywords.map(k => k.query))) {
+    if (queries.includes(query) || exclusions.includes(query)) continue;
+    const cold = await ids(empty, query);
+    const warm = await ids(active, query);
+    const selected = warm.filter(id => id.startsWith('nsh.') || id.startsWith('rust.'));
+    const synced = await ids(scoped, query);
+    assert.deepEqual(synced.filter(id => id.startsWith('nsh.') || id.startsWith('rust.')), selected, query);
+    discovery.push({ query, cold, warm, selected });
+  }
+  for (const query of exclusions) {
     for (const cache of [empty, active]) assert.deepEqual(await ids(cache, query), [], query);
   }
-  assert.deepEqual(await ids(active, combined.at(-1), '--phase', 'verify'), []);
-  assert.deepEqual(await ids(active, 'NSHM开发', '--pack', 'tauri'), []);
+  if (cases.phase) assert.deepEqual(await ids(active, combined.at(-1), '--phase', 'verify'), []);
+  if (cases.pack) assert.deepEqual(await ids(active, 'NSHM开发', '--pack', 'tauri'), []);
   assert(!fs.existsSync(empty));
   return discovery;
 }
 
-export async function verifyGuides({ app, target }, empty, restored, scoped) {
+export async function verifyGuides({ app, target }, empty, restored, scoped, cases = guideCases()) {
   const layer = path.join(app, '.harness/bifang');
-  const discovery = await discover(empty, scoped);
+  const discovery = await discover(empty, scoped, cases);
   const links = new Set();
-  async function load(cache, role, query) {
+  async function load(cache, role, query, checkUpdate) {
     const result = await queryKnowledge('load', ...target, '--role', role, '--task', query, '--cache-dir', cache);
-    if (role === 'developer') {
+    assert.equal(result.role.id, role);
+    if (role === 'developer' && checkUpdate) {
       const body = result.steps.find(s => s.id === 'nsh.app-update')?.content ?? '';
       assert(body.includes('checkForPackage') && body.includes('checkForUpdate'), query);
     }
@@ -89,6 +69,7 @@ export async function verifyGuides({ app, target }, empty, restored, scoped) {
       const file = path.relative(layer, g.file).split(path.sep).join('/');
       if (file === runtime) {
         for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs', 'knowledge', 'full', '检索和加载',
+          'affected', 'fallback', '受影响的检索词',
           'npm run nsh:check -- -v', 'cargo metadata --locked', '[[patch.unused]]']) {
           assert(g.content.includes(term), term);
         }
@@ -102,11 +83,20 @@ export async function verifyGuides({ app, target }, empty, restored, scoped) {
     });
   }
   const loads = [];
-  for (const [role, query, expected] of matrix) {
-    const guides = await load(process.env.BIFANG_PACKS_CACHE, role, query);
-    assert.deepEqual(guides.map(g => g.file).sort(), expected.toSorted(), role + ' / ' + query);
-    for (const cache of [restored, scoped]) assert.deepEqual(await load(cache, role, query), guides, query);
+  async function verify(role, query, checkUpdate) {
+    const guides = await load(process.env.BIFANG_PACKS_CACHE, role, query, checkUpdate);
+    for (const cache of [restored, scoped]) assert.deepEqual(await load(cache, role, query, checkUpdate), guides, query);
     loads.push({ role, query, guides });
+    return guides;
+  }
+  for (const [role, query, expected] of cases.matrix) {
+    const guides = await verify(role, query, cases.scope === 'all' || expected.includes(update));
+    assert.deepEqual(guides.map(g => g.file).sort(), expected.toSorted(), role + ' / ' + query);
+  }
+  for (const { role, query, file, expected } of cases.probes) {
+    const pair = loads.find(row => row.role === role && row.query === query);
+    const guides = pair?.guides ?? await verify(role, query, file === update);
+    assert.deepEqual(guides.find(g => g.file === file)?.matched ?? [], expected, role + ' / ' + query);
   }
   return { discovery, loads, verifiedRelativeLinkTargets: [...links] };
 }

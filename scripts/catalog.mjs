@@ -533,7 +533,7 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
     packSources: packSources?.filter(source => loadedPacks.has(source.id)), repository: ownRepository };
 }
 
-function skillMetadata(capability, content) {
+export function skillMetadata(capability, content) {
   const header = /^---\r?\n([\s\S]+?)\r?\n---(?:\r?\n|$)/u.exec(content)?.[1];
   const name = header?.match(/^name:\s*([a-z0-9-]+)\s*$/mu)?.[1];
   const value = header?.match(/^description:[ \t]*(.*(?:\r?\n[ \t]+[^\r\n]*)*)/mu)?.[1].trim();
