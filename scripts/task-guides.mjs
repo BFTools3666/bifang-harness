@@ -54,12 +54,14 @@ export function matchedTerms(entry, query, topics = taskTopics(query)) {
 
 /** 任务检索只读取同一项目已选择能力包的知识。读取参考不会激活能力。 */
 export function loadTaskGuides(catalog, plan, task, project, installed) {
-  const query = normalize(task);
-  const topics = taskTopics(query);
+  return prepareTaskGuides(catalog, plan, project, installed)(task);
+}
+
+export function prepareTaskGuides(catalog, plan, project, installed) {
   const packs = new Set(plan.steps.map(step => step.pack));
   const active = new Set(plan.steps.map(step => step.id));
   const files = new Set(installed?.files.map(record => record.path));
-  const guides = [];
+  const indexes = [];
   for (const capability of catalog.capabilities.values()) {
     if (!packs.has(capability.pack)) continue;
     // 普通检索允许查阅同包可选知识。聚焦时仅保留本次依赖和角色，图形页面始终要求实际启用基座。
@@ -69,12 +71,20 @@ export function loadTaskGuides(catalog, plan, task, project, installed) {
     const relative = 'skills/' + path.basename(source);
     const directory = files.has(relative + '/' + index)
       ? projectStatePath(project, 'bifang/' + relative) : source;
-    for (const entry of readIndex(directory, capability)) {
-      const matched = matchedTerms(entry, query, topics);
-      if (!matched.length) continue;
-      const file = ordinaryPath(directory, entry.file);
-      guides.push({ capability: capability.id, file, matched, content: fs.readFileSync(file, 'utf8') });
-    }
+    indexes.push({ capability: capability.id, directory, entries: readIndex(directory, capability) });
   }
-  return guides;
+  return task => {
+    const query = normalize(task);
+    const topics = taskTopics(query);
+    const guides = [];
+    for (const { capability, directory, entries } of indexes) {
+      for (const entry of entries) {
+        const matched = matchedTerms(entry, query, topics);
+        if (!matched.length) continue;
+        const file = ordinaryPath(directory, entry.file);
+        guides.push({ capability, file, matched, content: fs.readFileSync(file, 'utf8') });
+      }
+    }
+    return guides;
+  };
 }

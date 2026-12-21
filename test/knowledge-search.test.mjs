@@ -5,7 +5,9 @@ import test from 'node:test';
 import { discoverSkills } from '../scripts/catalog.mjs';
 import { planSelection } from '../scripts/selection.mjs';
 import { loadTaskGuides, validateTaskGuides } from '../scripts/task-guides.mjs';
-import { queryKnowledge } from '../scripts/harness.mjs';
+import { queryKnowledge, withKnowledgeBatch } from '../scripts/harness.mjs';
+import { writeTree } from '../scripts/lifecycle-io.mjs';
+import { buildLayer, layerPath } from '../scripts/managed-layer.mjs';
 import { engineArgs, harnessJson, temporaryDirectory, testCatalog } from './workspace.mjs';
 
 const catalog = testCatalog();
@@ -28,6 +30,31 @@ test('repeated knowledge queries agree with independent CLI calls across catalog
     ['discover', '--query', 'NSHM', '--cache-dir', cache],
   ]) assert.deepEqual(await queryKnowledge(...engineArgs(args)), harnessJson(...args));
   await assert.rejects(queryKnowledge('create'), /discover 和 load/u);
+});
+
+test('a fixed knowledge batch isolates filters and roles, reads each term and rejects changes to the installed layer', async t => {
+  const app = temporaryDirectory(t);
+  const directory = path.join(app, layerPath);
+  writeTree(directory, buildLayer(plan, catalog, path.resolve(import.meta.dirname, '..')).files);
+  const load = (role, task) => ['load', '--root', app, '--role', role, '--task', task];
+  const probes = [
+    ['discover', '--query', 'TSX'],
+    ['discover', '--query', 'NSHM'],
+    ['discover', '--query', 'NSHM', '--pack', 'tauri'],
+    load('developer', 'TSX'), load('developer', 'OTA'), load('tester', 'OTA'), load('developer', 'TSX'),
+  ];
+  await withKnowledgeBatch(app, async query => {
+    for (const args of probes) {
+      const result = await query(...engineArgs(args));
+      assert.deepEqual(JSON.parse(JSON.stringify(result)), await queryKnowledge(...engineArgs(args)), args.join(' '));
+    }
+    await assert.rejects(query(...engineArgs(load('developer', ' '))), /非空任务/u);
+    await assert.rejects(query('create'), /discover 和 load/u);
+  });
+  await assert.rejects(withKnowledgeBatch(app, async query => {
+    await query(...engineArgs(load('developer', 'TSX')));
+    fs.appendFileSync(path.join(directory, 'SKILLS.md'), 'changed');
+  }), /受管层存在本地修改/u);
 });
 
 test('guide topics must be distinct from phrase triggers and follow the same text rules', t => {

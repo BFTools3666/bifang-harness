@@ -365,7 +365,7 @@ function activateKnowledgeView(cache, sources) {
 
 // The source hook holds its cross-repository lock throughout this private, single-generation cache.
 // The normal sync/restore caches and cold regression continue to use immutable snapshot directories.
-export async function prepareKnowledgePacks(cache, registry, pins) {
+export async function prepareKnowledgePacks(cache, registry, pins, local = {}) {
   const sources = checkedSources(registry, pins, true);
   const root = ordinaryPath(path.dirname(cache), path.basename(cache));
   if (path.basename(root) !== 'packs' || path.basename(path.dirname(root)) !== 'knowledge-cache') {
@@ -378,8 +378,15 @@ export async function prepareKnowledgePacks(cache, registry, pins) {
   const results = await Promise.allSettled(sources.map(async source => {
     if (await cleanKnowledgeCheckout(directory, source)) reused.push(source.id);
     else {
-      fs.rmSync(ordinaryPath(directory, packDir(source.id)), { force: true, recursive: true });
-      await fetchPack(directory, source);
+      const target = ordinaryPath(directory, packDir(source.id));
+      fs.rmSync(target, { force: true, recursive: true });
+      if (Object.hasOwn(local, source.id)) {
+        // Only the private hook cache can borrow objects from a matched local checkout.
+        const hooks = path.join(target, '.git', 'disabled-hooks');
+        await runGit('git', [...cacheGitConfig, '-c', 'core.hooksPath=' + hooks, 'clone', '--quiet', '--no-tags',
+          '--template=', '--shared', '--revision=' + source.commit, '--', local[source.id], target], gitOptions);
+        if (!await cleanKnowledgeCheckout(directory, source)) throw new Error('本地能力包检出不一致：' + source.id);
+      } else await fetchPack(directory, source);
       refreshed.push(source.id);
     }
     verifiedKnowledge.add(checkoutKey(directory, source));

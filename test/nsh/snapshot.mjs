@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { queryKnowledge } from '../../scripts/harness.mjs';
+import { withKnowledgeBatch } from '../../scripts/harness.mjs';
 import { readHarnessRepository, readPackRegistry } from '../../scripts/catalog.mjs';
 import { writeTree } from '../../scripts/lifecycle-io.mjs';
 import { buildLayer, checkInstalledSkills, layerPath, readLayer } from '../../scripts/managed-layer.mjs';
@@ -13,6 +13,8 @@ import { harnessJson, packRoot, runHarness, testCatalog } from '../workspace.mjs
 import { record } from './commands.mjs';
 import { guideCases } from './impact.mjs';
 import { verifyGuides } from './guides.mjs';
+
+const harnessRoot = path.resolve(import.meta.dirname, '../..');
 
 export function network(operation) {
   for (let retry = 0; ; retry++) {
@@ -95,13 +97,13 @@ export function suites(evidence) {
 }
 
 // The hook pins all source heads before and after the check. Do not resolve them a second time here.
-export async function prepareKnowledge(report, { sources, origins }) {
-  assert.equal(path.basename(process.cwd()), 'harness');
-  assert.equal(packCache(), path.resolve('..', 'packs'));
+export async function prepareKnowledge(report, { sources, origins, local }) {
+  assert.equal(path.basename(harnessRoot), 'harness');
+  assert.equal(packCache(), path.resolve(harnessRoot, '../packs'));
   const harness = sources.find(s => s.id === 'harness');
-  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], gitOptions).trim(), harness.commit);
+  assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { ...gitOptions, cwd: harnessRoot }).trim(), harness.commit);
   const pins = sources.filter(s => s !== harness);
-  const { catalog, ...packs } = await prepareKnowledgePacks(packCache(), readPackRegistry(), pins);
+  const { catalog, ...packs } = await prepareKnowledgePacks(packCache(), readPackRegistry(), pins, local);
   report.sources = [harness, ...catalog.packSources];
   report.cache = { origins, packs };
   return catalog;
@@ -125,15 +127,19 @@ export async function verifyKnowledge(report, scratch, evidence, changes, catalo
   validateTaskGuides({ capabilities });
   const plan = planSelection(catalog, ['nsh.desktop']);
   const app = path.join(scratch, 'knowledge');
-  const { files } = buildLayer(plan, catalog, process.cwd());
+  const { files } = buildLayer(plan, catalog, harnessRoot);
   writeTree(path.join(app, layerPath), files);
-  const inventory = readLayer(app);
-  checkInstalledSkills(app, inventory, plan, catalog.roles, affected ? names : undefined);
-  await verifySnapshot({ root: app, app, report }, inventory, scratch, evidence, cases);
-  if (report.cache) await verifyKnowledgePacks(packCache(), catalog.packSources);
+  const verify = (lookup, inventory) => {
+    checkInstalledSkills(app, inventory, plan, catalog.roles, affected ? names : undefined);
+    return verifySnapshot({ root: app, app, report, lookup }, inventory, scratch, evidence, cases);
+  };
+  if (report.cache) {
+    await withKnowledgeBatch(app, verify);
+    await verifyKnowledgePacks(packCache(), catalog.packSources);
+  } else await verify(undefined, readLayer(app));
 }
 
-export async function verifySnapshot({ id, root, app, report }, inventory, scratch, evidence, cases = guideCases()) {
+export async function verifySnapshot({ id, root, app, report, lookup }, inventory, scratch, evidence, cases = guideCases()) {
   const begin = performance.now();
   const target = id ? ['--root', root, '--project', id] : ['--root', root];
   const pinned = inventory.packSources;
@@ -144,7 +150,7 @@ export async function verifySnapshot({ id, root, app, report }, inventory, scrat
   const sample = cases.scope === 'all' ? ['developer', 'TSX NSHM'] : cases.matrix[0] ?? (probe && [probe.role, probe.query]);
   if (sample) {
     const args = ['load', ...target, '--role', sample[0], '--task', sample[1], '--cache-dir', empty];
-    if (report.cache) await assert.rejects(queryKnowledge(...args), /packs restore/u);
+    if (lookup) await assert.rejects(lookup(...args), /packs restore/u);
     else {
       const missing = runHarness(args);
       assert.notEqual(missing.status, 0);
@@ -163,7 +169,7 @@ export async function verifySnapshot({ id, root, app, report }, inventory, scrat
     }
     scoped = sync.cache;
   }
-  const guides = await verifyGuides({ app, target }, path.join(scratch, 'cold'), restored, scoped, cases);
+  const guides = await verifyGuides({ app, target, lookup }, path.join(scratch, 'cold'), restored, scoped, cases);
   record(evidence, 'guides', guides);
   report.discovery = guides.discovery.length;
   report.loads = guides.loads.length;

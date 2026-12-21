@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectFrameworkPatches } from './package-build.mjs';
 import { scanSourcePolicy } from './script-policy.mjs';
-import { discoverSkills, readCatalog, readJson, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
+import { prepareDiscovery, readCatalog, readJson, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { orderCapabilities, planSelection, qaVerifyId, readSelection } from './selection.mjs';
 import { packOf, projectDefaults } from './pack-dependencies.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
@@ -29,7 +29,7 @@ import { writeWorkspaceRecord } from './workspace-records.mjs';
 import { inspectWorkspaceBackend, syncWorkspaceBackend } from './workspace-backend.mjs';
 import { renderSelfUpdateReport, runSelfUpdate } from './self-update.mjs';
 import { loadQaComponent } from './qa-capability.mjs';
-import { loadTaskGuides, validateTaskGuides } from './task-guides.mjs';
+import { prepareTaskGuides, validateTaskGuides } from './task-guides.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const string = { type: 'string' };
@@ -195,7 +195,8 @@ function managedSelectionRoot(file) {
   return projectFromStateDirectory(path.dirname(managed));
 }
 
-function installedLayer(command, values) {
+function installedLayer(command, values, batch) {
+  if (batch && values.root === batch.root) return batch.layer;
   if (['create', 'add'].includes(command)) return undefined;
   if (values.root !== undefined) return readLayer(projectRoot(values.root));
   const project = managedSelectionRoot(values.selection);
@@ -309,7 +310,7 @@ function developmentGitRoot(values) {
   return resolveWorkspaceProjects(directory, values.project, workspace.manifest)[0].root;
 }
 
-async function run([command, ...args]) {
+async function run([command, ...args], batch) {
   if (!command || command === '--help') return help;
   if (command === 'packs') return packsCommand(args);
   if (!Object.hasOwn(commands, command)) throw new Error(`未知命令 ${command}\n${help}`);
@@ -465,7 +466,7 @@ async function run([command, ...args]) {
       return runMonorepoOperation(command, workspace.root, [{ ...workspace.member, root: directory }], values);
     }
   }
-  return runSingle(command, values, stage);
+  return runSingle(command, values, stage, undefined, batch);
 }
 
 function isMonorepoOperation(command, values) {
@@ -503,7 +504,13 @@ async function runMonorepoOperation(command, workspace, targets, values) {
   return json(await verificationWorkspaceSnapshot(input));
 }
 
-async function runSingle(command, values, stage, backend) {
+async function runSingle(command, values, stage, backend, batch) {
+  // A batch is scoped to one checked layer. Keep every cache, filter and role independent.
+  if (batch && command === 'load' && (values.root !== batch.root || !values.task?.trim())) {
+    throw new Error('批量加载需要同一个项目根和非空任务');
+  }
+  const key = batch && json([command, { ...values, query: undefined, task: undefined }]);
+  if (batch?.queries.has(key)) return batch.queries.get(key)(values.query ?? values.task);
   const members = values['workspace-members'];
   if (command === 'create' && values['empty-workspace']) {
     const catalog = values.apply ? commandCatalog(command, values, { stage, packs: ['git'] }) : undefined;
@@ -541,7 +548,7 @@ async function runSingle(command, values, stage, backend) {
   }
   const creationFormRoot = command === 'form' && ['create', 'add'].includes(stage) && values.root !== undefined
     ? projectRoot(expandCreationPath(values.root), stage === 'create') : undefined;
-  const installed = creationFormRoot === undefined ? installedLayer(command, values)
+  const installed = creationFormRoot === undefined ? installedLayer(command, values, batch)
     : stage === 'create' ? readLayer(creationFormRoot) : undefined;
   if (command === 'load' && values.task !== undefined && installed && values.root !== undefined &&
       (values.select !== undefined || values.selection !== undefined)) {
@@ -572,7 +579,10 @@ async function runSingle(command, values, stage, backend) {
         throw error;
       }
     }
-    return json({ matches: discoverSkills(catalog, { ...values, includeUnsynced }) });
+    const search = prepareDiscovery(catalog, { ...values, includeUnsynced });
+    const lookup = query => ({ matches: search(query) });
+    if (batch) batch.queries.set(key, lookup);
+    return batch ? lookup(values.query) : json(lookup(values.query));
   }
   const catalog = commandCatalog(command, values, { installed, chosen, stage });
   if (command === 'map') {
@@ -675,7 +685,13 @@ async function runSingle(command, values, stage, backend) {
     if (values.task !== undefined) {
       if (!values.task.trim() || !plan.steps.length) throw new Error('--task 需要业务描述及已选项目能力，可描述工程或设计问题');
       const project = values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root);
-      plan.taskGuides = loadTaskGuides(catalog, plan, values.task, project, installed);
+      const guides = prepareTaskGuides(catalog, plan, project, installed);
+      if (batch) {
+        const lookup = task => ({ ...plan, taskGuides: guides(task) });
+        batch.queries.set(key, lookup);
+        return lookup(values.task);
+      }
+      plan.taskGuides = guides(values.task);
     }
   }
   return json(plan);
@@ -685,6 +701,18 @@ async function runSingle(command, values, stage, backend) {
 export async function queryKnowledge(command, ...args) {
   if (command !== 'discover' && command !== 'load') throw new Error('批量检索仅支持 discover 和 load');
   return JSON.parse(await run([command, ...args]));
+}
+
+export async function withKnowledgeBatch(root, verify) {
+  const layer = readLayer(root);
+  if (!layer) throw new Error('该项目缺少受管选择');
+  const batch = { root, layer, queries: new Map() };
+  const result = await verify(async (command, ...args) => {
+    if (command !== 'discover' && command !== 'load') throw new Error('批量检索仅支持 discover 和 load');
+    return run([command, ...args], batch);
+  }, layer);
+  if (readLayer(root)?.sha256 !== layer.sha256) throw new Error('批量检索期间受管层发生变化');
+  return result;
 }
 
 if (import.meta.main) {

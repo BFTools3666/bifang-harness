@@ -1,12 +1,14 @@
 // Copied into the three source repositories by the Git Skill. Keep this file self-contained.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
 
 const run = promisify(execFile);
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -66,35 +68,50 @@ function knowledgeFile(file) {
   return /^(?:[^/]+\.md|docs\/.+\.md|\.agents\/skills\/[^/]+\/(?:SKILL\.md|references\/(?:[^/]+\.md|task-guides\.json)))$/u.test(file);
 }
 
-// Git objects are immutable; do not read the same manifest again for the runner and final check.
+// Only cache immutable objects for this invocation. --batch frames blobs by byte length, not by line.
 const blobs = new Map();
-function blob(root, sha, env) {
-  if (!blobs.has(sha)) blobs.set(sha, git(root, ['cat-file', 'blob', sha], env));
-  return blobs.get(sha);
+function readBlobs(root, ids, env) {
+  const missing = [...new Set(ids)].filter(id => !blobs.has(id));
+  if (!missing.length) return;
+  const bytes = execFileSync('git', ['cat-file', '--batch'], {
+    cwd: root, env, input: missing.join('\n') + '\n', maxBuffer: 64 * 1024 * 1024,
+  });
+  let offset = 0;
+  for (const id of missing) {
+    const start = bytes.indexOf(10, offset) + 1;
+    const [oid, type, size] = bytes.toString('ascii', offset, start - 1).split(' ');
+    const end = start + Number(size);
+    if (!start || oid !== id || type !== 'blob' || bytes[end] !== 10) throw new Error('无法读取暂存内容 ' + id);
+    blobs.set(id, bytes.toString('utf8', start, end));
+    offset = end + 1;
+  }
 }
 
 // Compare each captured index to its own HEAD, including both sides of a rename.
-function knowledgeOnly({ root, tree, id }, env, changes) {
-  if (!tree) return true;
-  const diff = git(root, ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--raw', '--no-abbrev',
-    '-z', 'HEAD', tree, '--'], env).split('\0');
-  for (let index = 0; index < diff.length - 1; index += 2) {
-    const [before, after, oldBlob, newBlob, status] = diff[index].slice(1).split(' ');
-    const file = diff[index + 1];
-    if (![before, after].every(mode => mode === '100644' || mode === '000000')) return false;
-    changes.push({ id, file, status, oldBlob, newBlob });
-    if (knowledgeFile(file)) continue;
+async function knowledgeChanges(sources, env) {
+  const groups = await Promise.all(sources.filter(source => source.tree).map(async ({ root, tree, id }) => {
+    const { stdout } = await run('git', ['diff', '--no-ext-diff', '--no-textconv', '--no-renames', '--raw', '--no-abbrev',
+      '-z', 'HEAD', tree, '--'], { cwd: root, env, maxBuffer: 32 * 1024 * 1024 });
+    const diff = stdout.split('\0');
+    const changes = [];
     const catalog = id === 'harness';
-    if (status !== 'M' || file !== (catalog ? 'scripts/catalog.json' : 'pack.json')) return false;
-    const fields = sha => runtimeFields(JSON.parse(blob(root, sha, env)), catalog);
-    if (!isDeepStrictEqual(fields(oldBlob), fields(newBlob))) return false;
-  }
-  return true;
-}
-
-function knowledgeChanges(sources, env) {
-  const changes = [];
-  return sources.every(source => knowledgeOnly(source, env, changes)) ? changes : undefined;
+    const manifest = catalog ? 'scripts/catalog.json' : 'pack.json';
+    for (let index = 0; index < diff.length - 1; index += 2) {
+      const [before, after, oldBlob, newBlob, status] = diff[index].slice(1).split(' ');
+      const file = diff[index + 1];
+      if (![before, after].every(mode => mode === '100644' || mode === '000000')) return;
+      if (!knowledgeFile(file) && (status !== 'M' || file !== manifest)) return;
+      changes.push({ id, file, status, oldBlob, newBlob });
+    }
+    const entry = changes.find(c => c.file === manifest);
+    if (entry) {
+      readBlobs(root, changes.filter(c => c.status === 'M').flatMap(c => [c.oldBlob, c.newBlob]), env);
+      const fields = sha => runtimeFields(JSON.parse(blobs.get(sha)), catalog);
+      if (!isDeepStrictEqual(fields(entry.oldBlob), fields(entry.newBlob))) return;
+    }
+    return changes;
+  }));
+  return groups.every(Boolean) ? groups.flat() : undefined;
 }
 
 // The same tree can have different parents. A later commit may narrow the diff, never enlarge it.
@@ -120,10 +137,25 @@ function isolatedEnvironment() {
   return env;
 }
 
+// Only a simple local config is self-contained. Let Git resolve includes and shared repositories every time.
+const origins = new Map();
+async function originUrl(root, env) {
+  if (!checkout(root)) return;
+  const file = path.join(root, '.git/config');
+  const bytes = fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(file);
+  const plain = bytes && !/\[\s*(?:include|extensions)/iu.test(bytes) && !fs.existsSync(path.join(root, '.git/commondir'));
+  if (plain && origins.get(root)?.bytes.equals(bytes)) return origins.get(root).url;
+  const result = await run('git', originArgs, { cwd: root, env }).catch(() => undefined);
+  if (plain && result && fs.readFileSync(file).equals(bytes)) origins.set(root, { bytes, url: result.stdout });
+  return result?.stdout;
+}
+
 async function snapshot({ harness, packs, id }, env) {
-  const staged = (root, name) => git(root, ['write-tree'], name === id ? process.env : env);
-  const tree = staged(harness, 'harness');
-  const catalog = JSON.parse(git(harness, ['show', tree + ':scripts/catalog.json'], env));
+  const staged = async (root, name) => (await run('git', ['write-tree'], { cwd: root, env: name === id ? process.env : env })).stdout.trim();
+  const tree = await staged(harness, 'harness');
+  const key = tree + ':scripts/catalog.json';
+  if (!blobs.has(key)) blobs.set(key, git(harness, ['show', key], env));
+  const catalog = JSON.parse(blobs.get(key));
   const registry = { harness: catalog.harnessRepository, ...catalog.externalPacks };
   const sources = await Promise.all(Object.entries(registry).map(async ([name, { url, branch }]) => {
     if (!/^[a-z0-9-]+$/u.test(name) || !/^https:\/\/github\.com\/[\w-]+\/[\w.-]+$/u.test(url)) {
@@ -131,12 +163,12 @@ async function snapshot({ harness, packs, id }, env) {
     }
     const root = name === 'harness' ? harness : path.join(packs, 'bifang-skills-for-' + name);
     const source = { id: name, url, branch };
-    const origin = checkout(root) && await run('git', originArgs, { cwd: root, env }).catch(() => undefined);
-    const local = origin && matchesUrl(origin.stdout, url);
+    const origin = await originUrl(root, env);
+    const local = origin && matchesUrl(origin, url);
     if (name === 'harness' && !local) throw new Error('Harness 仓库与源码登记不一致');
     if (name === id && (!local || fs.realpathSync(root) !== fs.realpathSync('.'))) throw new Error('当前仓库与源码登记不一致');
     if (local && ['harness', 'nsh', 'rust'].includes(name)) {
-      return { ...source, root, tree: name === 'harness' ? tree : staged(root, name) };
+      return { ...source, root, tree: name === 'harness' ? tree : await staged(root, name) };
     }
     // Other packs contribute only their published branch or local main, never unstaged files.
     const ref = 'refs/heads/' + branch;
@@ -155,84 +187,111 @@ async function snapshot({ harness, packs, id }, env) {
 
 // Give the existing cold-clone test immutable local branches for the three indexes.
 // Synthetic commits and refs never enter the source repositories.
-function stageOrigin(source, scratch, env) {
+async function stageOrigin(source, scratch, env, reuse = false) {
   const root = path.join(scratch, source.id);
-  const command = (...args) => git(root, args, env);
-  git(scratch, ['init', '--quiet', '--template=', '--initial-branch=' + source.branch, root], env);
-  const objects = git(source.root, ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], env);
-  fs.writeFileSync(path.join(root, '.git/objects/info/alternates'), objects + '\n');
-  source.commit = command('-c', 'user.name=Harness', '-c', 'user.email=check@example.invalid',
+  const command = async (...args) => (await run('git', args, { cwd: root, env })).stdout.trimEnd();
+  if (!reuse) {
+    const [, objects] = await Promise.all([
+      run('git', ['init', '--quiet', '--template=', '--initial-branch=' + source.branch, root], { cwd: scratch, env }),
+      run('git', ['rev-parse', '--path-format=absolute', '--git-path', 'objects'], { cwd: source.root, env }),
+    ]);
+    fs.writeFileSync(path.join(root, '.git/objects/info/alternates'), objects.stdout.trimEnd() + '\n');
+  }
+  source.commit = await command('-c', 'user.name=Harness', '-c', 'user.email=check@example.invalid',
     'commit-tree', source.tree, '-m', 'NSH staged snapshot');
-  command('update-ref', 'HEAD', source.commit);
-  if (source.id === 'harness') command('read-tree', '--reset', '-u', 'HEAD');
+  await command('update-ref', 'HEAD', source.commit);
+  if (source.id === 'harness') await command('read-tree', '--reset', '-u', 'HEAD');
   return root;
 }
 
 // One private source per staged repository. The cross-repository lock guards replacement.
-function cachedOrigin(source, cache, env, stats) {
+async function cachedOrigin(source, cache, env, stats) {
   const root = path.join(cache, source.id);
   const harness = source.id === 'harness';
-  const identity = [source.url, source.branch, source.root, source.tree];
+  const identity = [source.url, source.branch, source.root];
+  let reuse = false;
   const marker = path.join(root, '.git', 'snapshot.json');
-  if (fs.lstatSync(root, { throwIfNoEntry: false })?.isDirectory() &&
-      fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })?.isDirectory()) {
+  if (checkout(root) && fs.lstatSync(marker, { throwIfNoEntry: false })?.isFile()) {
     try {
       const entry = read(marker);
       const ref = 'refs/heads/' + source.branch;
-      if (isDeepStrictEqual(entry.identity, identity) &&
-          git(root, ['rev-parse', 'HEAD', ref, ref + '^{tree}'], env) === [entry.commit, entry.commit, source.tree].join('\n') &&
-          (!harness || !git(root, ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=all', '--ignored'], env))) {
+      if (isDeepStrictEqual(entry.identity, identity)) {
+        const options = { cwd: root, env };
+        const [head, status] = await Promise.all([
+          run('git', ['rev-parse', 'HEAD', ref, ref + '^{tree}'], options),
+          harness && run('git', ['-c', 'core.fsmonitor=false', 'status', '--porcelain', '--untracked-files=all', '--ignored'], options),
+        ]);
+        reuse = head.stdout.trim().replaceAll('\r\n', '\n') === [entry.commit, entry.commit, entry.tree].join('\n') &&
+          !(status && status.stdout);
+      }
+      if (reuse && entry.tree === source.tree) {
         source.commit = entry.commit;
         stats.reused.push(source.id);
         return root;
       }
     } catch { /* Incomplete or dirty projections are disposable. */ }
   }
-  fs.rmSync(root, { recursive: true, force: true });
-  stageOrigin(source, cache, { ...env, GIT_AUTHOR_DATE: '2000-01-01T00:00:00Z', GIT_COMMITTER_DATE: '2000-01-01T00:00:00Z' });
-  fs.writeFileSync(marker, JSON.stringify({ identity, commit: source.commit }));
+  if (!reuse) fs.rmSync(root, { recursive: true, force: true });
+  const date = '2000-01-01T00:00:00Z';
+  await stageOrigin(source, cache, { ...env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date }, reuse);
+  fs.writeFileSync(marker, JSON.stringify({ identity, tree: source.tree, commit: source.commit }));
   stats.refreshed.push(source.id);
   return root;
 }
 
-function regression(sources, state, env, mode, changes) {
+async function regression(sources, state, env, mode, changes) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-check-'));
   const output = path.join(scratch, 'report');
   const verification = path.join(output, 'verification');
   try {
     const child = { ...env, GIT_CONFIG_COUNT: String(sources.length) };
     const stats = { reused: [], refreshed: [] };
+    const local = {};
     const cache = path.join(state, 'knowledge-cache');
     if (changes) {
       const entry = fs.lstatSync(cache, { throwIfNoEntry: false });
       if (entry && !entry.isDirectory()) throw new Error('无效的知识缓存目录');
       if (!entry) fs.mkdirSync(cache, { mode: 0o700 });
     }
+    const staged = await Promise.allSettled(sources.map(source => {
+      if (!source.tree) return source.root;
+      return changes ? cachedOrigin(source, cache, env, stats) : stageOrigin(source, scratch, env);
+    }));
+    const failure = staged.find(result => result.status === 'rejected');
+    if (failure) throw failure.reason;
+    stats.refreshed.sort();
+    stats.reused.sort();
     for (const [i, source] of sources.entries()) {
-      let root = source.root;
-      if (source.tree) root = changes ? cachedOrigin(source, cache, env, stats) : stageOrigin(source, scratch, env);
+      const root = staged[i].value;
+      if (root && source.id !== 'harness') local[source.id] = root;
       const url = source.url + (source.id === 'harness' ? '.git' : '');
       // Give every prefix its own rule (e.g. rust and rust-server).
       child['GIT_CONFIG_KEY_' + i] = 'url.' + (root ? pathToFileURL(root).href : url) + '.insteadOf';
       child['GIT_CONFIG_VALUE_' + i] = url;
     }
-    let args = ['test/nsh-remote.mjs', '--output', output];
     if (changes) {
-      const input = path.join(scratch, 'changes.json');
+      for (const source of sources.filter(s => s.tree)) {
+        const modified = changes.filter(c => c.id === source.id && c.status === 'M');
+        readBlobs(source.root, modified.flatMap(c => [c.oldBlob, c.newBlob]), env);
+      }
       const records = changes.map(({ id, file, status, oldBlob, newBlob }) => {
         if (status !== 'M') return { id, file, status };
-        const root = sources.find(source => source.id === id).root;
-        return { id, file, status, before: blob(root, oldBlob, env), after: blob(root, newBlob, env) };
+        return { id, file, status, before: blobs.get(oldBlob), after: blobs.get(newBlob) };
       });
       const pins = sources.map(({ id, url, branch, commit }) => ({ id, url, branch, commit }));
-      fs.writeFileSync(input, JSON.stringify({ changes: records, sources: pins, origins: stats }));
       child.BIFANG_NSH_REPORT = output;
       child.BIFANG_PACKS_CACHE = path.join(cache, 'packs');
-      args = ['test/nsh-regression.test.mjs', '--remote', '--knowledge', '--changes', input];
+      // Isolate the staged runner's environment and exit code without starting another Node process.
+      const worker = new Worker(path.join(cache, 'harness/test/nsh-regression.test.mjs'), {
+        env: child, argv: ['--remote', '--knowledge'], workerData: { changes: records, sources: pins, origins: stats, local },
+      });
+      const [code] = await once(worker, 'exit');
+      if (code !== 0) throw new Error('检索和加载验证失败');
+    } else {
+      execFileSync(process.execPath, ['test/nsh-remote.mjs', '--output', output], {
+        cwd: path.join(scratch, 'harness'), env: child, stdio: 'inherit',
+      });
     }
-    execFileSync(process.execPath, args, {
-      cwd: path.join(changes ? cache : scratch, 'harness'), env: child, stdio: 'inherit',
-    });
     const result = read(path.join(verification, 'results.json'));
     if (result.passed !== true || result.mode !== mode || result.sources?.length !== sources.length ||
         !sources.every(s => result.sources.some(r => r.id === s.id && r.commit === s.commit))) {
@@ -304,7 +363,7 @@ async function main() {
   const start = performance.now();
   try {
     const sources = await snapshot(config, env);
-    const changes = knowledgeChanges(sources, env);
+    const changes = await knowledgeChanges(sources, env);
     const mode = changes ? 'knowledge' : 'full';
     const versions = mode === 'full' ? toolVersions() : undefined;
     const name = mode === 'full' ? '从零回归' : '检索和加载验证';
@@ -328,10 +387,10 @@ async function main() {
     save(false);
     fs.rmSync(path.join(state, 'verification'), { recursive: true, force: true });
     log('开始本地' + name + ' ' + label);
-    regression(sources, state, env, mode, changes);
+    await regression(sources, state, env, mode, changes);
     const current = await snapshot(config, env);
     if (fingerprint(current) !== key || (mode === 'full' ? !isDeepStrictEqual(versions, toolVersions())
-      : !covers(changes, knowledgeChanges(current, env)))) throw new Error('回归期间源码或工具已变化，请重新提交');
+      : !covers(changes, await knowledgeChanges(current, env)))) throw new Error('回归期间源码或工具已变化，请重新提交');
     save(true);
     log(name + '通过 ' + label + '，耗时 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');
   } finally {

@@ -18,29 +18,30 @@ import fs from 'node:fs';
 import path from 'node:path';
 import assert from 'node:assert/strict';
 assert(!process.env.GIT_INDEX_FILE && !process.env.BIFANG_TEST_PACKS_DIR && !process.env.NODE_TEST_CONTEXT);
-const config = JSON.parse(fs.readFileSync('scripts/catalog.json'));
+import { isMainThread, workerData } from 'node:worker_threads';
+const config = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../scripts/catalog.json')));
 const sources = [];
 const mode = process.argv.includes('--knowledge') ? 'knowledge' : 'full';
 const text = { mode };
+assert.equal(isMainThread, mode === 'full');
+let cwd = process.cwd();
 if (mode === 'knowledge') {
-  assert(process.argv.includes('--changes'));
-  const request = JSON.parse(fs.readFileSync(process.argv[process.argv.indexOf('--changes') + 1]));
-  text.changes = request.changes;
-  text.origins = request.origins;
-  const probe = path.join(path.dirname(process.env.BIFANG_NSH_REPORT), 'clones');
-  fs.mkdirSync(probe);
-  process.chdir(probe);
+  text.changes = workerData.changes;
+  text.origins = workerData.origins;
+  cwd = path.join(path.dirname(process.env.BIFANG_NSH_REPORT), 'clones');
+  fs.mkdirSync(cwd);
 }
 for (const [id, { url }] of Object.entries({ harness: config.harnessRepository, ...config.externalPacks })) {
-  execFileSync('git', ['clone', '-q', '--depth=1', url + (id === 'harness' ? '.git' : ''), id]);
-  sources.push({ id, commit: execFileSync('git', ['-C', id, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim() });
-  const file = id + '/test/nsh.txt';
+  execFileSync('git', ['clone', '-q', '--depth=1', url + (id === 'harness' ? '.git' : ''), id], { cwd });
+  sources.push({ id, commit: execFileSync('git', ['-C', id, 'rev-parse', 'HEAD'], { cwd, encoding: 'utf8' }).trim() });
+  const file = path.join(cwd, id, 'test/nsh.txt');
   text[id] = fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : 'deleted';
 }
 fs.appendFileSync(process.env.TRACE, JSON.stringify(text) + '\n');
-if (text.nsh === 'broken' || (mode === 'knowledge' && fs.existsSync('nsh/docs/fail.md'))) process.exit(1);
+if (text.nsh === 'broken' || (mode === 'knowledge' && fs.existsSync(path.join(cwd, 'nsh/docs/fail.md')))) process.exit(1);
 if (text.nsh === 'mismatch') sources[0].commit = 'old';
-if (text.nsh === 'pause') await new Promise(resolve => setTimeout(resolve, 1000));
+if (text.changes?.some(c => c.file === 'docs/exit.md')) process.exit(0);
+if (text.nsh === 'pause' || text.changes?.some(c => c.file === 'docs/pause.md')) await new Promise(resolve => setTimeout(resolve, 1000));
 const output = path.join(process.env.BIFANG_NSH_REPORT ?? process.argv[3], 'verification');
 fs.mkdirSync(output, { recursive: true });
 const files = text.changes?.map(c => c.id + '/' + c.file);
@@ -222,6 +223,29 @@ test('knowledge inputs reuse unchanged trees and rebuild a damaged runner before
   await assert.rejects(commit(nsh), /提交已拦截/u);
   assert.equal(calls().length, 5);
   assert.deepEqual(calls()[4].origins.reused, ['harness', 'nsh', 'rust']);
+});
+
+test('the knowledge worker reads exact batched blobs, rechecks origins and cannot exit without a report', async t => {
+  const { harness, nsh, stage, git, commit, calls } = await fixture(t);
+  const previous = '第一行\n包含中文和空行\n\n';
+  stage(nsh, 'docs/a.md', previous);
+  stage(nsh, 'docs/b.md', 'two');
+  await commit(nsh);
+  stage(nsh, 'docs/a.md', '二\n');
+  stage(nsh, 'docs/b.md', '');
+  stage(nsh, 'docs/pause.md', 'NSH');
+  const url = git(harness, 'remote', 'get-url', 'origin');
+  const rejected = assert.rejects(commit(nsh), /Harness 仓库与源码登记不一致/u);
+  for (let i = 0; i < 150 && calls().length < 2; i++) await delay(50);
+  git(harness, 'remote', 'set-url', 'origin', 'https://github.com/another/harness');
+  await rejected;
+  git(harness, 'remote', 'set-url', 'origin', url);
+  const changes = calls()[1].changes.filter(change => change.status === 'M');
+  assert.deepEqual(changes.map(({ before, after }) => [before, after]), [[previous, '二\n'], ['two', '']]);
+  git(nsh, 'rm', '--cached', 'docs/pause.md');
+  stage(nsh, 'docs/exit.md', 'NSH');
+  await assert.rejects(commit(nsh), /提交已拦截/u);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(harness, '.git/bifang-nsh-check/last.json'))).passed, false);
 });
 
 test('the same staged tree needs fresh checks for a different documentation delta', async t => {

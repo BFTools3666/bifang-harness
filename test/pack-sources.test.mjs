@@ -124,7 +124,7 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
       import { prepareKnowledgePacks, knowledgeViews, openPackCatalog, verifyKnowledgePacks } from './scripts/pack-sources.mjs';
       const cache = process.argv[1];
       const registry = readPackRegistry();
-      const { reused, refreshed, catalog } = await prepareKnowledgePacks(cache, registry, JSON.parse(process.argv[2]));
+      const { reused, refreshed, catalog } = await prepareKnowledgePacks(cache, registry, JSON.parse(process.argv[2]), { 'go-server': process.argv[4] });
       const pins = catalog.packSources.filter(s => s.id === 'nsh');
       const { scoped, restored } = knowledgeViews(cache, registry, pins);
       const views = [openPackCatalog(scoped, registry), openPackCatalog(restored, registry, pins)];
@@ -135,7 +135,7 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
       }
       console.log(JSON.stringify({ reused, refreshed, views: views.map(v => v.packSources) }));
     `;
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code, packs, JSON.stringify(pins), damage ? 'damage' : 'clean'],
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code, packs, JSON.stringify(pins), damage ? 'damage' : 'clean', go],
       { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     const { reused, refreshed, views } = JSON.parse(result.stdout);
@@ -152,7 +152,9 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
   assert.equal(fs.statSync(skill).ino, first.ino);
   write(go, 'README.md', 'a new snapshot');
   initial.set('go-server', commit(go));
+  write(go, 'README.md', 'unstaged');
   assert.deepEqual(prepare(), ['go-server']);
+  assert.equal(fs.readFileSync(path.join(root, 'bifang-skills-for-go-server/README.md'), 'utf8'), 'a new snapshot');
   assert.equal(fs.statSync(skill).mtimeMs, first.mtimeMs);
   assert.deepEqual(prepare(true), []);
   fs.rmSync(path.join(root, 'bifang-skills-for-rust'), { recursive: true });

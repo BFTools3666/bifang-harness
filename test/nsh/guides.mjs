@@ -6,10 +6,10 @@ import { queryKnowledge } from '../../scripts/harness.mjs';
 import { read } from './commands.mjs';
 import { appTopics, combined, guideCases, runtime, update } from './impact.mjs';
 
-async function discover(empty, scoped, cases) {
+async function discover(empty, scoped, cases, lookup) {
   const active = process.env.BIFANG_PACKS_CACHE;
   async function ids(cache, query, ...args) {
-    const { matches } = await queryKnowledge('discover', '--query', query, ...args, '--cache-dir', cache);
+    const { matches } = await lookup('discover', '--query', query, ...args, '--cache-dir', cache);
     if (!args.length) {
       for (const word of cases.keywords.filter(k => k.query === query && k.cold === (cache === empty))) {
         const hit = matches.find(item => item.id === word.capability);
@@ -52,12 +52,12 @@ async function discover(empty, scoped, cases) {
   return discovery;
 }
 
-export async function verifyGuides({ app, target }, empty, restored, scoped, cases = guideCases()) {
+export async function verifyGuides({ app, target, lookup = queryKnowledge }, empty, restored, scoped, cases = guideCases()) {
   const layer = path.join(app, '.harness/bifang');
-  const discovery = await discover(empty, scoped, cases);
+  const discovery = await discover(empty, scoped, cases, lookup);
   const links = new Set();
   async function load(cache, role, query, checkUpdate) {
-    const result = await queryKnowledge('load', ...target, '--role', role, '--task', query, '--cache-dir', cache);
+    const result = await lookup('load', ...target, '--role', role, '--task', query, '--cache-dir', cache);
     assert.equal(result.role.id, role);
     if (role === 'developer' && checkUpdate) {
       const body = result.steps.find(s => s.id === 'nsh.app-update')?.content ?? '';
@@ -69,7 +69,7 @@ export async function verifyGuides({ app, target }, empty, restored, scoped, cas
       const file = path.relative(layer, g.file).split(path.sep).join('/');
       if (file === runtime) {
         for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs', 'knowledge', 'full', '检索和加载',
-          'affected', 'fallback', '受影响的检索词', 'knowledge-cache', 'cache.origins', 'cache.packs',
+          'affected', 'fallback', '受影响的检索词', 'knowledge-cache', 'cache.origins', 'cache.packs', '同一 Node 进程', '逐词检索',
           'npm run nsh:check -- -v', 'cargo metadata --locked', '[[patch.unused]]']) {
           assert(g.content.includes(term), term);
         }

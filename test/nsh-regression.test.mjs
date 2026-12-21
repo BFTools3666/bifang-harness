@@ -4,15 +4,13 @@ import path from 'node:path';
 import test from 'node:test';
 import { parseArgs } from 'node:util';
 import { pathToFileURL } from 'node:url';
-import { Worker } from 'node:worker_threads';
+import { Worker, workerData } from 'node:worker_threads';
 import { createLogoFixture } from './logo-fixture.mjs';
 import { packRoot, temporaryDirectory } from './workspace.mjs';
 import { commands, json, record, waitForProject } from './nsh/commands.mjs';
 
-const { values } = parseArgs({ options: { remote: { type: 'boolean' }, full: { type: 'boolean' }, knowledge: { type: 'boolean' },
-  changes: { type: 'string' } } });
+const { values } = parseArgs({ options: { remote: { type: 'boolean' }, full: { type: 'boolean' }, knowledge: { type: 'boolean' } } });
 const { remote, knowledge } = values;
-if (values.changes && !knowledge) throw new Error('--changes requires --knowledge');
 if (knowledge && (!remote || values.full)) throw new Error('--knowledge requires --remote without --full');
 const full = !knowledge && (remote || values.full);
 const mode = knowledge ? 'knowledge' : full ? 'full' : 'blank';
@@ -30,7 +28,7 @@ test(knowledge ? 'NSH discovery and role loading on the installed skill layer'
   const report = { passed: false, mode, timingsMs, platform: process.platform, arch: process.arch, commands: [], states: [], graphs: [] };
   if (process.env.BIFANG_NSH_REPORT) t.after(() => record(evidence, 'results', report));
   const snapshot = remote && await import('./nsh/snapshot.mjs');
-  const request = values.changes && json(values.changes);
+  const request = knowledge && workerData;
   if (remote && !request) report.sources = snapshot.synchronize(evidence, mode);
   if (knowledge) {
     const catalog = request && await snapshot.prepareKnowledge(report, request);

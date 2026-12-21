@@ -569,7 +569,11 @@ export function readSkill(capability, catalog) {
     ...(resources.size ? { resources: [...resources].map(([url, file]) => ({ url, file })) } : {}) };
 }
 
-export function discoverSkills(catalog, { query = '', pack, phase, includeUnsynced = false }) {
+export function discoverSkills(catalog, options) {
+  return prepareDiscovery(catalog, options)(options.query);
+}
+
+export function prepareDiscovery(catalog, { pack, phase, includeUnsynced = false }) {
   const externalIndex = includeUnsynced ? readExternalPackIndex() : [];
   const installedIds = new Set(catalog.packs.map(item => item.id));
   if (pack !== undefined && !installedIds.has(pack) && !externalIndex.some(item => item.id === pack)) {
@@ -603,7 +607,7 @@ export function discoverSkills(catalog, { query = '', pack, phase, includeUnsync
       source: { url: entry.url, branch: entry.branch },
     } });
   }
-  return searchEntries(entries, query).sort((a, b) => Number(b.complete) - Number(a.complete) ||
+  return (query = '') => searchEntries(entries, query).sort((a, b) => Number(b.complete) - Number(a.complete) ||
     b.score - a.score || byCodeUnit(a.item.id, b.item.id)).map(({ item }) => item);
 }
 
