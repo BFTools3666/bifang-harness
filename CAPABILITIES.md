@@ -1,6 +1,6 @@
 # 能力地图
 
-本页由 `node scripts/harness.mjs map --format markdown` 生成。
+用 `node scripts/harness.mjs map --published --format markdown` 生成发布版，收录内置包和已登记的能力包。
 使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。
 各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理、测试验收和源码发布由对应能力包提供。
 按[工程与设计专项](https://github.com/BFTools3666/bifang-harness/blob/main/WORKFLOWS.md#工程与设计专项)使用 `load --task` 加载 T01 至 T06 和 D01 至 D06。专项参考沿用已选能力，测试人员通过 `qa.verify` 取用例。

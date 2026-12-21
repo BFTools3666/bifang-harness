@@ -116,6 +116,7 @@ function createFixture(t, { realRustPack = false } = {}) {
       const parent = process.env.BIFANG_TEST_PACKS_DIR ?? path.join(harnessRoot, '..');
       const source = path.resolve(parent, 'bifang-skills-for-' + id);
       fs.cpSync(path.join(source, '.agents'), path.join(directory, '.agents'), { recursive: true });
+      if (id === 'rust') write(directory, 'test/cargo-regression.mjs', fs.readFileSync(path.join(source, 'test/cargo-regression.mjs')));
       const manifest = JSON.parse(fs.readFileSync(path.join(source, 'pack.json'), 'utf8'));
       write(directory, 'pack.json', JSON.stringify({ ...manifest, repository: { url, branch } }));
       initialPacks.set(id, commit(directory));

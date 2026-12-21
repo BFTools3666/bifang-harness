@@ -1,5 +1,5 @@
 import { pathToFileURL } from 'node:url';
-import { assertFields, readExternalPackIndex, readJson } from './catalog.mjs';
+import { assertFields, readExternalPackIndex, readJson, readSkill } from './catalog.mjs';
 import { byCodeUnit, resolveRustAdapterBinding, skillResourceFor } from './lifecycle-io.mjs';
 import { verifyReleaseVersion } from './project-version.mjs';
 import { loadReleaseComponent } from './release-capability.mjs';
@@ -36,21 +36,29 @@ const rootField = { id: 'root', label: '您希望把项目放在哪个文件夹�
 const memberRootField = { ...rootField, label: '您希望把子项目加到哪个工作区？',
   help: '请提供 Harness 源码工程之外的已有下游 Workspace 目录。路径各级目录均不得含中文，创建确认时会显示子项目的最终保存目录。' };
 
-function creationCapabilitiesFromCatalog() {
-  return readExternalPackIndex()
+function creationCapabilitiesFromCatalog(catalog) {
+  const registered = readExternalPackIndex()
     .filter(pack => pack.creation)
     .sort((left, right) => (left.creation.order ?? 99) - (right.creation.order ?? 99) || byCodeUnit(left.id, right.id))
     .map(pack => {
       const { adapter, label, description } = pack.creation;
       return { value: adapter, label, description, pack: pack.id };
     });
+  if (!catalog) return registered;
+  const options = registered.filter(option => catalog.capabilities.get(option.value)?.projectEntry);
+  const ids = new Set(options.map(option => option.value));
+  for (const adapter of creationAdapters(catalog.capabilities.values())) {
+    if (ids.has(adapter.id)) continue;
+    options.push({ value: adapter.id, label: adapter.title, description: readSkill(adapter).description, pack: adapter.pack });
+  }
+  return options;
 }
 
-function capabilityField() {
+function capabilityField(catalog) {
   return {
     id: 'capabilities', label: '您想创建哪些类型的项目？', type: 'list', required: true,
     help: '可以多选，例如回复「1、3、5」。',
-    options: creationCapabilitiesFromCatalog(),
+    options: creationCapabilitiesFromCatalog(catalog),
   };
 }
 
@@ -206,7 +214,7 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
       '将中文名和英文名分别写入请求的 nameZh 和 nameEn，使用 create --empty-workspace 校验请求，确认时展示这两个名称及实际保存目录。';
     return { ...header, fields: [displayName, rootField], request: { fields: workspaceFields, option: '--request' } };
   }
-  if (phase) return describeCreationForm(header, plan, phase, members, workspaceRoot, catalogFor);
+  if (phase) return describeCreationForm(header, plan, phase, { members, workspaceRoot, catalogFor, catalog });
   const workspace = root ? parentWorkspace(root) : null;
   const workspaceBackend = publicWorkspaceBackend(backend ?? (workspace ? await inspectWorkspaceBackend(
     workspace.root, catalogFor, workspace.member ? [workspace.member.id] : undefined) : null));
@@ -242,7 +250,7 @@ export async function describeForm(stage, plan, { phase, root, workspaceRoot, me
   return { ...header, ...(workspaceBackend ? { workspaceBackend } : {}), fields };
 }
 
-async function describeCreationForm(header, plan, phase, members, workspaceRoot, catalogFor) {
+async function describeCreationForm(header, plan, phase, { members, workspaceRoot, catalogFor, catalog }) {
   const adding = header.stage === 'add';
   const member = adding || members;
   const instructions = (text) => { header.interaction.instructions += ' ' + text; };
@@ -264,13 +272,13 @@ async function describeCreationForm(header, plan, phase, members, workspaceRoot,
       '确认保存位置后继续询问负责人。在最终汇总中核对双语名称和项目标识。' +
       '基础信息收齐后读取 --phase capabilities。base 和 capabilities 阶段不传 --select，从 details 阶段开始传入所选开发能力。');
   } else if (phase === 'capabilities') {
-    const field = capabilityField();
-    result.fields = [field];
+    result.fields = [capabilityField(catalog)];
     instructions('把所有可选项用编号和用途说明作为同一个多选问题展示，复用用户已明确选择的能力。' +
       '问询工具不支持多选时，直接在对话中列出全部选项，请用户回复一个或多个编号。' +
       (members ? '每项能力独立登记为一个 Workspace 成员。按成员分别加载 Skill，互斥约束按单个成员检查。'
         : '互斥组合在同步能力包后由 plan 校验，互斥框架可以在同一 Workspace 下分别创建为两个成员。') +
-      '对所选项的 pack 去重后逐个传给 packs sync --pack，后续用返回的 cache 作为 --cache-dir。' +
+      (catalog ? '后续命令继续使用相同的 --packs-dir。'
+        : '对所选项的 pack 去重后逐个传给 packs sync --pack，后续用返回的 cache 作为 --cache-dir。') +
       '将所选项的 value 去重后逐个传给 --select，读取 --phase details 详细表单。');
   } else {
     const adapters = creationAdapters(plan.steps);
