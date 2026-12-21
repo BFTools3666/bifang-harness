@@ -26,12 +26,6 @@ test('NSH CLI and managed module lifecycle keep the release graph free of unused
   if (remote) {
     const { synchronize } = await import('./nsh/snapshot.mjs');
     report.sources = synchronize(evidence);
-    if (process.env.GITHUB_ACTIONS === 'true') {
-      const { verifyPush, snapshotKey } = await import('./nsh/ci.mjs');
-      report.trigger = verifyPush(report.sources, process.env);
-      report.snapshot = snapshotKey(report.sources);
-      assert.equal(report.snapshot, process.env.BIFANG_NSH_SNAPSHOT, 'Remote snapshot changed after CI planning');
-    }
   }
   const policy = await load('nsh', '.agents/skills/desktop-add-nsh-adapter/scripts/nsh_runtime_policy.mjs');
   const rust = await load('rust', 'test/cargo-regression.mjs');
@@ -101,6 +95,9 @@ test('NSH CLI and managed module lifecycle keep the release graph free of unused
     const { verifySnapshot } = await import('./nsh/snapshot.mjs');
     verifySnapshot(sample, json(path.join(layer, 'inventory.json')), scratch, evidence);
   }
+  assert.equal(report.graphs.length, full ? 6 : 3);
+  assert(report.graphs.every(g => g.target === report.graphs[0].target && g.unusedPatches === 0));
+  assert.deepEqual(report.commands.filter(c => c.expectedWarning).map(c => c.label), ['warning-control']);
   report.passed = true;
   t.diagnostic('Verified Cargo graphs ' + report.graphs.length);
 });

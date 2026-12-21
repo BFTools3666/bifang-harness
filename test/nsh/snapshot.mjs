@@ -18,8 +18,7 @@ export function network(operation) {
   }
 }
 
-// The coordinator reads refs only. The full run additionally verifies every installed checkout.
-export function remoteSources({ requireInstalled = false } = {}) {
+function remoteSources() {
   const { url, branch } = readHarnessRepository();
   const commit = execFileSync('git', ['rev-parse', 'HEAD'], gitOptions).trim();
   const ref = 'refs/heads/' + branch;
@@ -30,10 +29,8 @@ export function remoteSources({ requireInstalled = false } = {}) {
     assert.deepEqual(packs.map(p => p.id).sort(), readPackRegistry().map(p => p.id).sort());
     for (const pack of packs) {
       assert.match(pack.latest ?? '', /^[0-9a-f]{40}$/u, pack.id + ' ' + (pack.error ?? pack.status));
-      if (requireInstalled) {
-        assert.equal(pack.status, 'current', pack.id);
-        assert.equal(pack.installed, pack.latest, pack.id);
-      }
+      assert.equal(pack.status, 'current', pack.id);
+      assert.equal(pack.installed, pack.latest, pack.id);
     }
     return packs;
   });
@@ -51,14 +48,14 @@ export function synchronize(evidence) {
   const validation = harnessJson('validate', '--check-map');
   assert.equal(validation.valid, true);
   record(evidence, 'validation', validation);
-  const sources = remoteSources({ requireInstalled: true });
+  const sources = remoteSources();
   console.log('Checked remote sources', sources.length);
   return sources;
 }
 
 function suites(evidence) {
   const snapshot = path.dirname(packRoot('nsh'));
-  const harness = ['nsh-ci', 'nsh-coordination', 'nsh-result', 'knowledge-search', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
+  const harness = ['knowledge-search', 'nsh-adapter', 'nsh-local-modules', 'local-cargo-dependency', 'app-update'];
   const suites = [
     ['harness', process.cwd(), harness.map(name => 'test/' + name + '.test.mjs')],
     ['nsh', packRoot('nsh'), ['test/*.test.mjs', '.agents/skills/desktop-add-nsh-adapter/scripts/*.test.mjs']],
@@ -107,7 +104,7 @@ export function verifySnapshot(sample, inventory, scratch, evidence) {
   report.discovery = guides.discovery.length;
   report.loads = guides.loads.length;
   report.suites = suites(evidence);
-  assert.deepEqual(remoteSources({ requireInstalled: true }), report.sources);
+  assert.deepEqual(remoteSources(), report.sources);
   console.log('Verified guides, roles and remote suites', report.discovery, report.loads,
     Object.values(report.suites).reduce((sum, suite) => sum + suite.passed, 0));
 }

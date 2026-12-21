@@ -810,22 +810,23 @@ BIFANG_TEST_PACKS_DIR=.. node --test test/*.test.mjs
 
 ### NSH 从零验证
 
-常规 `test/*.test.mjs` 包含 [真实 NSH 回归](test/nsh-regression.test.mjs)。本机需安装运行策略指定的官方 NSH CLI 与当前桌面组件、Node.js、npm、pnpm、Rust 工具链并配置设备共享 Cargo 构建目录。首次解析依赖需要访问 Cargo 源。工具缺失、版本不匹配、预期诊断消失或出现未选用补丁时测试失败。
+在 Harness 源码仓根目录执行以下命令，即可在本机验证最新远端主线。推送代码不会自动启动回归。
 
-[Harness](https://github.com/BFTools3666/bifang-harness/actions/workflows/nsh-regression.yml)、[NSH Skills](https://github.com/BFTools3666/bifang-skills-for-nsh/actions/workflows/nsh-regression.yml) 和 [Rust Skills](https://github.com/BFTools3666/bifang-skills-for-rust/actions/workflows/nsh-regression.yml) 的源码、能力清单、测试、入口文档或回归工作流推送到 `main` 后，GitHub Actions 自动触发 **NSH 从零回归**。三个仓库共用 [同一工作流](.github/workflows/nsh-regression.yml)，同仓库新的全量任务会取消旧的全量任务。无需手动启动。
+```sh
+node test/nsh-remote.mjs
+```
 
-推送后，Linux 任务读取 Harness 和所有登记能力包的仓库地址、分支和提交 SHA，按包 ID 排序计算快照摘要。同一快照只执行一次全量回归。三个仓库按 GitHub 记录的推送运行创建时间排序，同秒按运行 ID 排序。最早的匹配推送负责全量回归。其他推送发现更早的候选运行时先登记，最终必须有相同快照的全量任务和报告才能复用。单仓推送和新快照仍会自动执行全量回归。
+脚本重新克隆 Harness，从空缓存同步能力包，创建临时项目并打开原生测试窗口。开始和结束时都会核对 Harness 和各能力包的提交 SHA。测试期间主线发生变化会使本次验证失败。命令不会提交或推送代码。
 
-若已有完整结果，推送任务直接核对报告。若全量任务还在执行，复用仓库跳过 macOS 任务，保存一条临时记录，给推送提交写入 `NSH / verified snapshot` 的 `pending` 状态后立即释放 Linux 运行器。此时推送工作流成功只代表登记成功。请在原提交上查看最终状态，点击链接可打开执行仓库的全量任务。
+本机需具备当前运行策略指定的 NSH CLI 和桌面组件、Node.js、npm、pnpm、Rust 工具链及设备共享 Cargo 构建目录。远端验证需要联网。要保留项目与日志，可加 `--output ../nsh-regression-results`，指定一个尚不存在的目录。查看其中的 `verification/results.json`、`verification/guides.json` 和 `verification/logs/`。省略该参数时，测试结束后清理临时目录。
 
-[跨仓结果核对](.github/workflows/nsh-result.yml) 按每 5 分钟一次的计划自动触发，GitHub 可能延迟调度。每次只检查一轮，未完成就退出。核对原始推送、执行仓库、提交 SHA、运行次数、全量任务、快照以及同次运行的有效报告后写回 `success`。全量失败、取消、报告缺失、快照变化或登记 120 分钟后仍未完成时，核对任务和原提交状态均标记失败。核对摘要提供报告链接。写回完成后只删除已处理的临时记录，保留全量诊断。
+**验证尚未推送的本地源码**时，先把 Harness 和能力包放在同一父目录，再按需要选择一个命令。
 
-各仓库用本仓库的 `GITHUB_TOKEN` 读取源码、更新提交状态和管理临时记录与核对工作流。队列清空时自动停用定时核对，下次登记时重新启用。登记和停用串行执行，推送触发器始终开启。
+| 检查范围 | 命令 |
+| --- | --- |
+| 官方 CLI 和 NSHM 生命周期 | `BIFANG_TEST_PACKS_DIR=.. node --test test/nsh-regression.test.mjs` |
+| 加上 TSX 调用 Rust、共享依赖、原生窗口和离线签名 OTA 试运行与回退 | `BIFANG_TEST_PACKS_DIR=.. node test/nsh-regression.test.mjs --full` |
 
-CI 在全新的 macOS 托管机上按 NSH 运行策略安装官方 CLI，使用设备共享 Cargo 目录。为缩短首次编译，空白托管机的 Cargo `dev` 配置将普通依赖的 `opt-level` 设为 1，`debug` 设为 0，保留 NSH 按包指定的设置。此配置只影响 CI，不改项目清单和发布配置。CI 不恢复编译产物，保留完整诊断和故意引入的警告对照。若普通依赖完全关闭优化导致 macOS 链接器报告 `__eh_frame section too large`，回归也会失败。工作流执行 `node test/nsh-remote.mjs`，在原生窗口运行全量测试。推送仓库、分支和提交 SHA 必须与远端快照一致。结束时再次校验所有远端提交，期间主线发生变化会使该次验证失败。
+常规回归覆盖空模块接入、更新、失败回滚、移除和官方 CLI 直接接入后的同步。它运行 `nsh check -v`、`nsh build -v`、`nsh test -v`，检查工作区与运行器的锁文件和依赖图。出现未选用补丁、意外的未使用依赖警告或 macOS 链接器的 `__eh_frame section too large` 时测试失败。测试还故意引入一次未使用依赖，确认警告可见后恢复文件。
 
-常规检查新建一个 NSH Workspace，运行受管命令及官方 `nsh check -v`、`nsh build -v`、`nsh test -v`。覆盖空模块、更新、失败回滚、移除、官方 CLI 直接接入后的同步，以及实际运行器和根工作区的锁文件与发行来源。会故意引入一次未使用依赖，以确认诊断可见，并自动恢复原文件。
-
-全量检查另建一个项目验证 TSX 调用 Rust、共享依赖引用、原生窗口及离线签名 OTA 试运行与回退。密钥、包和更新目录均为临时测试数据。远端入口重新克隆登记的 Harness 主线，使用独立空缓存同步能力包并核对提交。它还比较完整同步、项目恢复和按需同步的检索及角色加载结果，再对该快照运行 Harness 与相关能力包的测试。
-
-在推送仓库的 Actions 页面核对 `push` 事件、提交 SHA 和运行摘要。回归开始后，成功和失败都会尝试保留日志与 `verification/` 诊断文件 7 天，包括已生成的 `results.json`、`guides.json` 和各命令日志。测试项目与临时签名密钥不上传。环境准备失败时直接查看对应步骤日志。
+远端验证包含上述全量检查，还比较能力包完整同步、按需同步和按项目恢复时的检索与角色加载结果，并运行同一份源码的 Harness、NSH 和 Rust 相关测试。
