@@ -1,10 +1,11 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { assertFields, readCatalog, readJson, validateCatalog } from './catalog.mjs';
-import { byCodeUnit, digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
+import { byCodeUnit, digest, jsonBytes, ordinaryPath, walk } from './lifecycle-io.mjs';
 import { orderCapabilities } from './selection.mjs';
 import { dependencyPacks } from './pack-dependencies.mjs';
 
@@ -76,7 +77,7 @@ export function currentSources(cache) {
 
 const verifiedCheckouts = new Set();
 const checkoutKey = (directory, source) => directory + '\0' + source.id + '\0' + source.commit;
-const verifiedKnowledge = new Set();
+const verifiedKnowledge = new Map();
 const packDir = id => 'bifang-skills-for-' + id;
 const snapshotDir = (cache, sources) => ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots/' + digest(sources));
 
@@ -115,7 +116,7 @@ function resolveSnapshot(cache, sources) {
   for (const entry of fs.readdirSync(snapshotsRoot, { withFileTypes: true })) {
     if (!entry.isDirectory() || entry.name.startsWith('.')) continue;
     const candidate = path.join(snapshotsRoot, entry.name);
-    if (!sources.every(source => headMatches(candidate, source))) continue;
+    if (!sources.every(source => verifiedKnowledge.has(checkoutKey(candidate, source)) || headMatches(candidate, source))) continue;
     try {
       for (const source of sources) {
         if (!verifiedKnowledge.has(checkoutKey(candidate, source))) verifyCheckout(candidate, source);
@@ -340,6 +341,44 @@ async function syncSelectedPacks(cache, registry, ids) {
   return activateSnapshot(cache, sources);
 }
 
+// Compare a local projection directly to the pinned Git blobs, including ignored files and execute bits.
+// Windows needs a real checkout for the index modes used by the installed Skill layer.
+async function localTree(root, source) {
+  const { stdout } = await runGit('git', ['-C', root, 'ls-tree', '-rz', source.commit],
+    { ...gitOptions, maxBuffer: 32 * 1024 * 1024 });
+  const files = new Map();
+  for (const line of stdout.split('\0').slice(0, -1)) {
+    const tab = line.indexOf('\t');
+    const [mode, type, id] = line.slice(0, tab).split(' ');
+    if (!['100644', '100755'].includes(mode) || type !== 'blob') throw new Error('能力包需要普通文件：' + source.id);
+    files.set(line.slice(tab + 1), { id, executable: mode === '100755' });
+  }
+  return directory => {
+    if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return false;
+    let count = 0;
+    try {
+      for (const [name, file] of walk(directory)) {
+        const entry = files.get(name);
+        if (!entry || entry.executable !== Boolean(fs.statSync(file).mode & 0o111)) return false;
+        const bytes = fs.readFileSync(file);
+        const id = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
+        if (id !== entry.id) return false;
+        count++;
+      }
+    } catch { return false; }
+    return count === files.size;
+  };
+}
+
+async function restoreLocalPack(root, source, target) {
+  fs.mkdirSync(target);
+  const parent = path.dirname(target);
+  const env = { ...gitEnv, GIT_DIR: path.join(root, '.git'), GIT_WORK_TREE: target,
+    GIT_INDEX_FILE: path.join(parent, '.' + source.id + '.index') };
+  await runGit('git', [...cacheGitConfig, '-c', 'core.hooksPath=' + path.join(parent, '.disabled-hooks'),
+    'restore', '--source=' + source.commit, '--worktree', '--', '.'], { ...gitOptions, env, cwd: target });
+}
+
 async function cleanKnowledgeCheckout(directory, source) {
   const cwd = ordinaryPath(directory, packDir(source.id));
   if (!fs.lstatSync(path.join(cwd, '.git'), { throwIfNoEntry: false })?.isDirectory() || !headMatches(directory, source)) return false;
@@ -352,8 +391,8 @@ async function cleanKnowledgeCheckout(directory, source) {
 
 export async function verifyKnowledgePacks(cache, sources) {
   const directory = ordinaryPath(cache, 'snapshots/knowledge');
-  const clean = await Promise.all(sources.map(source => cleanKnowledgeCheckout(directory, source)));
-  const changed = clean.indexOf(false);
+  const clean = await Promise.all(sources.map(source => verifiedKnowledge.get(checkoutKey(directory, source))?.()));
+  const changed = clean.findIndex(value => !value);
   if (changed >= 0) throw new Error('验证期间能力包缓存发生变化：' + sources[changed].id);
 }
 
@@ -375,21 +414,22 @@ export async function prepareKnowledgePacks(cache, registry, pins, local = {}) {
   fs.mkdirSync(directory, { recursive: true });
   const reused = [];
   const refreshed = [];
+  verifiedKnowledge.clear();
   const results = await Promise.allSettled(sources.map(async source => {
-    if (await cleanKnowledgeCheckout(directory, source)) reused.push(source.id);
+    const target = ordinaryPath(directory, packDir(source.id));
+    const localRoot = process.platform !== 'win32' && Object.hasOwn(local, source.id) && local[source.id];
+    const matches = localRoot && await localTree(localRoot, source);
+    const check = matches ? () => matches(target) : () => cleanKnowledgeCheckout(directory, source);
+    if (await check()) reused.push(source.id);
     else {
-      const target = ordinaryPath(directory, packDir(source.id));
       fs.rmSync(target, { force: true, recursive: true });
-      if (Object.hasOwn(local, source.id)) {
-        // Only the private hook cache can borrow objects from a matched local checkout.
-        const hooks = path.join(target, '.git', 'disabled-hooks');
-        await runGit('git', [...cacheGitConfig, '-c', 'core.hooksPath=' + hooks, 'clone', '--quiet', '--no-tags',
-          '--template=', '--shared', '--revision=' + source.commit, '--', local[source.id], target], gitOptions);
-        if (!await cleanKnowledgeCheckout(directory, source)) throw new Error('本地能力包检出不一致：' + source.id);
+      if (localRoot) {
+        await restoreLocalPack(localRoot, source, target);
+        if (!check()) throw new Error('能力包检出不一致：' + source.id);
       } else await fetchPack(directory, source);
       refreshed.push(source.id);
     }
-    verifiedKnowledge.add(checkoutKey(directory, source));
+    verifiedKnowledge.set(checkoutKey(directory, source), check);
   }));
   const failure = results.find(r => r.status === 'rejected');
   if (failure) throw failure.reason;

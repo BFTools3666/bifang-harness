@@ -154,7 +154,22 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
   initial.set('go-server', commit(go));
   write(go, 'README.md', 'unstaged');
   assert.deepEqual(prepare(), ['go-server']);
-  assert.equal(fs.readFileSync(path.join(root, 'bifang-skills-for-go-server/README.md'), 'utf8'), 'a new snapshot');
+  const copy = path.join(root, 'bifang-skills-for-go-server/README.md');
+  assert.equal(fs.readFileSync(copy, 'utf8'), 'a new snapshot');
+  assert.equal(fs.readFileSync(path.join(go, 'README.md'), 'utf8'), 'unstaged');
+  if (process.platform !== 'win32') {
+    const stat = fs.statSync(copy);
+    fs.writeFileSync(copy, 'a bad snapshot');
+    fs.utimesSync(copy, stat.atime, stat.mtime);
+    assert.equal(fs.statSync(copy).size, stat.size);
+    assert.deepEqual(prepare(), ['go-server']);
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'a new snapshot');
+    fs.chmodSync(copy, 0o755);
+    assert.deepEqual(prepare(), ['go-server']);
+    assert.equal(fs.statSync(copy).mode & 0o111, 0);
+    fs.writeFileSync(path.join(path.dirname(copy), 'extra.md'), 'unknown');
+    assert.deepEqual(prepare(), ['go-server']);
+  }
   assert.equal(fs.statSync(skill).mtimeMs, first.mtimeMs);
   assert.deepEqual(prepare(true), []);
   fs.rmSync(path.join(root, 'bifang-skills-for-rust'), { recursive: true });
