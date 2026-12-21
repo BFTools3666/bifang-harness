@@ -43,7 +43,7 @@ function ids(plan) {
   return plan.steps.map(step => step.id);
 }
 
-test('published map matches all discoverable capability entries', () => {
+test('published map includes the registered packs and their capability entries', () => {
   const result = harness('validate', '--check-map');
   assert.ok(result.valid && result.packs > 0 && result.capabilities > 0);
   const map = harness('map', '--format', 'json');
@@ -56,7 +56,7 @@ test('published map matches all discoverable capability entries', () => {
   for (const id of ['cli.adapter', 'cli.package', 'mcp.adapter', 'mcp.package', 'rust-server.adapter', 'rust-server.package']) {
     assert.ok(map.capabilities.some(item => item.id === id), id);
   }
-  const markdown = output(engine, ['map', '--format', 'markdown']);
+  const markdown = output(engine, ['map', '--published', '--format', 'markdown']);
   for (const { id, url, branch } of readPackRegistry()) {
     const pack = map.packs.find(pack => pack.id === id);
     const repository = 'https://github.com/BFTools3666/bifang-skills-for-' + id;
@@ -176,14 +176,19 @@ test('Rust Server task guides follow business changes without activating runtime
   assert.ok(!ids(baseline).includes('rust-server.file-operations'));
 });
 
-test('map validation accepts CRLF and rejects outdated content', t => {
+function mapValidationFixture(t) {
   const copy = temporary(t);
-  for (const name of ['scripts', '.agents', 'AGENTS.md', 'README.md', 'WORKFLOWS.md']) {
+  for (const name of ['scripts', '.agents', 'AGENTS.md', 'README.md', 'GUIDE.md', 'WORKFLOWS.md']) {
     fs.cpSync(path.join(harnessRoot, name), path.join(copy, name), { recursive: true });
   }
   const map = path.join(copy, 'CAPABILITIES.md');
-  fs.writeFileSync(map, output(engine, ['map']).replaceAll('\n', '\r\n'));
-  const validate = () => invoke(path.join(copy, 'scripts', 'harness.mjs'), engineArgs(['validate', '--check-map']));
+  const validate = (...args) => invoke(path.join(copy, 'scripts', 'harness.mjs'), engineArgs(['validate', '--check-map', ...args]));
+  return { map, validate };
+}
+
+test('map validation accepts CRLF and rejects outdated content', t => {
+  const { map, validate } = mapValidationFixture(t);
+  fs.writeFileSync(map, output(engine, ['map', '--published']).replaceAll('\n', '\r\n'));
   const current = validate();
   assert.equal(current.status, 0, current.stderr);
 
@@ -555,8 +560,8 @@ test('project intake offers development capabilities as one multi-select after b
     ['web-portal.adapter', /门户网站.*Hugo.*纯静态/u],
   ]);
   const catalog = testCatalog();
-  const adapters = [...catalog.capabilities.values()]
-    .filter(entry => entry.projectEntry && entry.hooks.initialize && entry.hooks.check);
+  const registered = new Set(readPackRegistry().map(pack => pack.id));
+  const adapters = [...catalog.capabilities.values()].filter(entry => entry.projectEntry && registered.has(entry.pack));
   assert.deepEqual(new Set(choices.keys()), new Set(adapters.map(entry => entry.id)));
   for (const { id } of adapters) {
     const plan = planSelection(catalog, [id]);
@@ -574,6 +579,7 @@ test('project intake offers development capabilities as one multi-select after b
 
     const capabilities = harness('form', stage, ...scope, '--phase', 'capabilities', ...cache);
     assert.equal(capabilities.phase, 'capabilities');
+    assert.match(capabilities.interaction.instructions, /packs sync --pack/u);
     assert.match(capabilities.interaction.instructions, /value.*--select/u);
     assert.match(capabilities.interaction.instructions, /qa\.verify.*默认加载.*不询问/u);
     assert.equal(capabilities.fields.length, 1);
@@ -609,6 +615,42 @@ test('project intake offers development capabilities as one multi-select after b
   const details = harness('form', 'create', '--phase', 'details', '--root', proposedRoot, '--select', 'go-server.adapter');
   assert.deepEqual(details.forms.map(form => form.capability), ['go-server.adapter']);
   assert.ok(!fs.existsSync(proposedRoot));
+});
+
+test('local adapters appear in create and add forms without entering the published map', t => {
+  const root = temporary(t);
+  const pack = path.join(root, 'bifang-skills-for-local');
+  const skill = '.agents/skills/local-adapter/SKILL.md';
+  const runner = '.agents/skills/local-adapter/workspace.mjs';
+  fs.mkdirSync(path.dirname(path.join(pack, skill)), { recursive: true });
+  fs.writeFileSync(path.join(pack, skill), '---\nname: local-adapter\ndescription: Local development project.\n---\n');
+  fs.writeFileSync(path.join(pack, runner), 'throw new Error("listing executed an adapter");\n');
+  fs.writeFileSync(path.join(pack, 'pack.json'), JSON.stringify({
+    schemaVersion: 1, id: 'local', title: 'Local Adapter',
+    capabilities: [{ id: 'local.adapter', title: 'Local Adapter', phase: 'implement', skill,
+      projectEntry: true, memberSuffix: 'local', workspaceLayout: 'nested',
+      hooks: { initialize: runner, check: runner, detect: runner } }],
+  }));
+  const source = ['--packs-dir', root];
+  for (const stage of ['create', 'add']) {
+    const form = harness('form', stage, '--workspace-members', '--phase', 'capabilities', ...source);
+    assert.deepEqual(form.fields[0].options, [
+      { value: 'local.adapter', label: 'Local Adapter', description: 'Local development project.', pack: 'local' },
+    ]);
+    assert.match(form.interaction.instructions, /相同的 --packs-dir/u);
+    assert.doesNotMatch(form.interaction.instructions, /packs sync/u);
+  }
+  assert.ok(harness('map', '--format', 'json', ...source).capabilities.some(item => item.id === 'local.adapter'));
+  assert.ok(output(engine, ['map', ...source]).includes('`local.adapter`'));
+  const published = output(engine, ['map', '--published', ...source]);
+  assert.ok(!published.includes('`local.adapter`') && published.includes('`workflow.forms`'));
+  assert.match(invoke(engine, ['map', '--published', '--format', 'json', ...source]).stderr, /仅用于 Markdown/u);
+  const { map, validate } = mapValidationFixture(t);
+  fs.writeFileSync(map, published);
+  const checked = validate(...source);
+  assert.equal(checked.status, 0, checked.stderr);
+  fs.unlinkSync(path.join(pack, runner));
+  assert.match(validate(...source).stderr, /workspace\.mjs/u);
 });
 
 test('creating and adding members keep QA out of user choices and request fields', () => {

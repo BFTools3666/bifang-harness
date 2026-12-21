@@ -719,7 +719,7 @@ export function validateCatalog(catalog) {
   }
 }
 
-export function renderMap(catalog, harnessRoot) {
+export function renderMap(catalog, harnessRoot, { published = false } = {}) {
   const labels = { prepare: '准备', implement: '实施', verify: '验证', deliver: '交付' };
   const ids = values => values.length ? values.map(id => `\`${id}\``).join('、') : '—';
   const relativeLink = (root, file) => path.relative(root, file).split(path.sep).map(encodeURIComponent).join('/');
@@ -729,7 +729,7 @@ export function renderMap(catalog, harnessRoot) {
   const lines = [
     '# 能力地图',
     '',
-    '本页由 `node scripts/harness.mjs map' + (catalog.packs.some(pack => !pack.repository) ? ' --packs-dir ..' : '') + ' --format markdown` 生成。',
+    '用 `node scripts/harness.mjs map --published --format markdown` 生成发布版，收录内置包和已登记的能力包。',
     '使用同级本地包时传 `--packs-dir <共同父目录>`。新建项目使用远端包时，用 `packs sync --pack <包 ID>` 同步所选能力包。多个包重复传入 `--pack`。查看全部远端能力时用 `packs sync`，按主题用 `discover --query <检索词>`。',
     '各端能力包声明原生构建命令和产物。Harness 通过 `build` 统一执行构建、验证和制品归档。Git、版本管理、测试验收和源码发布由对应能力包提供。',
     '按[工程与设计专项](' + sourceLocation(catalog.repository, 'WORKFLOWS.md').url +
@@ -747,7 +747,9 @@ export function renderMap(catalog, harnessRoot) {
   ];
   for (const role of catalog.roles.values()) lines.push(`| \`${role.id}\` | [${role.title}](${role.source.url}) | ${ids(role.capabilities ?? [])} |`);
   lines.push('');
+  const registered = published && new Set(readPackRegistry().map(pack => pack.id));
   for (const pack of catalog.packs) {
+    if (published && !pack.builtIn && !registered.has(pack.id)) continue;
     const heading = pack.repository ? `[${pack.title}](${pack.repository.url})` : pack.title;
     lines.push(`## ${heading}`, '',
       '| 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |',

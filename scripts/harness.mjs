@@ -45,7 +45,7 @@ const commands = {
   scope: workspaceScope,
   backend: { ...workspaceScope, stage: string, url: string, apply: { type: 'boolean' } },
   record: { ...workspaceScope, request: string, timestamp: string, apply: { type: 'boolean' } },
-  map: { format: string },
+  map: { format: string, published: { type: 'boolean' } },
   discover: { ...workspaceScope, query: string, pack: string, phase: string },
   select: { select: multiple, out: string },
   plan: rolePlan,
@@ -86,7 +86,7 @@ const help = `用法
   node scripts/harness.mjs packs sync [--pack <包 ID> ...] [--root <项目根>] [--project <ID> ...]
   node scripts/harness.mjs packs restore --root <项目根> [--project <ID>]
   node scripts/harness.mjs self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json|markdown] [--apply <摘要> | --recheck]
-  node scripts/harness.mjs map [--format json|markdown]
+  node scripts/harness.mjs map [--format json|markdown] [--published]
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
@@ -527,7 +527,8 @@ async function runSingle(command, values, stage, backend, batch) {
       throw new Error('--phase ' + values.phase + ' 不接受 --select 或 --selection');
     }
     const phase = resolveFormPhase(stage, values);
-    return json(await describeForm(stage, { selected: [], steps: [] }, { phase, members }));
+    const catalog = phase === 'capabilities' && values['packs-dir'] !== undefined ? commandCatalog(command, values) : undefined;
+    return json(await describeForm(stage, { selected: [], steps: [] }, { phase, members, catalog }));
   }
   if (values.focus && !values.selection && !values.root) throw new Error('--focus 需要 --selection 或 --root');
   if (command === 'version' && !values.root) throw new Error('需要 --root <项目根>');
@@ -586,8 +587,9 @@ async function runSingle(command, values, stage, backend, batch) {
   }
   const catalog = commandCatalog(command, values, { installed, chosen, stage });
   if (command === 'map') {
-    if (!values.format || values.format === 'markdown') return renderMap(catalog, root);
+    if (!values.format || values.format === 'markdown') return renderMap(catalog, root, { published: values.published });
     if (values.format !== 'json') throw new Error('--format 请选择 json 或 markdown');
+    if (values.published) throw new Error('--published 仅用于 Markdown 能力地图');
     return json({ roles: [...catalog.roles.values()], packs: catalog.packs, capabilities: [...catalog.capabilities.values()] });
   }
   if (command === 'validate') {
@@ -596,7 +598,7 @@ async function runSingle(command, values, stage, backend, batch) {
     orderCapabilities(catalog, catalog.capabilities.keys());
     if (values['check-map']) {
       const currentMap = fs.readFileSync(path.join(root, 'CAPABILITIES.md'), 'utf8').replaceAll('\r\n', '\n');
-      if (currentMap !== renderMap(catalog, root)) {
+      if (currentMap !== renderMap(catalog, root, { published: true })) {
         throw new Error('CAPABILITIES.md 已过期，请重新生成能力地图');
       }
     }

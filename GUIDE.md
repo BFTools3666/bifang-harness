@@ -65,7 +65,7 @@ node scripts/harness.mjs load --role developer --root /path/to/workspace --proje
 
 ### 从新建项目到页面验收
 
-1. 从 `form create --workspace-members` 或 `form add --workspace-members` 开始。`base` 和 `capabilities` 阶段不传 `--select`。用所选项的 `pack` 同步能力包，从 `details` 起把 `value` 传给 `--select`。每个成员默认加载 `qa.verify`，无需询问用户或在请求里填写 QA。空 Workspace 在追加成员时才安装成员能力。
+1. 从 `form create --workspace-members` 或 `form add --workspace-members` 开始。`base` 和 `capabilities` 阶段不传 `--select`。远端包按所选项的 `pack` 同步，本地包从 `capabilities` 起沿用相同的 `--packs-dir`。从 `details` 起把 `value` 传给 `--select`。每个成员默认加载 `qa.verify`，无需询问用户或在请求里填写 QA。空 Workspace 在追加成员时才安装成员能力。
 2. 产品经理写明角色、初始数据、操作范围和预期变化。设计人员用这些用例制作交互原型。项目经理汇总原型、Plan、适用的接口与 ADR，用户确认后交给开发人员。
 3. 设计和测试沿用同一份业务描述。在 Harness 根目录执行下面的命令，替换 Workspace 路径和成员 ID。使用定向同步时，给每条命令追加 `--cache-dir <同步返回的 cache 路径>`。
 
@@ -176,7 +176,9 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 时，填写已有项目之外的最终目录。如果用户只给了上级目录，把建议的目录名接在该目录下。追加子项目时，填写用户指定的已有下游 Workspace 根目录。在最终汇总中展示 Workspace 和各端的实际目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
 
-创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展、Go 后端服务、Rust 后端服务、Rust CLI、Rust stdio MCP 与门户网站，说明每项能创建什么，用户可以一次选择一项或多项。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
+创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示表单中的所有选项和用途，用户可以选择一项或多项。默认选项包括 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展、Go 后端服务、Rust 后端服务、Rust CLI、Rust stdio MCP 与门户网站。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
+
+本地联调时，运行 `node scripts/harness.mjs form create --workspace-members --phase capabilities --packs-dir ..`，追加成员时将 `create` 换成 `add`。表单只展示该目录中实际存在的项目适配器，包括尚未登记的本地适配器。将所需的依赖包也放在同一目录，跳过 `packs sync`，后续加载、填写表单和创建时沿用相同的 `--packs-dir`。
 
 选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，展示各端可用的起步能力并补齐适用配置。用途和需求只记录用户主动提供的内容，省略用途时用各端的开发能力名称登记。NSH 可选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建，并各自选择暂不接入后端、接入已有服务或接入同批新建的 Go Server 或 Rust Server。已有服务填写可访问的 HTTP(S) 开发地址。React Web 默认生成空白页面，可选身份认证接入指导和列表与表格能力，支付暂无创建预设。
 
@@ -798,10 +800,12 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow` 和 `guidance`。可交付制品的目标使用 `workflow: "ship"`。表单也可显示 `workflow: "project"` 的项目验收项，例如 NSH 的 TUI 交互验证。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于打包表单筛选和构建验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的目标值数组，供受管项目的打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用各自 Harness 表单给出的字段。
 
-开发联调可用 `--packs-dir` 指向（`packs sync` 除外，它只从远端同步）包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档：发现任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir`）时直接阻断并报错；发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库（Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析）。登记有变化时生成地图后复核。
+开发联调可用 `--packs-dir` 指向（`packs sync` 除外，它只从远端同步）包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档：发现任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir`）时直接阻断并报错；发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库（Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析）。
+
+`map --packs-dir ..` 展示全部本地能力。发布 Markdown 地图时用 `--published` 只收录内置包和已登记的能力包。`validate --check-map` 按发布版比对 `CAPABILITIES.md`，仍检查未登记的本地包。登记有变化时生成地图后复核。
 
 ```sh
-node scripts/harness.mjs map --packs-dir .. --format markdown > CAPABILITIES.md
+node scripts/harness.mjs map --packs-dir .. --published --format markdown > CAPABILITIES.md
 node scripts/harness.mjs validate --packs-dir .. --check-map
 BIFANG_TEST_PACKS_DIR=.. node --test test/*.test.mjs
 ```
