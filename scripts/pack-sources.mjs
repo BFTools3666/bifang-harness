@@ -1,11 +1,11 @@
-import { createHash } from 'node:crypto';
+import { prepareLocalPack } from './nsh-pack-files.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { assertFields, readCatalog, readJson, validateCatalog } from './catalog.mjs';
-import { byCodeUnit, digest, jsonBytes, ordinaryPath, walk } from './lifecycle-io.mjs';
+import { byCodeUnit, digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
 import { orderCapabilities } from './selection.mjs';
 import { dependencyPacks } from './pack-dependencies.mjs';
 
@@ -78,6 +78,8 @@ export function currentSources(cache) {
 const verifiedCheckouts = new Set();
 const checkoutKey = (directory, source) => directory + '\0' + source.id + '\0' + source.commit;
 const verifiedKnowledge = new Map();
+const knowledgeCatalogs = new Map();
+let verifiedCatalog;
 const packDir = id => 'bifang-skills-for-' + id;
 const snapshotDir = (cache, sources) => ordinaryPath(cacheScope(cache)?.root ?? cache, 'snapshots/' + digest(sources));
 
@@ -140,7 +142,15 @@ export function openPackCatalog(cache, registry, pins, requestedPacks) {
     throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>'
       : '已登记的能力包缓存缺失，请运行 packs sync');
   }
-  const catalog = readCatalog(snapshot.directory, sources, { requestedPacks, verifySource: snapshot.verifySource });
+  // Only the hook's single-generation view is immutable for this batch. Resolve every lock and scope first.
+  const key = verifiedKnowledge.size && sources.every(s => verifiedKnowledge.has(checkoutKey(snapshot.directory, s))) &&
+    JSON.stringify([snapshot.directory, sources, requestedPacks]);
+  let catalog = key && knowledgeCatalogs.get(key);
+  if (!catalog) {
+    catalog = readCatalog(snapshot.directory, sources, { requestedPacks, verifySource: snapshot.verifySource,
+      verifiedCatalog: key ? verifiedCatalog : undefined });
+    if (key) knowledgeCatalogs.set(key, catalog);
+  }
   if (pins === undefined && scope) {
     const missing = missingDependencies(catalog, new Map(registry.map(source => [source.id, source])));
     if (missing.length) throw new Error('定向能力包缺少依赖：' + missing.join('、') + '，请运行 packs sync');
@@ -341,44 +351,6 @@ async function syncSelectedPacks(cache, registry, ids) {
   return activateSnapshot(cache, sources);
 }
 
-// Compare a local projection directly to the pinned Git blobs, including ignored files and execute bits.
-// Windows needs a real checkout for the index modes used by the installed Skill layer.
-async function localTree(root, source) {
-  const { stdout } = await runGit('git', ['-C', root, 'ls-tree', '-rz', source.commit],
-    { ...gitOptions, maxBuffer: 32 * 1024 * 1024 });
-  const files = new Map();
-  for (const line of stdout.split('\0').slice(0, -1)) {
-    const tab = line.indexOf('\t');
-    const [mode, type, id] = line.slice(0, tab).split(' ');
-    if (!['100644', '100755'].includes(mode) || type !== 'blob') throw new Error('能力包需要普通文件：' + source.id);
-    files.set(line.slice(tab + 1), { id, executable: mode === '100755' });
-  }
-  return directory => {
-    if (!fs.lstatSync(directory, { throwIfNoEntry: false })?.isDirectory()) return false;
-    let count = 0;
-    try {
-      for (const [name, file] of walk(directory)) {
-        const entry = files.get(name);
-        if (!entry || entry.executable !== Boolean(fs.statSync(file).mode & 0o111)) return false;
-        const bytes = fs.readFileSync(file);
-        const id = createHash('sha1').update('blob ' + bytes.length + '\0').update(bytes).digest('hex');
-        if (id !== entry.id) return false;
-        count++;
-      }
-    } catch { return false; }
-    return count === files.size;
-  };
-}
-
-async function restoreLocalPack(root, source, target) {
-  fs.mkdirSync(target);
-  const parent = path.dirname(target);
-  const env = { ...gitEnv, GIT_DIR: path.join(root, '.git'), GIT_WORK_TREE: target,
-    GIT_INDEX_FILE: path.join(parent, '.' + source.id + '.index') };
-  await runGit('git', [...cacheGitConfig, '-c', 'core.hooksPath=' + path.join(parent, '.disabled-hooks'),
-    'restore', '--source=' + source.commit, '--worktree', '--', '.'], { ...gitOptions, env, cwd: target });
-}
-
 async function cleanKnowledgeCheckout(directory, source) {
   const cwd = ordinaryPath(directory, packDir(source.id));
   if (!fs.lstatSync(path.join(cwd, '.git'), { throwIfNoEntry: false })?.isDirectory() || !headMatches(directory, source)) return false;
@@ -391,7 +363,10 @@ async function cleanKnowledgeCheckout(directory, source) {
 
 export async function verifyKnowledgePacks(cache, sources) {
   const directory = ordinaryPath(cache, 'snapshots/knowledge');
-  const clean = await Promise.all(sources.map(source => verifiedKnowledge.get(checkoutKey(directory, source))?.()));
+  const clean = await Promise.all(sources.map(source => {
+    const check = verifiedKnowledge.get(checkoutKey(directory, source));
+    return typeof check === 'function' ? check() : check?.checkedByHook;
+  }));
   const changed = clean.findIndex(value => !value);
   if (changed >= 0) throw new Error('验证期间能力包缓存发生变化：' + sources[changed].id);
 }
@@ -404,7 +379,7 @@ function activateKnowledgeView(cache, sources) {
 
 // The source hook holds its cross-repository lock throughout this private, single-generation cache.
 // The normal sync/restore caches and cold regression continue to use immutable snapshot directories.
-export async function prepareKnowledgePacks(cache, registry, pins, local = {}) {
+export async function prepareKnowledgePacks(cache, registry, pins, local = {}, prepared) {
   const sources = checkedSources(registry, pins, true);
   const root = ordinaryPath(path.dirname(cache), path.basename(cache));
   if (path.basename(root) !== 'packs' || path.basename(path.dirname(root)) !== 'knowledge-cache') {
@@ -415,18 +390,32 @@ export async function prepareKnowledgePacks(cache, registry, pins, local = {}) {
   const reused = [];
   const refreshed = [];
   verifiedKnowledge.clear();
-  const results = await Promise.allSettled(sources.map(async source => {
+  knowledgeCatalogs.clear();
+  verifiedCatalog = undefined;
+  const jobs = [];
+  const remote = [];
+  for (const source of sources) {
+    const { id, commit } = source;
+    const target = ordinaryPath(directory, packDir(id));
+    if (process.platform !== 'win32' && Object.hasOwn(local, id) && local[id]) {
+      jobs.push({ root: local[id], target, id, commit });
+    } else remote.push(source);
+  }
+  for (const job of prepared ?? await Promise.all(jobs.map(job => prepareLocalPack(job, gitEnv)))) {
+    const pin = jobs.find(item => item.target === job.target && item.id === job.id && item.commit === job.commit);
+    if (!pin) throw new Error('能力包与本地快照不符：' + job.id);
+    (job.reused ? reused : refreshed).push(job.id);
+    // In hook mode the owning workers retain the manifests. The hook waits for their final pass before signing off.
+    verifiedKnowledge.set(checkoutKey(directory, pin), job.verify ?? { checkedByHook: true });
+  }
+  if (verifiedKnowledge.size !== jobs.length) throw new Error('缺少本地能力包校验结果');
+  const results = await Promise.allSettled(remote.map(async source => {
     const target = ordinaryPath(directory, packDir(source.id));
-    const localRoot = process.platform !== 'win32' && Object.hasOwn(local, source.id) && local[source.id];
-    const matches = localRoot && await localTree(localRoot, source);
-    const check = matches ? () => matches(target) : () => cleanKnowledgeCheckout(directory, source);
+    const check = () => cleanKnowledgeCheckout(directory, source);
     if (await check()) reused.push(source.id);
     else {
       fs.rmSync(target, { force: true, recursive: true });
-      if (localRoot) {
-        await restoreLocalPack(localRoot, source, target);
-        if (!check()) throw new Error('能力包检出不一致：' + source.id);
-      } else await fetchPack(directory, source);
+      await fetchPack(directory, source);
       refreshed.push(source.id);
     }
     verifiedKnowledge.set(checkoutKey(directory, source), check);
@@ -437,6 +426,7 @@ export async function prepareKnowledgePacks(cache, registry, pins, local = {}) {
   validateCatalog(catalog);
   orderCapabilities(catalog, catalog.capabilities.keys());
   activateKnowledgeView(cache, sources);
+  verifiedCatalog = catalog;
   return { catalog, reused: reused.sort(), refreshed: refreshed.sort() };
 }
 

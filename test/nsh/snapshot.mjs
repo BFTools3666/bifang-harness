@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
+import { once } from 'node:events';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { parentPort } from 'node:worker_threads';
 import { withKnowledgeBatch } from '../../scripts/harness.mjs';
 import { readHarnessRepository, readPackRegistry } from '../../scripts/catalog.mjs';
-import { writeTree } from '../../scripts/lifecycle-io.mjs';
-import { buildLayer, checkInstalledSkills, layerPath, readLayer } from '../../scripts/managed-layer.mjs';
+import { ordinaryPath, writeTree } from '../../scripts/lifecycle-io.mjs';
+import { buildLayer, checkInstalledSkills, diffFiles, layerPath, readLayer } from '../../scripts/managed-layer.mjs';
 import { planSelection } from '../../scripts/selection.mjs';
 import { validateTaskGuides } from '../../scripts/task-guides.mjs';
 import { gitOptions, knowledgeViews, packCache, prepareKnowledgePacks, verifyKnowledgePacks } from '../../scripts/pack-sources.mjs';
@@ -97,16 +99,41 @@ export function suites(evidence) {
 }
 
 // The hook pins all source heads before and after the check. Do not resolve them a second time here.
-export async function prepareKnowledge(report, { sources, origins, local }) {
+export async function prepareKnowledge(report, { sources, origins, local, prepared }) {
   assert.equal(path.basename(harnessRoot), 'harness');
   assert.equal(packCache(), path.resolve(harnessRoot, '../packs'));
   const harness = sources.find(s => s.id === 'harness');
   assert.equal(execFileSync('git', ['rev-parse', 'HEAD'], { ...gitOptions, cwd: harnessRoot }).trim(), harness.commit);
   const pins = sources.filter(s => s !== harness);
-  const { catalog, ...packs } = await prepareKnowledgePacks(packCache(), readPackRegistry(), pins, local);
+  const [{ results, error }] = await once(prepared, 'message');
+  if (error) throw error;
+  const { catalog, ...packs } = await prepareKnowledgePacks(packCache(), readPackRegistry(), pins, local, results);
   report.sources = [harness, ...catalog.packSources];
   report.cache = { origins, packs };
   return catalog;
+}
+
+// Only the hook's private installation is replaceable. Always render the new layer from the pinned sources.
+function installKnowledgeLayer(app, { files, lock }) {
+  const root = ordinaryPath(app, layerPath);
+  let changes;
+  if (fs.existsSync(root)) {
+    try {
+      const previous = readLayer(app);
+      if (previous.sha256 === lock.sha256) return;
+      changes = diffFiles(previous.files, lock.files);
+    } catch { /* Rebuild an incomplete or damaged private layer. */ }
+    if (!changes || changes.some(item => item.action !== 'update')) fs.rmSync(root, { recursive: true });
+    else {
+      const updated = new Map();
+      for (const name of ['inventory.json', ...changes.map(item => item.path)]) {
+        fs.unlinkSync(ordinaryPath(root, name));
+        updated.set(name, files.get(name));
+      }
+      files = updated;
+    }
+  }
+  writeTree(root, files);
 }
 
 // Install only the selected Skills. No application creation hooks or native tools run here.
@@ -126,12 +153,14 @@ export async function verifyKnowledge(report, scratch, evidence, changes, catalo
   const capabilities = [...catalog.capabilities.values()].filter(c => !affected || names.has(skillName(c)));
   validateTaskGuides({ capabilities });
   const plan = planSelection(catalog, ['nsh.desktop']);
-  const app = path.join(scratch, 'knowledge');
-  const { files } = buildLayer(plan, catalog, harnessRoot);
-  writeTree(path.join(app, layerPath), files);
-  const verify = (lookup, inventory) => {
+  const app = report.cache && process.platform !== 'win32' ? ordinaryPath(path.dirname(packCache()), 'installed') : path.join(scratch, 'knowledge');
+  const bundle = buildLayer(plan, catalog, harnessRoot);
+  installKnowledgeLayer(app, bundle);
+  const verify = async (lookup, inventory) => {
+    assert.equal(inventory.sha256, bundle.lock.sha256);
     checkInstalledSkills(app, inventory, plan, catalog.roles, affected ? names : undefined);
-    return verifySnapshot({ root: app, app, report, lookup }, inventory, scratch, evidence, cases);
+    await verifySnapshot({ root: app, app, report, lookup }, inventory, scratch, evidence, cases);
+    if (report.cache) parentPort.postMessage('guides-checked');
   };
   if (report.cache) {
     await withKnowledgeBatch(app, verify);

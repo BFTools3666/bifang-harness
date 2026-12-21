@@ -7,8 +7,8 @@ import { ordinaryPath, projectStatePath } from './lifecycle-io.mjs';
 const index = 'references/task-guides.json';
 const guidePath = /^(?:SKILL\.md|references\/[a-z0-9]+(?:-[a-z0-9]+)*\.md)$/u;
 
-function matchesTrigger(query, trigger) {
-  const term = normalize(trigger);
+function matchesTrigger(query, term) {
+  if (!query.includes(term)) return false;
   const start = /^[a-z0-9]/u.test(term) ? '(?<![a-z0-9])' : '';
   const end = /[a-z0-9]$/u.test(term) ? '(?![a-z0-9])' : '';
   if (!start && !end) return query.includes(term);
@@ -46,9 +46,14 @@ export function validateTaskGuides(catalog) {
   for (const capability of catalog.capabilities.values()) readIndex(path.dirname(capability.skill), capability);
 }
 
+function prepareTerms(entry) {
+  return { ...entry, phrases: entry.triggers.map(normalize), subjects: entry.topics?.map(normalize) ?? [] };
+}
+
 export function matchedTerms(entry, query, topics = taskTopics(query)) {
-  const matched = entry.triggers.filter(trigger => matchesTrigger(query, trigger));
-  for (const topic of entry.topics ?? []) if (topics.has(normalize(topic))) matched.push(topic);
+  const { phrases, subjects } = entry.phrases ? entry : prepareTerms(entry);
+  const matched = entry.triggers.filter((trigger, i) => matchesTrigger(query, phrases[i]));
+  for (const [i, topic] of (entry.topics ?? []).entries()) if (topics.has(subjects[i])) matched.push(topic);
   return matched;
 }
 
@@ -57,7 +62,7 @@ export function loadTaskGuides(catalog, plan, task, project, installed) {
   return prepareTaskGuides(catalog, plan, project, installed)(task);
 }
 
-export function prepareTaskGuides(catalog, plan, project, installed) {
+export function prepareTaskGuides(catalog, plan, project, installed, batch) {
   const packs = new Set(plan.steps.map(step => step.pack));
   const active = new Set(plan.steps.map(step => step.id));
   const files = new Set(installed?.files.map(record => record.path));
@@ -71,7 +76,10 @@ export function prepareTaskGuides(catalog, plan, project, installed) {
     const relative = 'skills/' + path.basename(source);
     const directory = files.has(relative + '/' + index)
       ? projectStatePath(project, 'bifang/' + relative) : source;
-    indexes.push({ capability: capability.id, directory, entries: readIndex(directory, capability) });
+    const key = batch && JSON.stringify([directory, capability.omitFromDownstream]);
+    const entries = batch?.indexes.get(key) ?? readIndex(directory, capability).map(prepareTerms);
+    batch?.indexes.set(key, entries);
+    indexes.push({ capability: capability.id, directory, entries });
   }
   return task => {
     const query = normalize(task);
@@ -82,7 +90,9 @@ export function prepareTaskGuides(catalog, plan, project, installed) {
         const matched = matchedTerms(entry, query, topics);
         if (!matched.length) continue;
         const file = ordinaryPath(directory, entry.file);
-        guides.push({ capability, file, matched, content: fs.readFileSync(file, 'utf8') });
+        const content = batch?.contents.get(file) ?? fs.readFileSync(file, 'utf8');
+        batch?.contents.set(file, content);
+        guides.push({ capability, file, matched, content });
       }
     }
     return guides;

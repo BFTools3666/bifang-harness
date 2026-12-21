@@ -56,6 +56,7 @@ export async function verifyGuides({ app, target, lookup = queryKnowledge }, emp
   const layer = path.join(app, '.harness/bifang');
   const discovery = await discover(empty, scoped, cases, lookup);
   const links = new Set();
+  const checked = new Map();
   async function load(cache, role, query, checkUpdate) {
     const result = await lookup('load', ...target, '--role', role, '--task', query, '--cache-dir', cache);
     assert.equal(result.role.id, role);
@@ -65,8 +66,13 @@ export async function verifyGuides({ app, target, lookup = queryKnowledge }, emp
     }
     return result.taskGuides.map(g => {
       assert(g.file.startsWith(layer + path.sep) && g.content.trim() && g.matched.length, query);
-      assert.equal(read(g.file), g.content);
       const file = path.relative(layer, g.file).split(path.sep).join('/');
+      if (lookup !== queryKnowledge && checked.has(file)) {
+        const previous = checked.get(file);
+        assert.equal(g.content, previous.content);
+        return { file, matched: g.matched, sha256: previous.sha256 };
+      }
+      assert.equal(read(g.file), g.content);
       if (file === runtime) {
         for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs', 'knowledge', 'full', '检索和加载',
           'affected', 'fallback', '受影响的检索词', 'knowledge-cache', 'cache.origins', 'cache.packs', '同一 Node 进程', '逐词检索', '文件清单、内容和执行权限',
@@ -79,7 +85,9 @@ export async function verifyGuides({ app, target, lookup = queryKnowledge }, emp
         assert(fs.existsSync(target), url);
         links.add(path.relative(layer, target));
       }
-      return { file, matched: g.matched, sha256: sha256(g.content) };
+      const hash = sha256(g.content);
+      checked.set(file, { content: g.content, sha256: hash });
+      return { file, matched: g.matched, sha256: hash };
     });
   }
   const loads = [];

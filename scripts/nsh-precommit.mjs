@@ -1,14 +1,17 @@
-// Copied into the three source repositories by the Git Skill. Keep this file self-contained.
+// Installed together with the local pack verifier by the Git Skill.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, promisify } from 'node:util';
-import { Worker } from 'node:worker_threads';
+import { MessageChannel, Worker } from 'node:worker_threads';
+import { startLocalPacks } from './nsh-pack-files.mjs';
+import { ordinaryPath } from './lifecycle-io.mjs';
 
 const run = promisify(execFile);
 const read = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -70,12 +73,11 @@ function knowledgeFile(file) {
 
 // Only cache immutable objects for this invocation. --batch frames blobs by byte length, not by line.
 const blobs = new Map();
-function readBlobs(root, ids, env) {
+async function readBlobs(root, ids, env) {
   const missing = [...new Set(ids)].filter(id => !blobs.has(id));
   if (!missing.length) return;
-  const bytes = execFileSync('git', ['cat-file', '--batch'], {
-    cwd: root, env, input: missing.join('\n') + '\n', maxBuffer: 64 * 1024 * 1024,
-  });
+  const batch = run('git', ['cat-file', '--batch'], { cwd: root, env, encoding: 'buffer', maxBuffer: 64 * 1024 * 1024 });
+  const [{ stdout: bytes }] = await Promise.all([batch, pipeline([missing.join('\n') + '\n'], batch.child.stdin)]);
   let offset = 0;
   for (const id of missing) {
     const start = bytes.indexOf(10, offset) + 1;
@@ -105,7 +107,7 @@ async function knowledgeChanges(sources, env) {
     }
     const entry = changes.find(c => c.file === manifest);
     if (entry) {
-      readBlobs(root, changes.filter(c => c.status === 'M').flatMap(c => [c.oldBlob, c.newBlob]), env);
+      await readBlobs(root, changes.filter(c => c.status === 'M').flatMap(c => [c.oldBlob, c.newBlob]), env);
       const fields = sha => runtimeFields(JSON.parse(blobs.get(sha)), catalog);
       if (!isDeepStrictEqual(fields(entry.oldBlob), fields(entry.newBlob))) return;
     }
@@ -119,10 +121,11 @@ function covers(previous, changes) {
   return previous && changes && changes.every(change => previous.some(item => isDeepStrictEqual(item, change)));
 }
 
-function triggered(id) {
+async function triggered(id) {
   const args = ['diff', '--cached', '--no-renames', '--no-ext-diff', '--no-textconv'];
   // Renames include both the removed and added paths. Git supplies a separate index for commit --only.
-  const files = git('.', [...args, '--name-only', '-z']).split('\0').filter(Boolean);
+  const { stdout } = await run('git', [...args, '--name-only', '-z'], { maxBuffer: 32 * 1024 * 1024 });
+  const files = stdout.split('\0').filter(Boolean);
   if (files.some(file => relevant(id, file))) return true;
   if (!files.length) return false;
   const patch = git('.', [...args, '--unified=0', '--', '*.md', '*.json', '*.mjs']);
@@ -130,29 +133,119 @@ function triggered(id) {
     (id === 'nsh' && /^[+-](?![+-]).*\bTSX\b/imu.test(patch));
 }
 
-function isolatedEnvironment() {
+async function isolatedEnvironment() {
   const env = { ...process.env, GIT_TERMINAL_PROMPT: '0' };
-  for (const key of [...git('.', ['rev-parse', '--local-env-vars']).split(/\r?\n/u), 'GIT_PREFIX',
+  const { stdout } = await run('git', ['rev-parse', '--local-env-vars']);
+  for (const key of [...stdout.trim().split(/\r?\n/u), 'GIT_PREFIX',
     'NODE_TEST_CONTEXT', 'BIFANG_TEST_PACKS_DIR', 'BIFANG_PACKS_CACHE', 'BIFANG_NSH_REPORT']) delete env[key];
   return env;
 }
 
 // Only a simple local config is self-contained. Let Git resolve includes and shared repositories every time.
-const origins = new Map();
-async function originUrl(root, env) {
+function simpleConfig(root) {
   if (!checkout(root)) return;
   const file = path.join(root, '.git/config');
   const bytes = fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() && fs.readFileSync(file);
-  const plain = bytes && !/\[\s*(?:include|extensions)/iu.test(bytes) && !fs.existsSync(path.join(root, '.git/commondir'));
-  if (plain && origins.get(root)?.bytes.equals(bytes)) return origins.get(root).url;
+  if (bytes && !/\[\s*(?:include|extensions)/iu.test(bytes) && !fs.existsSync(path.join(root, '.git/commondir'))) return digest(bytes);
+}
+
+// Only remember Git's own answer for an exact, self-contained config. Includes always go back to Git.
+async function originUrl(root, env, origins) {
+  if (!checkout(root)) {
+    delete origins[root];
+    return;
+  }
+  const hash = simpleConfig(root);
+  if (hash && origins[root]?.hash === hash) return origins[root].url;
+  delete origins[root];
   const result = await run('git', originArgs, { cwd: root, env }).catch(() => undefined);
-  if (plain && result && fs.readFileSync(file).equals(bytes)) origins.set(root, { bytes, url: result.stdout });
+  if (hash && result && simpleConfig(root) === hash) origins[root] = { hash, url: result.stdout.trim() };
   return result?.stdout;
 }
 
-async function snapshot({ harness, packs, id }, env) {
+function pinnedFiles(pin, commit) {
+  if (pin && pin.commit === commit && digest(commit + '\0' + pin.manifest) === pin.hash) return pin.manifest;
+}
+
+export async function packOrigins(packs, registry, state) {
+  const origins = {};
+  const env = await isolatedEnvironment();
+  let previous;
+  try {
+    const file = ordinaryPath(path.dirname(state), 'bifang-nsh-check/sources.json');
+    if (fs.existsSync(file)) previous = read(file).origins;
+  } catch { /* Recreate incomplete installation metadata. */ }
+  await Promise.all(registry.map(async ({ id, url, branch }) => {
+    const root = path.join(packs, 'bifang-skills-for-' + id);
+    if (previous?.[root]) origins[root] = previous[root];
+    await originUrl(root, env, origins);
+    if (origins[root] && !matchesUrl(origins[root].url, url)) delete origins[root];
+    if (!origins[root] || ['nsh', 'rust'].includes(id) || process.platform === 'win32') return;
+    // Pin the file list when installing the hook. Staged repositories always need a live manifest.
+    try {
+      const commit = await packHead(root, branch, origins[root], env);
+      if (pinnedFiles(origins[root].files, commit)) return;
+      const { stdout } = await run('git', ['ls-tree', '-rz', commit], { cwd: root, env, maxBuffer: 32 * 1024 * 1024 });
+      origins[root].files = { commit, manifest: stdout, hash: digest(commit + '\0' + stdout) };
+    } catch {
+      delete origins[root].files;
+      delete origins[root].commit;
+    }
+  }));
+  return origins;
+}
+
+// Seed only a missing private cache. A simultaneous commit or installer keeps its own directory.
+export async function seedKnowledgeCache(state, origins, harness, repository) {
+  const cache = path.join(state, 'knowledge-cache');
+  const peers = Object.entries(origins).filter(([, source]) => source.files);
+  if (fs.existsSync(cache) || !peers.length || process.platform === 'win32') return;
+  const stage = fs.mkdtempSync(path.join(state, '.prepare-'));
+  let checks;
+  try {
+    const env = await isolatedEnvironment();
+    const directory = path.join(stage, 'packs/snapshots/knowledge');
+    fs.mkdirSync(directory, { recursive: true });
+    const jobs = peers.map(([root, { commit, files }]) => ({
+      root, commit, manifest: pinnedFiles(files, commit), target: path.join(directory, path.basename(root)),
+      id: path.basename(root).slice('bifang-skills-for-'.length),
+    }));
+    checks = startLocalPacks(jobs, env);
+    const tree = git(harness, ['rev-parse', '--verify', 'HEAD^{tree}'], env);
+    await cachedOrigin({ ...repository, id: 'harness', root: harness, tree }, stage, env, { refreshed: [] });
+    const { error } = await checks.ready;
+    if (error) throw error;
+    await checks.finish(false);
+    if (!fs.existsSync(cache)) fs.renameSync(stage, cache);
+  } catch (error) {
+    log('无法预备本地缓存，提交时将重新校验：' + error.message);
+  } finally {
+    await checks?.finish(false);
+    fs.rmSync(stage, { recursive: true, force: true });
+  }
+}
+
+async function packHead(root, branch, origin, env) {
+  const ref = 'refs/heads/' + branch;
+  // Reuse only Git's exact previous answer for a simple loose ref. Packed, symbolic and changed refs use Git.
+  if (origin?.commit && /^(main|master)$/u.test(branch)) {
+    const file = path.join(root, '.git', ref);
+    if (fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() &&
+        fs.readFileSync(file, 'utf8') === origin.commit + '\n') return origin.commit;
+  }
+  const { stdout } = await run('git', ['rev-parse', '--verify', ref + '^{commit}'], { cwd: root, env });
+  if (origin) origin.commit = stdout.trim();
+  return stdout.trim();
+}
+
+async function snapshot({ harness, packs, id, origins }, env) {
   const staged = async (root, name) => (await run('git', ['write-tree'], { cwd: root, env: name === id ? process.env : env })).stdout.trim();
-  const tree = await staged(harness, 'harness');
+  const stagedRoots = new Map();
+  const [tree, harnessUrl] = await Promise.all([staged(harness, 'harness'), originUrl(harness, env, origins),
+    ...['nsh', 'rust'].map(async name => {
+      const root = path.join(packs, 'bifang-skills-for-' + name);
+      if (origins[root] && origins[root].hash === simpleConfig(root)) stagedRoots.set(root, await staged(root, name));
+    })]);
   const key = tree + ':scripts/catalog.json';
   if (!blobs.has(key)) blobs.set(key, git(harness, ['show', key], env));
   const catalog = JSON.parse(blobs.get(key));
@@ -163,19 +256,16 @@ async function snapshot({ harness, packs, id }, env) {
     }
     const root = name === 'harness' ? harness : path.join(packs, 'bifang-skills-for-' + name);
     const source = { id: name, url, branch };
-    const origin = await originUrl(root, env);
+    const origin = name === 'harness' ? harnessUrl : await originUrl(root, env, origins);
     const local = origin && matchesUrl(origin, url);
     if (name === 'harness' && !local) throw new Error('Harness 仓库与源码登记不一致');
     if (name === id && (!local || fs.realpathSync(root) !== fs.realpathSync('.'))) throw new Error('当前仓库与源码登记不一致');
     if (local && ['harness', 'nsh', 'rust'].includes(name)) {
-      return { ...source, root, tree: name === 'harness' ? tree : await staged(root, name) };
+      return { ...source, root, tree: name === 'harness' ? tree : stagedRoots.get(root) ?? await staged(root, name) };
     }
     // Other packs contribute only their published branch or local main, never unstaged files.
+    if (local) return { ...source, root, commit: await packHead(root, branch, origins[root], env) };
     const ref = 'refs/heads/' + branch;
-    if (local) {
-      const { stdout } = await run('git', ['rev-parse', '--verify', ref + '^{commit}'], { cwd: root, env });
-      return { ...source, root, commit: stdout.trim() };
-    }
     const { stdout } = await run('git', ['ls-remote', '--exit-code', '--refs', url, ref], { env, timeout: 60_000 });
     return { ...source, commit: stdout.split('\t')[0] };
   }));
@@ -197,10 +287,13 @@ async function stageOrigin(source, scratch, env, reuse = false) {
     ]);
     fs.writeFileSync(path.join(root, '.git/objects/info/alternates'), objects.stdout.trimEnd() + '\n');
   }
-  source.commit = await command('-c', 'user.name=Harness', '-c', 'user.email=check@example.invalid',
-    'commit-tree', source.tree, '-m', 'NSH staged snapshot');
-  await command('update-ref', 'HEAD', source.commit);
-  if (source.id === 'harness') await command('read-tree', '--reset', '-u', 'HEAD');
+  const publish = async () => {
+    source.commit = await command('-c', 'user.name=Harness', '-c', 'user.email=check@example.invalid',
+      'commit-tree', source.tree, '-m', 'NSH staged snapshot');
+    await command('update-ref', 'HEAD', source.commit);
+  };
+  const jobs = await Promise.allSettled([publish(), source.id === 'harness' && command('read-tree', '--reset', '-u', source.tree)]);
+  for (const job of jobs) if (job.status === 'rejected') throw job.reason;
   return root;
 }
 
@@ -239,10 +332,11 @@ async function cachedOrigin(source, cache, env, stats) {
   return root;
 }
 
-async function regression(sources, state, env, mode, changes) {
+async function regression(sources, state, env, mode, changes, origins, recheck) {
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-check-'));
   const output = path.join(scratch, 'report');
   const verification = path.join(output, 'verification');
+  let checking;
   try {
     const child = { ...env, GIT_CONFIG_COUNT: String(sources.length) };
     const stats = { reused: [], refreshed: [] };
@@ -252,6 +346,15 @@ async function regression(sources, state, env, mode, changes) {
       const entry = fs.lstatSync(cache, { throwIfNoEntry: false });
       if (entry && !entry.isDirectory()) throw new Error('无效的知识缓存目录');
       if (!entry) fs.mkdirSync(cache, { mode: 0o700 });
+      // Local trees are already pinned. Check them while preparing the staged Harness and loading its runner.
+      const directory = ordinaryPath(cache, 'packs/snapshots/knowledge');
+      fs.mkdirSync(directory, { recursive: true });
+      const jobs = sources.filter(s => s.root && s.id !== 'harness' && process.platform !== 'win32').map(s => {
+        const pin = origins[s.root]?.files;
+        const manifest = pinnedFiles(pin, s.commit);
+        return { root: s.root, target: ordinaryPath(directory, 'bifang-skills-for-' + s.id), id: s.id, commit: s.tree ?? s.commit, manifest };
+      });
+      checking = startLocalPacks(jobs, env);
     }
     const staged = await Promise.allSettled(sources.map(source => {
       if (!source.tree) return source.root;
@@ -270,10 +373,10 @@ async function regression(sources, state, env, mode, changes) {
       child['GIT_CONFIG_VALUE_' + i] = url;
     }
     if (changes) {
-      for (const source of sources.filter(s => s.tree)) {
+      await Promise.all(sources.filter(s => s.tree).map(async source => {
         const modified = changes.filter(c => c.id === source.id && c.status === 'M');
-        readBlobs(source.root, modified.flatMap(c => [c.oldBlob, c.newBlob]), env);
-      }
+        await readBlobs(source.root, modified.flatMap(c => [c.oldBlob, c.newBlob]), env);
+      }));
       const records = changes.map(({ id, file, status, oldBlob, newBlob }) => {
         if (status !== 'M') return { id, file, status };
         return { id, file, status, before: blobs.get(oldBlob), after: blobs.get(newBlob) };
@@ -282,10 +385,24 @@ async function regression(sources, state, env, mode, changes) {
       child.BIFANG_NSH_REPORT = output;
       child.BIFANG_PACKS_CACHE = path.join(cache, 'packs');
       // Isolate the staged runner's environment and exit code without starting another Node process.
+      const { port1, port2 } = new MessageChannel();
       const worker = new Worker(path.join(cache, 'harness/test/nsh-regression.test.mjs'), {
-        env: child, argv: ['--remote', '--knowledge'], workerData: { changes: records, sources: pins, origins: stats, local },
+        env: child, argv: ['--remote', '--knowledge'], transferList: [port2],
+        workerData: { changes: records, sources: pins, origins: stats, local, prepared: port2 },
       });
+      checking.ready.then(message => {
+        for (const job of message.results ?? []) {
+          const pin = sources.find(s => s.id === job.id);
+          if (job.commit !== (pin?.tree ?? pin?.commit)) message.error = new Error('本地能力包校验版本不一致');
+          else job.commit = pin.commit;
+        }
+        port1.postMessage(message);
+        port1.close();
+      });
+      worker.once('message', message => { if (message === 'guides-checked') checking.finish(true); });
       const [code] = await once(worker, 'exit');
+      const { error } = await checking.ready;
+      if (error) throw error;
       if (code !== 0) throw new Error('检索和加载验证失败');
     } else {
       execFileSync(process.execPath, ['test/nsh-remote.mjs', '--output', output], {
@@ -308,7 +425,10 @@ async function regression(sources, state, env, mode, changes) {
       const packs = result.cache?.packs;
       if (packs) log('已复用源码 ' + stats.reused.length + ' 个，能力包 ' + packs.reused.length + ' 个');
     }
+    const [errors] = await Promise.all([checking?.finish(true), recheck()]);
+    for (const error of errors ?? []) if (error) throw error;
   } finally {
+    await checking?.finish(false);
     try {
       if (fs.existsSync(verification)) fs.cpSync(verification, path.join(state, 'verification'), { recursive: true });
     } finally {
@@ -322,7 +442,9 @@ function toolVersions() {
 }
 
 function fingerprint(sources) {
-  return digest(JSON.stringify([digest(fs.readFileSync(import.meta.filename)), process.platform, process.arch,
+  const scripts = ['nsh-precommit.mjs', 'nsh-pack-files.mjs', 'lifecycle-io.mjs']
+    .map(file => digest(fs.readFileSync(path.join(import.meta.dirname, file))));
+  return digest(JSON.stringify([scripts, process.platform, process.arch,
     process.version, sources.map(s => [s.id, s.url, s.branch, s.tree ?? s.commit])]));
 }
 
@@ -347,14 +469,15 @@ async function acquire(lock) {
       if (error.code === 'ESRCH') fs.rmSync(lock, { force: true });
       else if (error.code !== 'ENOENT') throw error;
     }
-    await delay(500);
+    await delay(Date.now() - start < 1000 ? 25 : 500);
   }
 }
 
 async function main() {
   const config = read(path.join(import.meta.dirname, 'sources.json'));
-  if (!triggered(config.id)) return;
-  const env = isolatedEnvironment();
+  config.origins ??= {};
+  const [needed, env] = await Promise.all([triggered(config.id), isolatedEnvironment()]);
+  if (!needed) return;
   const state = path.join(config.harness, '.git/bifang-nsh-check');
   const lock = path.join(state, 'running');
   const receipt = path.join(state, 'last.json');
@@ -387,10 +510,18 @@ async function main() {
     save(false);
     fs.rmSync(path.join(state, 'verification'), { recursive: true, force: true });
     log('开始本地' + name + ' ' + label);
-    await regression(sources, state, env, mode, changes);
-    const current = await snapshot(config, env);
-    if (fingerprint(current) !== key || (mode === 'full' ? !isDeepStrictEqual(versions, toolVersions())
-      : !covers(changes, await knowledgeChanges(current, env)))) throw new Error('回归期间源码或工具已变化，请重新提交');
+    try {
+      await regression(sources, state, env, mode, changes, config.origins, async () => {
+        const current = await snapshot(config, env);
+        if (fingerprint(current) !== key || (mode === 'full' ? !isDeepStrictEqual(versions, toolVersions())
+          : !covers(changes, await knowledgeChanges(current, env)))) throw new Error('回归期间源码或工具已变化，请重新提交');
+      });
+    } catch (error) {
+      if (fs.existsSync(report) && read(report).passed) {
+        fs.writeFileSync(report, JSON.stringify({ ...read(report), passed: false, error: error.message }, null, 2) + '\n');
+      }
+      throw error;
+    }
     save(true);
     log(name + '通过 ' + label + '，耗时 ' + ((performance.now() - start) / 1000).toFixed(1) + ' 秒');
   } finally {

@@ -26,27 +26,34 @@ export function discoveryTerms(query) {
 }
 
 /** 保留整条能力的匹配优先级。同包不同能力可以由各自的精确关键词共同覆盖一次组合查询。 */
-export function searchEntries(entries, query) {
+export function prepareSearch(entries) {
+  const index = entries.map(({ item, fields, detail }) => {
+    const names = fields.map(normalizeQuery);
+    return { item, names: new Set(names), text: names.join('\0'), description: normalizeQuery(detail) };
+  });
+  return query => searchEntries(index, query);
+}
+
+function searchEntries(entries, query) {
   const terms = discoveryTerms(query);
+  const phrase = terms.join(' ');
   const coverage = new Map();
   const hits = [];
-  for (const { item, fields, detail } of entries) {
-    const names = fields.map(normalizeQuery);
-    const description = normalizeQuery(detail);
+  for (const { item, names, text, description } of entries) {
     let score = 0;
     let complete = true;
     let exact = false;
     for (const term of terms) {
-      if (names.includes(term)) {
+      if (names.has(term)) {
         score += 2;
         exact = true;
         if (!coverage.has(item.pack)) coverage.set(item.pack, new Set());
         coverage.get(item.pack).add(term);
-      } else if (names.some(name => name.includes(term))) score++;
+      } else if (term.includes('\0') ? [...names].some(name => name.includes(term)) : text.includes(term)) score++;
       else if (!description.includes(term)) complete = false;
     }
     if (!complete && !exact) continue;
-    if (names.includes(terms.join(' '))) score += 2;
+    if (names.has(phrase)) score += 2;
     hits.push({ item, score, complete });
   }
   return hits.filter(hit => hit.complete || coverage.get(hit.item.pack)?.size === terms.length);

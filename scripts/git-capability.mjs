@@ -3,7 +3,7 @@ import path from 'node:path';
 import { digest, importCapabilityScript, skillResourceFor } from './lifecycle-io.mjs';
 import { managedRustMembers, rustQuality } from './deslop.mjs';
 import { readHarnessRepository, readPackRegistry } from './catalog.mjs';
-import { sourceMatches } from './nsh-precommit.mjs';
+import { packOrigins, seedKnowledgeCache, sourceMatches } from './nsh-precommit.mjs';
 import { cargoBuildResource } from './stage-runner.mjs';
 
 const repository = steps => importCapabilityScript(steps, 'git.release', 'scripts/repository.mjs',
@@ -31,12 +31,16 @@ export function nshSources(harnessRoot, packsDir, target) {
 }
 
 export async function installNshChecks({ harness, packs, roots }, catalog) {
-  const script = fs.readFileSync(new URL('./nsh-precommit.mjs', import.meta.url));
+  const scripts = Object.fromEntries(['nsh-precommit.mjs', 'nsh-pack-files.mjs', 'lifecycle-io.mjs']
+    .map(file => [file, fs.readFileSync(new URL(file, import.meta.url))]));
+  const state = path.join(harness, '.git/bifang-nsh-check');
+  const origins = await packOrigins(packs, readPackRegistry(), state);
   for (const [id, root] of Object.entries(roots)) {
     const driver = await gitDriver({ steps: [catalog.capabilities.get('git.release')] }, { root });
-    if (!driver.installNshHook) throw new Error('Git 能力包缺少 NSH 提交检查');
-    driver.installNshHook({ 'nsh-precommit.mjs': script, 'sources.json': Buffer.from(JSON.stringify({ id, harness, packs })) });
+    if (!driver.nshHookFiles?.includes('nsh-pack-files.mjs')) throw new Error('Git 能力包缺少 NSH 能力包校验脚本');
+    driver.installNshHook({ ...scripts, 'sources.json': Buffer.from(JSON.stringify({ id, harness, packs, origins })) });
   }
+  await seedKnowledgeCache(state, origins, harness, readHarnessRepository());
 }
 
 export function rustCommitScripts(plan, cargoConfigFile) {

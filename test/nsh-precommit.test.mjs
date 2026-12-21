@@ -19,6 +19,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 assert(!process.env.GIT_INDEX_FILE && !process.env.BIFANG_TEST_PACKS_DIR && !process.env.NODE_TEST_CONTEXT);
 import { isMainThread, workerData } from 'node:worker_threads';
+import { once } from 'node:events';
 const config = JSON.parse(fs.readFileSync(path.join(import.meta.dirname, '../scripts/catalog.json')));
 const sources = [];
 const mode = process.argv.includes('--knowledge') ? 'knowledge' : 'full';
@@ -26,6 +27,9 @@ const text = { mode };
 assert.equal(isMainThread, mode === 'full');
 let cwd = process.cwd();
 if (mode === 'knowledge') {
+  const [{ results, error }] = await once(workerData.prepared, 'message');
+  if (error) throw error;
+  for (const pack of results) assert.equal(pack.commit, workerData.sources.find(s => s.id === pack.id).commit);
   text.changes = workerData.changes;
   text.origins = workerData.origins;
   cwd = path.join(path.dirname(process.env.BIFANG_NSH_REPORT), 'clones');
@@ -49,7 +53,7 @@ if (files?.includes('nsh/docs/incomplete.md')) files.pop();
 fs.writeFileSync(path.join(output, 'results.json'), JSON.stringify({ passed: true, sources, mode, scope: 'affected', files, discovery: 1, loads: 1 }));
 `;
 
-async function fixture(t) {
+async function fixture(t, withPeer = false) {
   const parent = temporaryDirectory(t, 'nsh hook ');
   const harness = path.join(parent, 'bifang-harness');
   const nsh = path.join(parent, 'bifang-skills-for-nsh');
@@ -70,7 +74,9 @@ async function fixture(t) {
   };
   const repo = root => ({ url: 'https://github.com/BFTools3666/' + path.basename(root), branch: 'main' });
   const catalog = { harnessRepository: repo(harness), externalPacks: { nsh: repo(nsh), rust: repo(rust) } };
-  for (const root of [harness, nsh, rust]) {
+  const peer = path.join(parent, 'bifang-skills-for-go-server');
+  if (withPeer) catalog.externalPacks['go-server'] = repo(peer);
+  for (const root of [harness, nsh, rust, ...(withPeer ? [peer] : [])]) {
     git(parent, 'init', '--template=', '-b', 'main', root);
     git(root, 'config', 'user.name', 'Developer');
     git(root, 'config', 'user.email', 'tester@example.invalid');
@@ -92,7 +98,7 @@ async function fixture(t) {
   const calls = () => fs.existsSync(trace) ? fs.readFileSync(trace, 'utf8').trim().split('\n').map(JSON.parse) : [];
   const commit = (root, ...files) => promisify(execFile)('git', ['commit', '-qm', 'Change', ...files], options(root));
   const nativeTools = () => fs.existsSync(trace + '.tools');
-  return { harness, nsh, rust, stage, git, commit, calls, parent, nativeTools };
+  return { harness, nsh, rust, peer, stage, git, commit, calls, parent, nativeTools };
 }
 
 test('partial or missing results cannot pass a parallel project check', async () => {
@@ -110,7 +116,7 @@ test('partial or missing results cannot pass a parallel project check', async ()
 
 test('NSH paths cover shared creation, guides, lifecycle, Cargo and warning checks', () => {
   for (const file of ['scripts/workspace-cargo.mjs', 'scripts/stage-runner.mjs', 'test/nsh/snapshot.mjs',
-    'test/nsh-regression.test.mjs', 'scripts/task-guides.mjs']) assert(relevant('harness', file), file);
+    'test/nsh-regression.test.mjs', 'scripts/task-guides.mjs', 'scripts/nsh-pack-files.mjs']) assert(relevant('harness', file), file);
   for (const file of ['test/cargo-regression.mjs', '.agents/skills/bifang-rust-core/assets/core-workspace/Cargo.toml']) {
     assert(relevant('rust', file), file);
   }
@@ -263,6 +269,42 @@ test('the same staged tree needs fresh checks for a different documentation delt
   assert.deepEqual(calls()[1].changes, [{ id: 'nsh', file: 'README.md', status: 'M', before: 'old', after: 'new' }]);
   assert.equal(calls()[2].changes[0].status, 'A');
 });
+
+test('prepared pins survive packed refs, reject changed bytes or a moved peer, and repair on retry',
+  { skip: process.platform === 'win32' }, async t => {
+    const { harness, nsh, peer, stage, git, commit, calls } = await fixture(t, true);
+    const state = path.join(harness, '.git/bifang-nsh-check');
+    const copy = path.join(state, 'knowledge-cache/packs/snapshots/knowledge/bifang-skills-for-go-server/test/nsh.txt');
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'base');
+    const file = path.join(nsh, '.git/bifang-nsh-check/sources.json');
+    const config = JSON.parse(fs.readFileSync(file));
+    const pin = config.origins[peer];
+    assert.equal(pin.files.commit, git(peer, 'rev-parse', 'HEAD'));
+    pin.files.manifest = 'bad cached manifest\0';
+    fs.writeFileSync(file, JSON.stringify(config));
+    git(peer, 'pack-refs', '--all');
+    stage(nsh, 'docs/pause.md', 'NSH');
+    const before = git(nsh, 'rev-parse', 'HEAD');
+    const blocked = assert.rejects(commit(nsh), /验证期间能力包缓存发生变化/u);
+    for (let i = 0; i < 150 && !calls().length; i++) await delay(50);
+    const stat = fs.statSync(copy);
+    fs.writeFileSync(copy, 'fake');
+    fs.utimesSync(copy, stat.atime, stat.mtime);
+    await blocked;
+    assert.equal(git(nsh, 'rev-parse', 'HEAD'), before);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'last.json'))).passed, false);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(state, 'verification/results.json'))).passed, false);
+    const moved = assert.rejects(commit(nsh), /回归期间源码/u);
+    for (let i = 0; i < 150 && calls().length < 2; i++) await delay(50);
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'base');
+    stage(peer, 'test/nsh.txt', 'next');
+    await commit(peer);
+    await moved;
+    assert.equal(git(nsh, 'rev-parse', 'HEAD'), before);
+    await commit(nsh);
+    assert.equal(calls().at(-1)['go-server'], 'next');
+    assert.equal(fs.readFileSync(copy, 'utf8'), 'next');
+  });
 
 test('a knowledge receipt cannot authorize the same tree when its base lacks a script', async t => {
   const { nsh, stage, git, commit, calls, nativeTools } = await fixture(t);

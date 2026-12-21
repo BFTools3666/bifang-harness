@@ -3,7 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { byCodeUnit } from './lifecycle-io.mjs';
 import { backendFieldIds } from './shared-creation-fields.mjs';
-import { searchEntries } from './knowledge-query.mjs';
+import { prepareSearch } from './knowledge-query.mjs';
 import { dependencyPacks, packOf } from './pack-dependencies.mjs';
 
 export const phases = ['prepare', 'implement', 'verify', 'deliver'];
@@ -388,7 +388,7 @@ export function sourceReference(target, catalog) {
 }
 
 /** 能力包只提供数据和文件路径，读取地图时不执行包内代码。 */
-export function readCatalog(directory, packSources, { requestedPacks, verifySource } = {}) {
+export function readCatalog(directory, packSources, { requestedPacks, verifySource, verifiedCatalog } = {}) {
   const root = directory === undefined ? undefined : fs.realpathSync(directory);
   const { roles, builtInPacks, harnessRepository } = readBuiltInCatalog();
   const ownRepository = readRepository(harnessRepository, catalogFile);
@@ -402,6 +402,12 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
     if (!available.delete(id)) return;
     const revision = revisions.get(id);
     if (revision) verifySource?.(revision);
+    if (verifiedCatalog) {
+      const pack = verifiedCatalog.packs.find(p => p.id === id && p.commit === revision?.commit);
+      if (!pack) throw new Error('能力包与已校验的目录不一致：' + id);
+      sources.push({ id, pack });
+      return;
+    }
     const packRoot = ordinaryPackPath(root, 'bifang-skills-for-' + id, id);
     const file = ordinaryPackPath(packRoot, 'pack.json', id);
     sources.push({ id, packRoot, file, manifest: readJson(file), revision });
@@ -411,7 +417,16 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
   const packs = [];
   const capabilities = new Map();
   // 处理完一个包再追加实际依赖，未选端的清单、表单和脚本均不打开。
-  for (const { id, packRoot, file, manifest, revision } of sources) {
+  for (const { id, packRoot, file, manifest, revision, pack } of sources) {
+    if (pack) {
+      packs.push(pack);
+      for (const key of pack.capabilities) {
+        const item = verifiedCatalog.capabilities.get(key);
+        capabilities.set(key, item);
+        if (requestedPacks) for (const dependency of dependencyPacks(item)) enqueue(dependency);
+      }
+      continue;
+    }
     assertFields(manifest, ['schemaVersion', 'id', 'title', 'repository', 'capabilities', 'scanProbes', 'developmentEnv'], file);
     const scanProbes = manifest.scanProbes === undefined ? undefined : readScanProbes(manifest.scanProbes, file + ' scanProbes');
     const developmentEnv = manifest.developmentEnv === undefined
@@ -607,7 +622,8 @@ export function prepareDiscovery(catalog, { pack, phase, includeUnsynced = false
       source: { url: entry.url, branch: entry.branch },
     } });
   }
-  return (query = '') => searchEntries(entries, query).sort((a, b) => Number(b.complete) - Number(a.complete) ||
+  const search = prepareSearch(entries);
+  return (query = '') => search(query).sort((a, b) => Number(b.complete) - Number(a.complete) ||
     b.score - a.score || byCodeUnit(a.item.id, b.item.id)).map(({ item }) => item);
 }
 

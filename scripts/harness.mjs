@@ -403,7 +403,7 @@ async function run([command, ...args], batch) {
     let git = currentGitCatalog(values);
     if (sources && !values['packs-dir']) {
       const driver = git && await gitDriver({ steps: [git.capabilities.get('git.release')] }, { root: target });
-      if (!driver?.installNshHook) {
+      if (!driver?.nshHookFiles?.includes('nsh-pack-files.mjs')) {
         await syncScopedPacks(packCache(values['cache-dir']), readPackRegistry(), ['git']);
         git = currentGitCatalog(values);
       }
@@ -672,20 +672,26 @@ async function runSingle(command, values, stage, backend, batch) {
     }
     return json({ root: projectDirectory, stage, ...report });
   }
-  if (role) {
-    plan.role = command === 'load' ? { ...role, ...readSkill(role, catalog) } : role;
-  }
+  // A validated catalog can serve several roles without rereading their common Skill files.
+  const loadSkill = entry => {
+    if (!batch) return { ...entry, ...readSkill(entry, catalog) };
+    if (!batch.skills.has(catalog)) batch.skills.set(catalog, new Map());
+    const skills = batch.skills.get(catalog);
+    if (!skills.has(entry.skill)) skills.set(entry.skill, readSkill(entry, catalog));
+    return { ...entry, ...skills.get(entry.skill) };
+  };
+  if (role) plan.role = command === 'load' ? loadSkill(role) : role;
   if (command === 'select') {
     const contents = json({ schemaVersion: plan.schemaVersion, selected: plan.selected });
     if (values.out !== undefined) createSelection(values.out, contents);
     return contents;
   }
   if (command === 'load') {
-    plan.steps = plan.steps.map(item => ({ ...item, ...readSkill(item, catalog) }));
+    plan.steps = plan.steps.map(loadSkill);
     if (values.task !== undefined) {
       if (!values.task.trim() || !plan.steps.length) throw new Error('--task 需要业务描述及已选项目能力，可描述工程或设计问题');
       const project = values.root === undefined ? managedSelectionRoot(values.selection) : projectRoot(values.root);
-      const guides = prepareTaskGuides(catalog, plan, project, installed);
+      const guides = prepareTaskGuides(catalog, plan, project, installed, batch);
       if (batch) {
         const lookup = task => ({ ...plan, taskGuides: guides(task) });
         batch.queries.set(key, lookup);
@@ -706,7 +712,7 @@ export async function queryKnowledge(command, ...args) {
 export async function withKnowledgeBatch(root, verify) {
   const layer = readLayer(root);
   if (!layer) throw new Error('该项目缺少受管选择');
-  const batch = { root, layer, queries: new Map() };
+  const batch = { root, layer, queries: new Map(), skills: new Map(), indexes: new Map(), contents: new Map() };
   const result = await verify(async (command, ...args) => {
     if (command !== 'discover' && command !== 'load') throw new Error('批量检索仅支持 discover 和 load');
     return run([command, ...args], batch);
