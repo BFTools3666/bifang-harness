@@ -132,14 +132,14 @@ function resolveSnapshot(cache, sources) {
 export function openPackCatalog(cache, registry, pins, requestedPacks) {
   const scope = cacheScope(cache);
   const requested = pins ?? currentSources(cache);
-  if (!requested) throw new Error('尚未同步远端能力包，请先运行 packs sync');
+  if (!requested) throw new Error('尚未同步远端能力包，请先运行 packs sync。已同步时，将 --cache-dir 设为返回的 cache 路径');
   const sources = checkedSources(registry, requested, pins === undefined && scope === undefined);
   if (pins === undefined && scope && !checkedPackIds(registry, scope.ids).every(id => sources.some(source => source.id === id))) {
     throw new Error('定向能力包版本清单不完整，请运行 packs sync');
   }
   const snapshot = resolveSnapshot(cache, sources);
   if (!snapshot) {
-    throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>'
+    throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>。已同步到其他目录时，用 --cache-dir 传入同步返回的 cache 路径'
       : '已登记的能力包缓存缺失，请运行 packs sync');
   }
   // Only the hook's single-generation view is immutable for this batch. Resolve every lock and scope first.

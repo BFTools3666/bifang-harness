@@ -2,6 +2,7 @@
 
 ## 2026-12-22
 
+- 能力包缓存缺失的报错会提示 `--cache-dir` 应传的路径，GUIDE 补充 Rust 提交钩子的查看方式。
 - Rust 结构检查和下游 Rust 规则迁入 Rust 能力包，CLI 与 MCP 共用领域库指南迁入 CLI 能力包，NSH 空模块用例和检索对照迁入 NSH 能力包，Rust Server 创建说明迁入其能力包。各仓库的职责和交付顺序见[能力归属与跨仓协作](GUIDE.md#能力归属与跨仓协作)。更新 Harness 后运行 `packs sync` 取得配套版本。
 - 能力包可用 `references/agent-rules.json` 登记写入下游 `AGENTS.md` 的规则。
 
