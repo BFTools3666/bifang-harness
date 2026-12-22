@@ -14,13 +14,13 @@ import { projectCreationTitle, readCreateRequest, readWorkspaceRequest, workspac
 import { planWorkspaceMembers } from './workspace-creation-plan.mjs';
 import { ensureFramework, withFramework, workspaceFiles, workspaceLock } from './workspace-layout.mjs';
 import { replaceWorkspaceFile } from './workspace-migration.mjs';
-import { rustAgentInstructions } from './rust-project-agents.mjs';
+import { agentRules } from './agent-rules.mjs';
 import { agentRulesReceipt, agentRulesReceiptName, agentsPath, planWorkspaceAgentRules, workspaceEditRecords } from './workspace-agent-rules.mjs';
 import { frameworkDirectory, inspectFramework, requireFrameworkPaths } from './workspace-framework.mjs';
 import { cargoManifest, liftProjectWorkspace, validateWorkspaceCargo, workspaceCargoTemplate } from './workspace-cargo.mjs';
 import { prepareLogoSelection } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 
-async function installNewWorkspace(root, values, manifest, { populate, plan, catalog, rustInstructions } = {}) {
+async function installNewWorkspace(root, values, manifest, { populate, plan, catalog, commonRules } = {}) {
   assertWindowsCanReplaceDirectory(root);
   const stage = fs.mkdtempSync(path.join(path.dirname(root), '.bifang-workspace-'));
   try {
@@ -29,7 +29,7 @@ async function installNewWorkspace(root, values, manifest, { populate, plan, cat
     fs.mkdirSync(path.join(stagedRoot, frameworkDirectory));
     fs.writeFileSync(path.join(stagedRoot, cargoManifest), workspaceCargoTemplate(), { flag: 'wx' });
     const members = populate ? await populate(stagedRoot) : [];
-    writeTree(stagedRoot, workspaceFiles(withFramework({ ...manifest, projects: members }), rustInstructions));
+    writeTree(stagedRoot, workspaceFiles(withFramework({ ...manifest, projects: members }), commonRules));
     validateWorkspaceCargo(stagedRoot);
     if (plan) await initializeGitWorkspace(plan, stagedRoot);
     else await initializeGitWorkspaceFromCatalog(catalog, stagedRoot);
@@ -141,10 +141,6 @@ function workspaceCreationSummary(workspace, entries, backend) {
     projects: entries.map(({ prepared }) => ({ ...prepared.preview, purpose: prepared.purpose })) };
 }
 
-function workspaceRustInstructions(entries) {
-  return entries.map(({ prepared }) => rustAgentInstructions(prepared.bundle)).find(Boolean);
-}
-
 function rustMemberPlan(entries) {
   return entries.find(({ prepared }) => prepared.plan.steps.some(step => step.id === 'rust.core'))?.prepared.plan;
 }
@@ -160,7 +156,7 @@ export async function createWorkspaceProjects(input) {
   if (!values.apply) return { status: 'preview', ...result };
   const projects = await installNewWorkspace(root, values, workspaceBlueprint(names, backend), {
     plan: rustMemberPlan(entries) ?? entries[0].prepared.plan,
-    rustInstructions: workspaceRustInstructions(entries),
+    commonRules: agentRules(...entries.map(({ prepared }) => prepared.bundle)),
     populate: async stagedRoot => {
       const staged = await scaffoldMembers(entries, stagedRoot, harnessRoot, true);
       return staged.map(({ member }) => member);
@@ -186,7 +182,7 @@ export async function addWorkspaceProject(input) {
   assertVacantEntries(entries, original.manifest);
   const result = workspaceCreationSummary(workspace, entries, backend);
   const { edits } = planWorkspaceAgentRules(workspace, { initial: workspaceFiles(original.manifest).get(agentsPath).bytes,
-    memberFiles: [], moves: [], rustInstructions: workspaceRustInstructions(entries) });
+    memberFiles: [], moves: [], commonRules: agentRules(...entries.map(({ prepared }) => prepared.bundle)) });
   if (edits.length) result.workspaceFiles = workspaceEditRecords(edits);
   if (!values.apply) return { status: 'preview', ...result };
   const staged = await appendMembers(workspace, values, entries, harnessRoot, backend, edits);
@@ -264,7 +260,7 @@ async function appendMembers(workspace, values, entries, harnessRoot, backend, a
       const staged = await scaffoldMembers(entries, stage, harnessRoot, monorepo);
       const rulesReceipt = monorepo && agentRulesReceipt(agentEdits);
       if (rulesReceipt) {
-        const owner = entries.findIndex(({ prepared }) => rustAgentInstructions(prepared.bundle));
+        const owner = entries.findIndex(({ prepared }) => agentRules(prepared.bundle));
         fs.writeFileSync(projectStatePath(staged[Math.max(owner, 0)].source, agentRulesReceiptName), jsonBytes(rulesReceipt), { flag: 'wx' });
       }
       const next = withFramework({ ...current.manifest, ...(backend ? { backend } : {}),

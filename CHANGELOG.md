@@ -2,6 +2,9 @@
 
 ## 2026-12-22
 
+- Rust 结构检查和下游 Rust 规则迁入 Rust 能力包，CLI 与 MCP 共用领域库指南迁入 CLI 能力包，NSH 空模块用例和检索对照迁入 NSH 能力包，Rust Server 创建说明迁入其能力包。各仓库的职责和交付顺序见[能力归属与跨仓协作](GUIDE.md#能力归属与跨仓协作)。更新 Harness 后运行 `packs sync` 取得配套版本。
+- 能力包可用 `references/agent-rules.json` 登记写入下游 `AGENTS.md` 的规则。
+
 - [提交与合并 PR](GUIDE.md#下游生命周期) 不经过 GitHub Actions 或其他 CI/CD。`push` 在本机完成检查后直接合并，新建项目的 Agent 规则同步写明这一约定。
 
 ## 2026-12-21

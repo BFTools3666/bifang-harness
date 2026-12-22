@@ -5,7 +5,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { spawnStage } from '../../scripts/stage-runner.mjs';
-import { sha256 } from '../../scripts/lifecycle-io.mjs';
 
 export const read = file => fs.readFileSync(file, 'utf8');
 export const json = file => JSON.parse(read(file));
@@ -20,13 +19,6 @@ export async function waitForProject(worker, part) {
   const [code] = await once(worker, 'exit');
   assert.equal(code, 0, 'NSH project worker failed');
   assert(part.sample, 'Missing NSH project result');
-}
-
-export function fingerprints(root, files) {
-  return Object.fromEntries(files.map(file => {
-    const absolute = path.join(root, file);
-    return [file, fs.existsSync(absolute) ? sha256(fs.readFileSync(absolute)) : null];
-  }));
 }
 
 export function commands(directory, rust, diagnostics) {

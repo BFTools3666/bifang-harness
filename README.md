@@ -48,4 +48,4 @@ node scripts/harness.mjs load --select nsh.desktop --role tester --task "切换�
 - <a name="阶段与门禁"></a>[不同发布阶段要通过哪些检查？](GUIDE.md#阶段与门禁)
 - <a name="构建产物的位置"></a>[怎样打包，去哪里找制品和清单？](GUIDE.md#打包指引表单) · [查找构建产物](GUIDE.md#构建产物的位置)
 - <a name="检查与更新-skill"></a>[能力包缺失或版本过旧时怎样同步或升级？](GUIDE.md#检查与更新-skill)
-- [怎样修改 Harness 源码、验证改动和提交 PR？](AGENTS.md#源码仓库的-git-工作方式) · [登记能力包与验证契约](GUIDE.md#登记能力包)
+- [怎样修改 Harness 源码、验证改动和提交 PR？](AGENTS.md#源码仓库的-git-工作方式) · [能力放在哪个仓库，跨仓怎样协作？](GUIDE.md#能力归属与跨仓协作) · [登记能力包与验证契约](GUIDE.md#登记能力包)

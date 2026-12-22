@@ -275,16 +275,14 @@ function memberCatalogFor(values) {
 }
 
 function currentCargoGate(values) {
-  let file;
-  return () => {
-    if (file !== undefined) return file || undefined;
+  let catalog;
+  return (id = 'rust.core', relative = cargoBuildResource) => {
     // The host gate may use the current Rust pack while the release keeps its tagged capability pins.
-    const catalog = values['packs-dir'] !== undefined
+    catalog ??= (values['packs-dir'] !== undefined
       ? commandCatalog('test', values, { packs: ['rust'] })
-      : openCurrentRustCatalog(packCache(values['cache-dir']), readPackRegistry());
-    const rust = catalog?.capabilities.get('rust.core');
-    file = rust ? path.join(path.dirname(rust.skill), cargoBuildResource) : null;
-    return file || undefined;
+      : openCurrentRustCatalog(packCache(values['cache-dir']), readPackRegistry())) ?? null;
+    const rust = catalog?.capabilities.get(id);
+    return rust && path.join(path.dirname(rust.skill), relative);
   };
 }
 

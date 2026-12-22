@@ -22,7 +22,7 @@ import { applyWorkspaceMigration, planWorkspaceMigration, replaceWorkspaceFile }
 import { applyFrameworkChanges, frameworkChanges } from './framework-migration.mjs';
 import { dependencyReferences, frameworkDirectory, inspectFramework, librarySnapshot, localReference, requireFrameworkPaths } from './workspace-framework.mjs';
 import { frameworkCoreReports } from './workspace-rust-core.mjs';
-import { appendRustAgentInstructions, rustAgentInstructions } from './rust-project-agents.mjs';
+import { appendAgentRules, agentRules } from './agent-rules.mjs';
 import { agentRulesReceipt, agentRulesReceiptName, memberAgentRuleFiles, memberAgentRulePaths,
   parseAgentRulesReceipt, workspaceAgentEntry } from './workspace-agent-rules.mjs';
 
@@ -105,14 +105,14 @@ async function verifyInstallation(root, layer, plan, roles, allowWorkflow = fals
   return { inventorySha256: layer.sha256, skills, adapters, managedScripts };
 }
 
-function scaffoldFiles(identity, record, workspace, { creationCommand = workspace ? 'add' : 'create', rustInstructions, stages }) {
+function scaffoldFiles(identity, record, workspace, { creationCommand = workspace ? 'add' : 'create', commonRules, stages }) {
   const files = new Map();
   const put = (file, content) => files.set(file, { bytes: Buffer.from(content) });
   put('README.md', '# ' + identity.nameZh + '\n\n' + identity.nameEn + '\n\n' +
     (record.purpose ? record.purpose + '\n\n' : '') +
     '项目负责人 ' + identity.owner + '\n\n开发入口见 ' +
     (workspace ? workspaceAgentEntry : '[Agent 运行策略](docs/AGENT_POLICY.md)') + '。\n');
-  put('docs/AGENT_POLICY.md', appendRustAgentInstructions('---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
+  put('docs/AGENT_POLICY.md', appendAgentRules('---\nschema_version: 5\ndecision_mode: reuse_then_infer_then_ask\n' +
     'confirmed_by: "bifang-harness ' + creationCommand + ' --apply"\nconfirmed_at: ' + record.createdAt + '\n' +
     'user_owned_tasks: disabled\nstage_config: .harness/stages.json\n---\n\n' +
     '# Agent 运行策略\n\n' +
@@ -134,7 +134,7 @@ function scaffoldFiles(identity, record, workspace, { creationCommand = workspac
     '涉及 [业务页面设计与验收](../.harness/bifang/WORKFLOWS.md#业务页面设计与验收)、' +
     '[应用更新与整包升级](../.harness/bifang/WORKFLOWS.md#应用更新与整包升级) 或 ' +
     '[数据库迁移](../.harness/bifang/WORKFLOWS.md#数据库迁移) 时，' +
-    '用 `load --root <项目根> --role <角色> --task <业务描述>` 读取当前成员的现场指南，沿用本次已授权范围。\n', rustInstructions));
+    '用 `load --root <项目根> --role <角色> --task <业务描述>` 读取当前成员的现场指南，沿用本次已授权范围。\n', commonRules));
   put(creationPath, jsonBytes(record));
   put(stageConfigPath, jsonBytes(stages));
   if (!workspace) {
@@ -304,7 +304,7 @@ export async function scaffoldProject(prepared, directory, harnessRoot, workspac
     initialized, verified: projectChecks, stage: 'dev', nativeVerification: 'pending' };
   const { defaultStageConfiguration } = await loadQaComponent(plan.steps, 'acceptance');
   const files = scaffoldFiles(identity, record, workspace, { creationCommand: adapterLayout?.command, stages: defaultStageConfiguration(projectChecks),
-    rustInstructions: workspace ? undefined : rustAgentInstructions(bundle) });
+    commonRules: workspace ? undefined : agentRules(bundle) });
   const readme = path.join(directory, 'README.md');
   if (adapterLayout?.flatAdapter && fs.lstatSync(readme, { throwIfNoEntry: false })?.isFile()) {
     const text = fs.readFileSync(readme, 'utf8');
@@ -491,7 +491,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot, ins
   const { repositoryIdentity } = await importCapabilityScript([catalog.capabilities.get('git.release')], 'git.release',
     'scripts/repository.mjs', '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
   const bundle = buildLayer(plan, catalog, harnessRoot, undefined, current);
-  const rustInstructions = rustAgentInstructions(bundle);
+  const commonRules = agentRules(bundle);
   const memberFiles = memberAgentRuleFiles(root);
   const created = projectStatePath(root, 'creation.json');
   const projectId = fs.lstatSync(created, { throwIfNoEntry: false })?.isFile() ? readCreation(root).project?.projectId : undefined;
@@ -508,7 +508,7 @@ export async function upgradeProject({ catalog, chosen, values, harnessRoot, ins
       ...memberFiles.map(rule => ({ path: rule.relative, content: null }))],
   });
   const moves = core ? [...changes.libraries, core] : changes.libraries;
-  const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified, { rustInstructions, memberFiles, moves });
+  const migration = planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified, { commonRules, memberFiles, moves });
   const migratedRoot = migration.summary.projectRoot;
   const patchedPaths = new Map(changes.files.map(edit => [edit.path, edit.content]));
   const references = patchedPaths.size ? dependencyReferences(root, patchedPaths, parent?.root)

@@ -490,17 +490,17 @@ test('finalize commits adopted member rules with their scoped deletion and rejec
 test('finalize commits a case-only rename of root Agent rules without staging unrelated changes',
   t => checkWorkspaceRuleBaseline(t, 'aGeNtS.md'));
 
-test('adding Rust instructions preserves CRLF and merges identical member rules into one group', t => {
+test('adding pack Agent rules preserves CRLF and merges identical member rules into one group', t => {
   const root = fixture(t, 'workspace_rules_crlf');
   write(root, 'AGENTS.md', '<!-- bifang:workspace-agent-rules -->\r\n');
-  const rustInstructions = ['## Rust\n\nRun Cargo checks.\n', '## Database\n\nUse entities.\n'];
+  const blocks = ['## Rust\n\nRun Cargo checks.\n', '## Database\n\nUse entities.\n'];
   const custom = 'Keep the public API stable.\n';
   const memberFiles = [
-    { relative: 'src/AGENTS.md', bytes: Buffer.from(custom + rustInstructions[0]) },
-    { relative: 'tests/AGENTS.md', bytes: Buffer.from(custom + rustInstructions.join('\n')) },
+    { relative: 'src/AGENTS.md', bytes: Buffer.from(custom + blocks[0]) },
+    { relative: 'tests/AGENTS.md', bytes: Buffer.from(custom + blocks.join('\n')) },
   ];
   const { after } = planWorkspaceAgentRules(root, {
-    directory: 'legacy', memberFiles, moves: [], rustInstructions,
+    directory: 'legacy', memberFiles, moves: [], commonRules: blocks.map(text => ({ text, satisfiedBy: [] })),
   });
   const rules = after.toString('utf8');
   assert.equal(rules.split('Run Cargo checks.').length, 2);

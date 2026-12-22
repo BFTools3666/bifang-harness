@@ -258,3 +258,16 @@ export async function hook(step, action) {
     return module[action]({ ...input, ...(rustAdapterBinding ? { rustAdapterBinding } : {}), skillResource: skillResourceFor(step, context.plan) });
   };
 }
+
+export const rustQuality = 'rust.best-practices';
+
+/** branch sync 不加载成员计划。只识别已启用 Rust 结构检查的下游受管层。 */
+export function managedRustMembers(root) {
+  const projects = monorepoProjects(root);
+  const members = projects.length ? projects.map(({ directory }) => ordinaryPath(root, directory)) : [root];
+  return members.filter(member => {
+    const file = projectStatePath(member, 'bifang/inventory.json');
+    return fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() &&
+      JSON.parse(fs.readFileSync(file, 'utf8')).active?.includes(rustQuality);
+  });
+}
