@@ -290,6 +290,7 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
     assert.match(instructions, /--task <业务描述>/u);
     assert.match(instructions, /`push` 同步主分支.*推送工作分支、创建或更新 PR 并尝试自动合并/u);
     assert.match(instructions, /遇到已有草稿 PR 或无法确认状态时，停止推送，保留原 PR 和工作分支/u);
+    assert.match(instructions, /PR 的创建与合并不经过 GitHub Actions 或其他 CI\/CD.*禁止使用 `gh pr merge --auto`/u);
   }
   assert.match(workspaceInstructions, /最新远端 `main` 或 `master`.*`test`、`beta` 或 `release`/u);
   assert.match(workspaceInstructions, /建 `fixed` 分支.*推送、创建 PR 并尝试自动合并.*切回主分支并清理业务分支/u);
