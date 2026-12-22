@@ -3,7 +3,6 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
 import { findCargoTargetOverrides, findPythonUsage } from '../scripts/script-policy.mjs';
 import { engineFile as engine, harnessJson as harness, runHarness as run, temporaryDirectory, testCatalog } from './workspace.mjs';

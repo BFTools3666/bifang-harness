@@ -61,7 +61,7 @@ node scripts/harness.mjs load --role project-manager
 node scripts/harness.mjs load --role developer --root /path/to/workspace --project portal --project api
 ```
 
-`map` 列出六个角色 ID。`plan --role <ID>` 返回角色入口和本次能力步骤，`load --role <ID>` 还返回 Skill 正文。指定多个成员时，Harness 分别读取每个成员自己的能力选择与锁定版本。`--focus` 用于已安装相应能力的成员。
+`map` 列出六个角色 ID。`plan --role <ID>` 返回角色入口和本次能力步骤，`load --role <ID>` 还返回 Skill 正文。正文较长时加 `--summary`，只返回各 Skill 与任务指南的用途和文件路径，再读取本轮需要的文件。指定多个成员时，Harness 分别读取每个成员自己的能力选择与锁定版本。`--focus` 用于已安装相应能力的成员。
 
 ### 从新建项目到页面验收
 
@@ -388,7 +388,7 @@ Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本�
 | `branch sync --root <Git 项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main\|master>]` | 编码前直接获取最新远端主线并合入当前分支 |
 | `branch clean --root <项目根> [--remote <远端名>]` | 列出已合入主分支的清理候选和保留原因，按预览摘要删除符合条件的本地与远端引用 |
 | `push --root <Workspace> --project <ID> [--remote <远端名>] [--base <基线分支>] [--pr-title <标题>] [--pr-body <正文>] [--preview]` | 先拉取并同步远端主分支最新代码，运行单元测试；选择了 `rust.best-practices` 的成员再在 Cargo 工作区根运行 `deslop-please` 结构检查（有 `deslop-allow.txt` 时只拦新增问题），通过后直接推送工作分支、创建或更新 PR 并尝试自动合并（不具备相应权限时略过合并），完成后切回主分支并清理业务分支（已合并 PR 时同时清理远端业务分支）。加 `--preview` 可仅核对计划 |
-| `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用 |
+| `upgrade --root <项目根> [--adopt] [--select <能力 ID>] [--deselect <能力 ID>]` | 为下游升级、增删可选能力或既有项目接入生成 Plan。审阅时可用 `--format markdown`，确认后用摘要应用。Monorepo 成员共用根目录的运行脚本，升级多个成员时逐个预览并应用，前一个应用后再预览下一个 |
 | `self-update [--root <Workspace或项目根> ...] [--project <ID> ...] [--format json\|markdown] [--apply <摘要> \| --recheck]` | 检查上游 Harness 与全部 Skills 更新，安全替换并执行合规审计与二次复检，全部通过方算升级完成 |
 | `release --root <项目根> --request <发布.json>` | 读取并复核最新远端主分支以预览发布。应用时运行检查，同步目标渠道分支和标签至本地及远端 |
 | `build --root <项目根> --tag <标签> --stage <阶段> --capability <能力 ID> --target <目标 ID> [--e2e]` | 用户明确要求打包时，从已发布标签构建所选制品。加 `--e2e` 执行已配置的制品 E2E |
