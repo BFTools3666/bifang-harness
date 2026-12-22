@@ -458,7 +458,7 @@ export async function pushProject({ catalog, values, installed, cargoConfigFile 
     verifySource();
     const qa = await loadAcceptance(plan.steps, cargoConfigFile);
     const verification = qa.testProjectUnits(root, checks);
-    const structure = checkRustStructure({ gateRoot: root, members: [{ root, plan }], cargoConfigFile });
+    const structure = await checkRustStructure({ gateRoot: root, members: [{ root, plan }], cargoConfigFile });
     verifySource();
     const { refs, pr, merge, cleanup } = finalizePushDelivery(driver, remote, position, pullRequest);
     return { status: 'refs-verified', ...preview, ...(sync ? { sync } : {}), verification,
@@ -558,7 +558,7 @@ export async function pushWorkspaceProjects({ root: input, targets, catalogFor, 
     const verification = tests.map(({ member, checks, qa }) => ({
       id: member.id, unit: qa.testProjectUnits(member.root, checks),
     }));
-    const structure = checkRustStructure({ gateRoot: root,
+    const structure = await checkRustStructure({ gateRoot: root,
       members: states.map(({ member, plan }) => ({ root: member.root, plan })), cargoConfigFile });
     verifySource();
     if (driver.remoteBranch(remote, position.branch) !== remoteHead) throw new Error('远端分支已改变，请重新预览');

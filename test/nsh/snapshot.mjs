@@ -13,8 +13,6 @@ import { validateTaskGuides } from '../../scripts/task-guides.mjs';
 import { gitOptions, knowledgeViews, packCache, prepareKnowledgePacks, verifyKnowledgePacks } from '../../scripts/pack-sources.mjs';
 import { harnessJson, packRoot, runHarness, testCatalog } from '../workspace.mjs';
 import { record } from './commands.mjs';
-import { guideCases } from './impact.mjs';
-import { verifyGuides } from './guides.mjs';
 
 const harnessRoot = path.resolve(import.meta.dirname, '../..');
 
@@ -137,6 +135,7 @@ function installKnowledgeLayer(app, { files, lock }) {
 
 // Install only the selected Skills. No application creation hooks or native tools run here.
 export async function verifyKnowledge(report, scratch, evidence, changes, catalog = testCatalog()) {
+  const { guideCases } = await import('./impact.mjs');
   const cases = guideCases(catalog, changes);
   report.scope = cases.scope;
   report.fallback = cases.fallback;
@@ -168,7 +167,10 @@ export async function verifyKnowledge(report, scratch, evidence, changes, catalo
   } else await verify(undefined, readLayer(app));
 }
 
-export async function verifySnapshot({ id, root, app, report, lookup }, inventory, scratch, evidence, cases = guideCases()) {
+export async function verifySnapshot({ id, root, app, report, lookup }, inventory, scratch, evidence, selected) {
+  const { guideCases } = await import('./impact.mjs');
+  const { verifyGuides } = await import('./guides.mjs');
+  const cases = selected ?? guideCases();
   const begin = performance.now();
   const target = id ? ['--root', root, '--project', id] : ['--root', root];
   const pinned = inventory.packSources;

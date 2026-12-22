@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { digest, importCapabilityScript, skillResourceFor } from './lifecycle-io.mjs';
-import { managedRustMembers, rustQuality } from './deslop.mjs';
+import { digest, importCapabilityScript, managedRustMembers, rustQuality } from './lifecycle-io.mjs';
 import { readHarnessRepository, readPackRegistry } from './catalog.mjs';
 import { packOrigins, seedKnowledgeCache, sourceMatches } from './nsh-precommit.mjs';
 import { cargoBuildResource } from './stage-runner.mjs';
+import { rustResource, structureCheckResource } from './structure-gate.mjs';
 
 const repository = steps => importCapabilityScript(steps, 'git.release', 'scripts/repository.mjs',
   '缺少 Git 能力 git.release，请先运行 packs sync --pack git');
@@ -44,23 +44,19 @@ export async function installNshChecks({ harness, packs, roots }, catalog) {
 }
 
 export function rustCommitScripts(plan, cargoConfigFile) {
-  if (plan && !cargoConfigFile && !plan.steps.some(step => step.id === rustQuality)) return;
-  const rust = plan?.steps.find(step => step?.id === 'rust.core');
-  const gate = rust ? skillResourceFor(rust, plan)('rust.core', cargoBuildResource) : cargoConfigFile?.();
-  if (!gate) throw new Error('安装 deslop-please 提交检查需要 rust.core，请运行 packs sync --pack rust');
   return {
-    'deslop.mjs': fs.readFileSync(new URL('./deslop.mjs', import.meta.url)),
+    'deslop.mjs': fs.readFileSync(rustResource(plan, cargoConfigFile, rustQuality, structureCheckResource)),
     'lifecycle-io.mjs': fs.readFileSync(new URL('./lifecycle-io.mjs', import.meta.url)),
-    'cargo_device_config.mjs': fs.readFileSync(gate),
+    'cargo_device_config.mjs': fs.readFileSync(rustResource(plan, cargoConfigFile, 'rust.core', cargoBuildResource)),
   };
 }
 
 export async function installRustCommitCheck(root, plan, catalog) {
   if (!plan.steps.some(step => step?.id === rustQuality) || !fs.existsSync(path.join(root, '.git'))) return;
   const driver = await gitDriver(plan, { root });
-  installCheck(driver, rustCommitScripts(plan, () => {
-    const rust = catalog?.capabilities.get('rust.core');
-    return rust && path.join(path.dirname(rust.skill), cargoBuildResource);
+  installCheck(driver, rustCommitScripts(plan, (id, relative) => {
+    const rust = catalog?.capabilities.get(id);
+    return rust && path.join(path.dirname(rust.skill), relative);
   }));
 }
 

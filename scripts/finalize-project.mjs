@@ -3,7 +3,7 @@ import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { assertFields, readJson } from './catalog.mjs';
 import { gitDriver, rustCommitScripts, workspaceGitDriver } from './git-capability.mjs';
-import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, projectStateDirectory, projectStatePath, readEntry } from './lifecycle-io.mjs';
+import { digest, fileRecords, jsonBytes, ordinaryPath, projectRoot, projectStateDirectory, projectStatePath, readEntry, rustQuality } from './lifecycle-io.mjs';
 import { checkInstalledSkills, readLayer } from './managed-layer.mjs';
 import { checkProject, readCreation } from './project-lifecycle.mjs';
 import { planSelection } from './selection.mjs';
@@ -40,7 +40,7 @@ async function evidenceFiles(supplied, { sourceSha256, plan }) {
   return qa.evidenceFiles(supplied, { sourceSha256, plan });
 }
 
-export async function finalizeProject({ catalog, values }) {
+export async function finalizeProject({ catalog, values, cargoConfigFile }) {
   const root = projectRoot(values.root);
   const prepared = await state(catalog, root);
   const checks = values.evidence ? await evidenceFiles(readJson(values.evidence), prepared) : [];
@@ -56,7 +56,7 @@ export async function finalizeProject({ catalog, values }) {
   const bytes = jsonBytes(record);
   fs.writeFileSync(file, bytes, { flag: 'wx' });
   try {
-    const result = prepared.driver.baseline({ paths: [...prepared.paths, verificationPath], rustHook: rustCommitScripts(prepared.plan),
+    const result = prepared.driver.baseline({ paths: [...prepared.paths, verificationPath], rustHook: prepared.plan.steps.some(step => step.id === rustQuality) ? rustCommitScripts(prepared.plan, cargoConfigFile) : undefined,
       fallbackUsername: values['fallback-username'] });
     return { status: 'finalized', root, ...record, ...result };
   } catch (error) {

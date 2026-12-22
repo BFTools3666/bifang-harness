@@ -29,7 +29,7 @@ node scripts/harness.mjs packs sync --pack cli --pack mcp
 
 将返回的 `cache` 路径传给后续命令的 `--cache-dir`，用 `--select cli.adapter` 或 `--select mcp.adapter` 加载或创建项目。也可同时选择两项，在同一 Workspace 中创建两个成员。已有的全量缓存可用 `packs sync` 刷新。
 
-Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run "--" scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。PowerShell 调用 `pnpm.ps1` 时请保留 `"--"` 的引号。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 阶段测试保留各自的进程集成测试，并运行已迁入 `framework/` 的领域库测试。若两端属于同一产品，按 [CLI 与 MCP 共用领域库](.agents/skills/bifang-workflow-workspace/references/cli-mcp-shared-core.md) 连接到同一个业务库。
+Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run "--" scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。PowerShell 调用 `pnpm.ps1` 时请保留 `"--"` 的引号。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 阶段测试保留各自的进程集成测试，并运行已迁入 `framework/` 的领域库测试。若两端属于同一产品，按 [CLI 与 MCP 共用领域库](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/desktop-add-cli-adapter/references/cli-mcp-shared-core.md) 连接到同一个业务库。
 
 Rust 服务端与客户端（含本地 SQLite）统一按 SeaORM Entity 模式访问关系型数据库，用 SeaQuery 构造查询。仅当复杂查询难以表达或实测需要性能优化时，才考虑直接使用 SQLx。TLS 统一用 Rustls。用 `node scripts/harness.mjs load --root <Workspace> --project <ID> --task "数据库查询 Rustls"` 加载所选成员的[共用 Rust 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/references/technology-standards.md)。
 
@@ -253,44 +253,9 @@ node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --r
 
 ### 创建 Rust Server
 
-在开发能力表单中选择 Rust 后端服务。Go Server 与 Rust Server 共用 `_server` 成员后缀，同一批创建时选择其中一个。Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
+在开发能力表单中选择 Rust 后端服务，沿用上一节的命令顺序，将能力包换成 `rust-server`、能力 ID 换成 `rust-server.adapter`。Go Server 与 Rust Server 共用 `_server` 成员后缀，同一批创建时选择其中一个。Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
 
-用 `node scripts/harness.mjs discover --query 'Rust 技术标准'` 查找共用 Rust 选型和 Rust Server 默认栈。共用标准说明何时启用 Tokio、Serde 和 tracing。Jiff 在业务需要日期或时区处理时按需启用。服务端标准说明 Axum/Tower、Scalar/OpenAPI、async-graphql 和 SeaORM 的生成与验收入口。 [共用 Rust 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/references/technology-standards.md) · [Rust Server 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust-server/blob/main/.agents/skills/rust-server-adapter/references/tokio-axum-ecosystem.md)
-
-REST API 和 GraphQL 查询随服务生成，日志同时输出到控制台和轮转文件。详细表单按下列顺序收集适用设置，每轮确认一项。
-
-1. 数据库默认使用 SQLite。也可选择 PostgreSQL、MySQL、MongoDB 或关闭数据库。
-2. 推送方式可多选 WebSocket、SSE 和 GraphQL 订阅，默认不启用推送。
-3. 缓存默认使用进程内缓存。选择 Redis 后，继续确认无凭据的连接地址和键前缀。
-4. 存储默认使用本地目录。也可选择 S3 兼容存储、阿里云 OSS 或腾讯云 COS。
-5. 高级选项默认关闭。开启后分别确认 gRPC 和消息队列。启用 gRPC 后可填写监听地址。选择 RabbitMQ、Kafka、NATS JetStream 或 RocketMQ 4.x 后，按所选驱动确认连接地址、主题及适用的消费组、流、生产者组或 TLS 设置。
-
-通过 `adapterOptions["rust-server"]` 传递已确认的值。辅助配置可以留待部署，创建时填写的非敏感值写入 `server/server.env.example`，凭据由部署环境提供。运行方式见生成项目中的 `server/INFRASTRUCTURE.md`。React Web 接入同一 Workspace 时使用通用 HTTP 客户端及 Vite 开发代理。
-
-Rust Server 适配器随项目安装关系型持久化、MongoDB、缓存、消息队列、对象存储、gRPC、日志和 HTTP 中间件 Skill。可在 [能力地图的 Rust Server 部分](CAPABILITIES.md#rust-server) 查找各项入口。创建后从服务成员的 `.harness/bifang/SKILLS.md` 打开本地 Skill。
-
-规划、开发与验证时，Agent 会根据当前业务从已选能力包读取匹配的参考。例如需要取消未付款的订单时，`load --root <Workspace> --project <ID> --task '订单过期后自动取消'` 返回任务调度相关规则。运行依赖与部署选项仍由项目 Plan 和现有表单决定。 [按业务加载知识](WORKFLOWS.md#按业务加载知识)
-
-```sh
-node scripts/harness.mjs packs sync --pack rust-server
-```
-
-将返回的 `cache` 路径赋给 `pack_cache`，再查看能力和详细表单。
-
-```sh
-node scripts/harness.mjs discover --pack rust-server --cache-dir "$pack_cache"
-node scripts/harness.mjs form create --workspace-members --phase details \
-  --select rust-server.adapter --cache-dir "$pack_cache"
-```
-
-按表单完成 Logo 选择和汇总，在创建请求中填写 `"adapterPlatforms": {"rust-server": ["server"]}`。以下命令预览新 Workspace 的实际路径，确认后沿用参数并加 `--apply`。追加到已有 Workspace 时使用 `form add` 和 `add --workspace-members`。
-
-```sh
-node scripts/harness.mjs create --workspace-members --root /path/to/billing-api \
-  --request /path/to/billing_api.json --select rust-server.adapter --cache-dir "$pack_cache"
-```
-
-例如请求的 `projectId` 为 `billing_api` 时，服务 crate 位于 `billing_api_server/server/`。从 Workspace 根运行 `pnpm run dev billing_api_server server` 启动，`pnpm run test billing_api_server` 执行测试。生成的 Axum/Tokio 服务使用 Rust 1.100.0 或更新版本，默认监听 `127.0.0.1:8080`，可通过 `BIFANG_LISTEN_ADDR` 覆盖。访问 `/healthz` 或 `/api/v1/system/health-check` 可核对状态和 Cargo 包版本。
+数据库、推送、缓存、存储和高级选项的填写顺序、默认值、启动与检查方式由能力包维护。 [Rust Server 创建与配置](https://github.com/BFTools3666/bifang-skills-for-rust-server#创建服务) · [共用 Rust 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/references/technology-standards.md)
 
 ### 同时创建 NSH、Web 和后端
 
@@ -347,11 +312,7 @@ Workspace 初始化时在根目录生成唯一的 `Cargo.toml` 工作区，根 `
 
 同名 crate 在新成员中的写法与根清单登记不一致时，追加会在写入前停止。先统一根清单的登记，再重新追加。经接入登记的既有 Rust 成员保留自己的 Cargo 工作区，Cargo 不把它们视为根工作区成员。
 
-新项目的官方 NSH 依赖统一从 crates.io 精确锁定到 `=0.10.1`。使用 `npm run nsh:check -- -v` 核对官方 CLI 的详细日志。遇到补丁包未选用警告时，加载 `load --task "NSH CLI 补丁包未选用"` 检查依赖来源和生成的工作区。
-
-在 NSH 成员目录运行 `npm run nsh:add -- --path ext/<模块名> --init` 新建本地 Rust NSHM。接入现有模块时省略 `--init`。受管入口调用官方 `nsh add`，将模块登记到根 `members`。空模块只依赖 `nsh-core`。NSH 根据 `nsh.json` 和 `nsh.lock` 单独链接模块。仅在应用 Rust 代码直接使用模块时给 `nsh:add` 加 `--host-dependency`。出现 Rust 消费者时，工具自动登记根 `[workspace.dependencies]` 和相应的 `workspace = true` 引用。无需手改 Cargo 清单。已经从应用目录执行过 `nsh add --path ext/<模块名>` 时，回到成员目录运行 `npm run nsh:check` 自动完成登记。
-
-在成员目录用 `npm run nsh:update -- <包名>` 更新，用 `npm run nsh:remove -- <包名>` 解除接入并保留源码。工具会同步 Cargo 工作区，只清理自动登记且已无引用的依赖。随变更提交根目录的 `.harness/nsh-modules.json` 记录或其删除。直接使用官方 `nsh update`、`nsh remove` 后也要运行 `npm run nsh:check`，包括移除最后一个模块时。`verify` 只读校验。
+在 NSH 成员中新建、更新或移除 Rust NSHM 时，用成员的 `nsh:add`、`nsh:update` 和 `nsh:remove` 入口同步 Cargo 工作区。随变更提交根目录的 `.harness/nsh-modules.json` 记录或其删除。 [TSX 与 NSHM 开发标准](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-add-nsh-adapter/references/tsx-and-nshm.md)
 
 ### 共享资源与 key
 
@@ -758,6 +719,29 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 `build --apply` 在构建成功后收集制品。发布打包时，Harness 对副本执行已选制品 E2E。命令成功时返回 `artifacts`（最终制品的绝对路径数组）和 `manifest`（清单路径）。交付时使用这两个字段定位本轮结果。
 
 从提交构建时，制品归档到 `release/artifacts/<成员>/release/<完整 SHA>/<能力>/<目标>/`。清单同时记录 `source: "commit"`、`sourceHead`、产品版本、平台目标和实际验收状态。能力提供验签证据时，清单的签名状态来自归档副本。
+
+## 能力归属与跨仓协作
+
+改动前先按下表确定归属。技术栈的规则、脚本和用例放在对应能力包，Harness 通过能力 ID 和约定文件加载。
+
+| 内容 | 归属 |
+| --- | --- |
+| 角色、表单、Workspace 与成员登记、阶段调度、受管层、共用 UI | Harness |
+| 根 Cargo 工作区的合并与校验（`workspace-cargo.mjs`） | Harness。它随运行脚本装入每个 Workspace，未选 Rust 时也会使用 |
+| Rust 写法、Core 与 Cargo 门禁、`deslop-please` 结构检查 | [rust](https://github.com/BFTools3666/bifang-skills-for-rust) |
+| NSH 应用、NSHM 生命周期，以及从零验证的模块用例和检索对照 | [nsh](https://github.com/BFTools3666/bifang-skills-for-nsh)。Harness 负责暂存快照与执行 |
+| 各端的创建选项、模板、开发入口和打包 | 对应端的能力包。CLI 与 MCP 共用领域库的指南位于 [cli](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/desktop-add-cli-adapter/references/cli-mcp-shared-core.md) |
+| 提交、分支、PR 与钩子安装 | [git](https://github.com/BFTools3666/bifang-skills-for-git) |
+| 版本、验收、源码发布 | [version](https://github.com/BFTools3666/bifang-skills-for-version)、[qa](https://github.com/BFTools3666/bifang-skills-for-qa)、[release](https://github.com/BFTools3666/bifang-skills-for-release) |
+
+能力包之间按以下方式配合。
+
+- **依赖其他包**时，在 `pack.json` 用 `requires` 或 `includes` 声明能力 ID，用 `skillResource(id, path)` 读取对方资源。`packs sync --pack <包 ID>` 会一并取得依赖包。
+- **提供下游 Agent 规则**时，在 Skill 的 `references/agent-rules.json` 登记 `[{ "file": "规则.md", "satisfiedBy": ["正则"] }]`。`file` 相对该 JSON。Harness 创建、追加和接入项目时把规则写入根 `AGENTS.md`，多个成员的相同规则只写一份。既有内容匹配全部 `satisfiedBy` 时视为已有等价规则。没有等价规则需要识别时省略 `satisfiedBy`。规则对整个 Workspace 生效，只适用于部分目录时在规则正文写明路径。既有项目通过 `upgrade` 预览并补入。
+- **提供任务指南**时，在 `references/task-guides.json` 登记检索词。供 `discover` 查找的词写入 `pack.json` 的 `keywords`。调整 NSH 检索词时，同步更新 NSH 能力包的 `test/guide-cases.mjs`。
+- **调整 Rust 结构检查**时，保持 `scripts/deslop.mjs` 的文件名和 `checkDeslop` 参数稳定，Harness `push` 与 Git 钩子共用该入口。
+
+**跨仓修改**时，先在同级目录检出相关仓库并各自执行 `branch sync`，用 `--packs-dir ..` 联调。全部暂存后再依次提交。先合并能力包，再合并依赖它的 Harness 改动。受管成员沿用锁定的能力包版本，锁定版本缺少新增的 Rust 检查脚本时，Harness 使用当前 Rust 能力包。当前包也没有时，按提示运行 `packs sync --pack rust`。
 
 ## 登记能力包
 

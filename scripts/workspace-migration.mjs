@@ -80,7 +80,7 @@ function refreshDevelopment(member, verified) {
 
 /** repositoryIdentity 由 Git 能力包提供，用于在预览与应用之间复核仓库状态。 */
 export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, verified = [],
-  { rustInstructions, memberFiles = [], moves = [] } = {}) {
+  { commonRules, memberFiles = [], moves = [] } = {}) {
   if (parent?.manifest.repository === 'monorepo' && fs.lstatSync(path.join(root, '.git'), { throwIfNoEntry: false })) {
     throw new Error('Monorepo 成员中存在单独的 Git 仓库，须先明确其历史的迁移方式：' + root);
   }
@@ -100,7 +100,7 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
     projects: parent?.member ? projects.map(project => project === parent.member ? member : project) : [...projects, member] });
   const files = workspaceFiles(manifest);
   const agents = planWorkspaceAgentRules(workspace, { initial: files.get(agentsPath).bytes,
-    moving, directory: member.directory, memberFiles, moves, rustInstructions });
+    moving, directory: member.directory, memberFiles, moves, commonRules });
   if (moving) files.set(agentsPath, { bytes: agents.after });
   const entry = moving ? undefined : fs.lstatSync(ordinaryPath(workspace, frameworkDirectory), { throwIfNoEntry: false });
   if (entry && !entry.isDirectory()) throw new Error('framework 必须为 Workspace 下的普通目录');

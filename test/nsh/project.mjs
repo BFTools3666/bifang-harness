@@ -4,7 +4,6 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { parentPort, workerData } from 'node:worker_threads';
 import { harnessJson, packRoot } from '../workspace.mjs';
-import { exerciseBlank } from './blank.mjs';
 import { commands } from './commands.mjs';
 
 const load = (pack, file) => import(pathToFileURL(path.join(packRoot(pack), file)));
@@ -59,6 +58,7 @@ async function exercise({ directory, evidence, request, platform, projectId, kin
     const layer = path.join(app, '.harness/bifang');
     const policies = harnessJson('load', '--root', root, '--project', id, '--role', 'developer', '--task', 'NSH CLI 补丁包未选用');
     assert(policies.taskGuides.some(g => g.file.startsWith(layer + path.sep) && g.content.includes('[[patch.unused]]')));
+    const { exerciseBlank } = await load('nsh', 'test/blank-module.mjs');
     exerciseBlank(sample);
   }
   assert.equal(report.graphs.length, 3);

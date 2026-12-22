@@ -18,6 +18,8 @@ PR 的创建与合并不经过 GitHub Actions 或其他 CI/CD。源码门禁全�
 
 Harness 和能力包的辅助脚本（含生成模板与文档示例）优先使用 Node.js 标准库，严禁任何辅助脚本私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir` 或项目 `.cargo/config(.toml)` 中的 `target-dir`/`build-dir`）。发现 Python 脚本、依赖或调用时，`validate` 会给出非阻断警告和清理建议；发现私自修改 Rust 构建目录时，`validate` 直接阻断。维护源码时运行 `node scripts/harness.mjs validate --packs-dir .. --check-map`，并执行直接受影响的测试。
 
+新增或修改能力前，按[能力归属与跨仓协作](GUIDE.md#能力归属与跨仓协作)确定所属仓库。技术栈专属的规则、脚本和用例放在对应能力包，跨仓交付时先合并能力包，再合并 Harness。
+
 编码和复查按 Ponytail 指引执行能完整满足当前需求的最小改动，核对实际调用路径及其验证证据。 [ponytail](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail/SKILL.md) · [ponytail-review](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-role-developer/references/ponytail/ponytail-review/SKILL.md)
 
 ## NSH 源码回归

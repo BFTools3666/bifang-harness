@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields } from './catalog.mjs';
 import { appendBlock, byCodeUnit, sha256 } from './lifecycle-io.mjs';
-import { appendRustAgentInstructions } from './rust-project-agents.mjs';
+import { appendAgentRules } from './agent-rules.mjs';
 
 export const agentsPath = 'AGENTS.md';
 export const workspaceAgentEntry = '[Workspace 入口](../AGENTS.md)';
@@ -130,7 +130,7 @@ function existingGroup(content, opener, closer, newline) {
   return { start, end, separator };
 }
 
-function mergeScopedRules(content, rules, rustInstructions) {
+function mergeScopedRules(content, rules, commonRules) {
   const newline = content.match(/\r?\n/u)?.[0] ?? '\n';
   const start = content.indexOf(section);
   let shared = start < 0 ? content : content.slice(0, start);
@@ -138,12 +138,12 @@ function mergeScopedRules(content, rules, rustInstructions) {
   if (shared.startsWith('# Workspace') && shared.includes(previousBuildHelp + 'Harness 将制品收集至根目录')) {
     shared = shared.replace(previousBuildHelp, localBuildHelp);
   }
-  const merged = appendRustAgentInstructions(shared, rustInstructions, newline);
+  const merged = appendAgentRules(shared, commonRules, newline);
   content = merged + (start < 0 ? '' : content.slice(start));
-  const commonRust = (rustInstructions ?? []).map(normalized).reverse().filter(block => normalized(merged).includes(block));
+  const commonBlocks = (commonRules ?? []).map(rule => normalized(rule.text)).reverse().filter(block => normalized(merged).includes(block));
   for (const { source, scope, text } of rules) {
     let body = text;
-    for (const block of commonRust) {
+    for (const block of commonBlocks) {
       if (body.endsWith(block)) body = body.slice(0, -block.length).trimEnd();
     }
     if (!body || body === normalized(shared)) continue;
@@ -167,14 +167,14 @@ function mergeScopedRules(content, rules, rustInstructions) {
   return Buffer.from(content);
 }
 
-export function planWorkspaceAgentRules(root, { initial, moving, directory, memberFiles, moves, rustInstructions }) {
+export function planWorkspaceAgentRules(root, { initial, moving, directory, memberFiles, moves, commonRules }) {
   const files = moving ? [] : rootAgentRuleEntries(root).map(entry => readRuleFile(root, entry.name));
   const canonical = files.find(rule => rule.relative === agentsPath);
   const common = canonical ?? files[0];
   const variants = files.filter(rule => rule !== canonical);
   const rules = [...variants.filter(rule => rule !== common).map(rule => scopedRule(rule, '.', [])),
     ...memberFiles.map(rule => scopedRule(rule, directory, moves))];
-  const after = mergeScopedRules((common?.bytes ?? initial).toString('utf8'), rules, rustInstructions);
+  const after = mergeScopedRules((common?.bytes ?? initial).toString('utf8'), rules, commonRules);
   const edits = variants.map(rule => ({ file: rule.file, relative: rule.relative, before: rule.bytes, after: null, mode: rule.mode }));
   if (!canonical?.bytes.equals(after)) edits.push({ file: path.join(root, agentsPath), relative: agentsPath,
     before: canonical?.bytes ?? null, after, mode: common?.mode });

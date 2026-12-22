@@ -42,7 +42,7 @@ export function relevant(id, file) {
   if (id === 'nsh') return knowledgeFile(file) || /^(?:pack\.json$|\.agents\/|test\/|scripts\/|templates?\/|assets\/|src\/)/u.test(file);
   if (id === 'rust') return /^(?:pack\.json$|\.agents\/skills\/bifang-rust-(?:core|core-review|dependency-review|best-practices|external-process|file-operations)\/|test\/(?:cargo-|framework-core|workspace|lock-policy))/u.test(file);
   if (file === 'scripts/catalog.json' || /^\.agents\/skills\/bifang-workflow-(?:forms|stages|workspace)\//u.test(file)) return true;
-  return /^scripts\/(?:catalog|git-capability|harness|knowledge-query|lifecycle-io|managed-layer|pack-dependencies|pack-sources|project-lifecycle|project-scan|script-policy|selection|shared-creation-fields|stage-runner|structure-gate|task-guides|workflow-forms|workspace-[\w-]+)\.mjs$/u.test(file)
+  return /^scripts\/(?:agent-rules|catalog|git-capability|harness|knowledge-query|lifecycle-io|managed-layer|pack-dependencies|pack-sources|project-lifecycle|project-scan|script-policy|selection|shared-creation-fields|stage-runner|structure-gate|task-guides|workflow-forms|workspace-[\w-]+)\.mjs$/u.test(file)
     || /^test\/(?:app-update|knowledge-search|local-cargo-dependency|logo-fixture|pack-sources|workspace)\./u.test(file);
 }
 
