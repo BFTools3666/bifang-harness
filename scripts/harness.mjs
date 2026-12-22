@@ -49,7 +49,7 @@ const commands = {
   discover: { ...workspaceScope, query: string, pack: string, phase: string },
   select: { select: multiple, out: string },
   plan: rolePlan,
-  load: { ...rolePlan, task: string },
+  load: { ...rolePlan, task: string, summary: { type: 'boolean' } },
   form: { ...workspaceScope, ...choice, ...workspaceMembers, phase: string, commit: string, stage: string },
   version: { ...workspaceScope, expect: string, stage: string, next: { type: 'boolean' } },
   branch: { ...branchSource, type: string, summary: string, date: string, apply: string },
@@ -90,7 +90,7 @@ const help = `用法
   node scripts/harness.mjs discover [--query <检索词>] [--pack <包 ID>] [--phase <阶段>] [--root <项目根>]
   node scripts/harness.mjs select [--select <id> ...] [--out <新文件>]
   node scripts/harness.mjs plan [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...]
-  node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...] [--task <业务、工程或设计任务>]
+  node scripts/harness.mjs load [--role <角色 ID>] [--root <项目根> | --select <id> ... | --selection <文件>] [--focus <id> ...] [--task <业务、工程或设计任务>] [--summary]
 ${formHelp}  node scripts/harness.mjs version --root <项目根> [--stage test|beta|release] [--next] [--expect <x.y.z>]
   node scripts/harness.mjs branch start --root <项目根> [--project <ID>] --type <feature|fixed|reconstructor> [--summary <简述>] [--date YYYY-MM-DD] [--remote <远端名>] [--base <main|master>] [--apply <摘要>]
   node scripts/harness.mjs branch sync --root <项目根或 Workspace> [--project <ID> ...] [--remote <远端名>] [--base <main|master>]
@@ -699,8 +699,16 @@ async function runSingle(command, values, stage, backend, batch) {
       }
       plan.taskGuides = guides(values.task);
     }
+    if (values.summary) return json(loadSummary(plan));
   }
   return json(plan);
+}
+
+/** 供先浏览再按需读取：保留每份 Skill 和指南的用途与路径，省略正文及登记信息。 */
+function loadSummary({ role, steps, taskGuides }) {
+  const entry = ({ id, title, description, skill }) => ({ id, title, description, skill });
+  return { ...(role ? { role: entry(role) } : {}), steps: steps.map(entry),
+    ...(taskGuides ? { taskGuides: taskGuides.map(({ capability, matched, file }) => ({ capability, matched, file })) } : {}) };
 }
 
 // A read-only batch on fixed snapshots can share this process's validated catalogs.

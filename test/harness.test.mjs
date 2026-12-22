@@ -43,6 +43,16 @@ function ids(plan) {
   return plan.steps.map(step => step.id);
 }
 
+test('load --summary lists every Skill and guide path without their content', () => {
+  const args = ['load', '--role', 'developer', '--select', 'rust-server.adapter', '--task', '数据库查询'];
+  const full = harness(...args);
+  const brief = harness(...args, '--summary');
+  assert.deepEqual(brief.steps.map(step => step.skill), full.steps.map(step => step.skill));
+  assert.deepEqual(brief.taskGuides.map(guide => guide.file), full.taskGuides.map(guide => guide.file));
+  assert.ok(brief.taskGuides.length && brief.role.skill && brief.steps.every(step => step.description));
+  assert.ok(!JSON.stringify(brief).includes('"content"'));
+});
+
 test('published map includes the registered packs and their capability entries', () => {
   const result = harness('validate', '--check-map');
   assert.ok(result.valid && result.packs > 0 && result.capabilities > 0);
