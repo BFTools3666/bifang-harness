@@ -620,6 +620,8 @@ node scripts/harness.mjs branch sync --root /path/to/workspace
 
 用户说「提交」时，在工作分支提交本轮变更，已有本轮提交时直接沿用，随后运行 `push`。命令先同步远端主分支，通过检查后推送工作分支、创建或更新面向主分支的 PR 并尝试自动合并。默认执行时若发现远端主分支前进，自动重新同步并运行门禁，最多三次尝试。按 `--apply` 摘要执行时遇到主分支移动，需重新预览。默认使用 `origin` 或唯一已配置的远端。空远端先推送初始主分支，之后在工作分支上创建 PR。明确要求「仅本地提交」时，完成本地提交后结束。
 
+PR 的创建与合并不经过 GitHub Actions 或其他 CI/CD。检查全部由 `push` 在本机执行，通过后立即直接合并。「自动合并」指由 `push` 发起的这次直接合并。不为 PR 新增工作流，不触发或等待远端检查，禁止使用 `gh pr merge --auto`。仓库规则强制要求远端检查时，禁止用 `--admin` 绕过，保留 PR 并报告实际状态，由仓库管理员调整规则后再重跑合并。
+
 GitHub 使用已登录的 `gh` 创建 PR，HTTPS Gitea 使用 Git 已保存的 HTTPS 凭据调用原生 API。其他远端由用户在托管平台创建可评审的 PR，再通过 `BIFANG_PR_CLI` 提供兼容 `gh` 的命令复用和合并。建 PR 和合并均遵守远端权限及仓库规则。交付时读取 `pullRequest`、`merge` 和 `cleanup`，给出提交 SHA、PR 链接及合并与清理结果。`refs-verified` 仅确认推送的引用，只有 `merge.status` 为 `merged` 才能报告已合并。非空远端缺少可评审的 PR 时，保留本地和远端工作分支以便接续。PR 就绪后自动切回并同步本地主分支，合并后可清理两端工作分支。进入合并队列或受权限和分支规则限制时，保留远端工作分支并报告实际状态。
 
 提交仅创建或更新可供评审的 PR。推送前核对同仓库、同一源分支指向所有目标分支的打开 PR。发现草稿或无法确认状态时停止推送，保留原 PR 和工作分支。创建或更新后再次复核状态，服务端确认合并后才清理远端工作分支。GitHub 创建时显式使用 `--draft=false`。`gh` 兼容 CLI 的列表须提供 `baseRefName`、`isCrossRepository` 和 `isDraft`，合并后须提供 `state`、`headRefOid`、`mergeCommit` 和 `isDraft`。Gitea 使用 API 的 `draft` 字段。
