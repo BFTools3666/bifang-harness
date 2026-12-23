@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { assertFields, checkReferences, readJson } from './catalog.mjs';
-import { normalizeQuery as normalize, taskTopics } from './knowledge-query.mjs';
+import { normalizeQuery as normalize, spaceWords, taskTopics } from './knowledge-query.mjs';
 import { ordinaryPath, projectStatePath } from './lifecycle-io.mjs';
 
 const index = 'references/task-guides.json';
@@ -56,12 +56,13 @@ export function validateTaskGuides(catalog, cache) {
 }
 
 function prepareTerms(entry) {
-  return { ...entry, phrases: entry.triggers.map(normalize), subjects: entry.topics?.map(normalize) ?? [] };
+  return { ...entry, phrases: entry.triggers.map(term => spaceWords(normalize(term))), subjects: entry.topics?.map(normalize) ?? [] };
 }
 
 export function matchedTerms(entry, query, topics = taskTopics(query)) {
   const { phrases, subjects } = entry.phrases ? entry : prepareTerms(entry);
-  const matched = entry.triggers.filter((trigger, i) => matchesTrigger(query, phrases[i]));
+  const spaced = spaceWords(query);
+  const matched = entry.triggers.filter((trigger, i) => matchesTrigger(spaced, phrases[i]));
   for (const [i, topic] of (entry.topics ?? []).entries()) if (topics.has(subjects[i])) matched.push(topic);
   return matched;
 }

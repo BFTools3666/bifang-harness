@@ -24,16 +24,18 @@ test('packs contribute Agent rules once across members and respect equivalent pr
   assert.throws(() => agentRules(bundle({ 'skills/x/references/agent-rules.json': '[{"file":"missing.md"}]' })), /missing\.md/u);
 });
 
-test('a member locked before the structure script moved falls back to the current Rust pack', t => {
+test('Rust resources come from the locked member and otherwise from the current pack', t => {
   const root = temporaryDirectory(t);
-  const skill = name => path.join(root, name, 'SKILL.md');
   const relative = 'scripts/deslop.mjs';
-  const plan = { steps: [{ id: 'rust.best-practices', skill: skill('locked') }] };
+  const plan = { steps: [{ id: 'rust.best-practices', skill: path.join(root, 'locked', 'SKILL.md') }] };
   const current = (id, file) => path.join(root, 'current', file);
-  assert.throws(() => rustResource(plan, current, 'rust.best-practices', relative), /packs sync --pack rust/u);
+  const resource = selected => rustResource(selected, current, 'rust.best-practices', relative);
+  assert.throws(() => resource(undefined), /packs sync --pack rust/u);
   for (const name of ['current', 'locked']) {
+    assert.throws(() => resource(plan), /self-update/u);
     fs.mkdirSync(path.join(root, name, 'scripts'), { recursive: true });
     fs.writeFileSync(path.join(root, name, relative), '');
-    assert.equal(rustResource(plan, current, 'rust.best-practices', relative), path.join(root, name, relative));
   }
+  assert.equal(resource(undefined), path.join(root, 'current', relative));
+  assert.equal(resource(plan), path.join(root, 'locked', relative));
 });

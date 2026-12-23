@@ -8,7 +8,7 @@ import { acceptsWorkspaceBackend, backendFieldIds, defaultBackendDevUrl, effecti
 import { workspaceAt } from './workspace-layout.mjs';
 import { resolveWorkspaceProjects, validateWorkspace, workspaceManifest } from './workspace-runner.mjs';
 
-export const serviceStages = ['dev', 'test', 'beta', 'release'];
+const serviceStages = ['dev', 'test', 'beta', 'release'];
 export const stageOptionKeys = Object.freeze({
   dev: 'devBaseUrl',
   test: 'testBaseUrl',
@@ -20,7 +20,7 @@ const loopbackHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
 const requiresHttps = stage => stage === 'beta' || stage === 'release';
 
 /** 唯一的服务地址校验：无凭据、查询参数或片段的 HTTP(S) 地址，beta/release 的远端须为 HTTPS。 */
-export function parseServiceUrl(value, key, requireHttps = false) {
+function parseServiceUrl(value, key, requireHttps = false) {
   if (value === undefined || value === '') return undefined;
   if (typeof value !== 'string' || !/^https?:\/\//iu.test(value) || /[\s\u0000-\u001f\u007f"'#?*\\]/u.test(value)) {
     throw new Error(key + ' 应为无凭据、查询参数或片段的 HTTP(S) 地址');

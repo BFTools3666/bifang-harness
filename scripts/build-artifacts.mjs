@@ -21,7 +21,7 @@ export function collectionDirectory(root, capability, target, stage, version, de
 const installerKinds = { macos: { extension: '.dmg', system: 'macOS' }, windows: { extension: '.exe', system: 'Windows' } };
 const installerArchitectures = { arm64: 'arm64', x64: 'x64' };
 
-export function installerKind(target, file) {
+function installerKind(target, file) {
   const kind = installerKinds[target];
   return kind && path.extname(file).toLowerCase() === kind.extension ? kind : undefined;
 }

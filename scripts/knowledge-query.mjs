@@ -1,6 +1,10 @@
 /** 目录检索和任务索引共用的中英文输入规则。保留标识符内的数字、点号和连字符。 */
 export const normalizeQuery = text => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
 
+/** 在中文与英文数字、名称与版本号之间断词，「升级NSH」等同「升级 NSH」，「NSH0.11」等同「NSH 0.11」。 */
+export const spaceWords = text => text
+  .replace(/(?<=[a-z0-9])(?=\p{Script=Han})|(?<=\p{Script=Han})(?=[a-z0-9])|(?<=[a-z]{2})(?=\d+\.\d)/gu, ' ');
+
 const clauses = /[,;:。!?\n]+/u;
 const connectors = /(?:、|以及|与|和|及(?=[a-z0-9]))/u;
 const qualifier = /的(?:开发)?(?:标准|规范|指南|要求)/u;
@@ -19,9 +23,8 @@ export function discoveryTerms(query) {
   // 先取“甲、乙的开发标准”中的主题，再拆并列词，避免把后文的动作当作能力名。
   const list = text.split(clauses).find(part => qualifier.test(part) && connectors.test(part));
   const scope = list ? list.split(qualifier)[0] : text;
-  const words = (scope.includes('、') || list ? scope.split(connectors).map(topic).join(' ') : scope)
-    .replace(/(?<=[a-z0-9])(?=\p{Script=Han})|(?<=\p{Script=Han})(?=[a-z0-9])/gu, ' ')
-    .split(/[\s,、;。!?]+/u).filter(term => term && !/^(?:和|与|以及|及|\/)$/u.test(term));
+  const words = spaceWords(scope.includes('、') || list ? scope.split(connectors).map(topic).join(' ') : scope)
+    .split(/[\s,、;。!?]+/u).filter(term => term && !/^(?:和|与|以及|及|到|\/)$/u.test(term));
   return [...new Set(words.length ? words : text ? [text] : [])];
 }
 

@@ -30,7 +30,7 @@ export function readJson(file) {
 const envName = /^[A-Z][A-Z0-9_]*$/u;
 
 /** 能力包声明的开发入口环境变量：env 始终注入，debug 仅调试模式注入且可被宿主环境覆盖。 */
-export function readDevelopmentEnv(value, label) {
+function readDevelopmentEnv(value, label) {
   assertFields(value, ['env', 'debug'], label);
   for (const key of ['env', 'debug']) {
     if (value[key] === undefined) continue;
@@ -355,7 +355,7 @@ export function readExternalPackIndex() {
   }));
 }
 
-export function sourceLocation(repository, relative, commit) {
+function sourceLocation(repository, relative, commit) {
   const ref = commit ?? repository.branch;
   const file = relative.split('/').map(encodeURIComponent).join('/');
   return { repository, path: relative, ...(commit ? { commit } : {}),
