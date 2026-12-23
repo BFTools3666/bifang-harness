@@ -39,7 +39,7 @@ const cargoEnvAssignYaml = new RegExp(String.raw`^\s*${cargoTargetEnvName}\s*:\s
 const cargoTargetDirFlag = /(?:["'`]\s*--target-dir(?:=[^"'`\s]*)?\s*["'`]|\bcargo\b[^\n;&|]*?\s--target-dir(?:=|\s|$))/u;
 const cargoConfigTargetOverride = /--config(?:=|\s+)["']?\s*build\.(?:target-dir|build-dir)\s*=/u;
 
-export const officialCargoGatePaths = new Set([
+const officialCargoGatePaths = new Set([
   'scripts/stage-runner.mjs',
   'scripts/script-policy.mjs',
   '.agents/skills/bifang-rust-core/scripts/cargo_device_config.mjs',

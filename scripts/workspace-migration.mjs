@@ -48,22 +48,7 @@ function developmentEntries(scan, verified) {
   return routes;
 }
 
-/** 旧版登记的入口按适配器报告补上能力包声明的环境变量，入口已有的设置保持不变。 */
-function backfillDevelopmentEnv(member, verified) {
-  if (!verified.length) return member;
-  const reported = new Map(verified.flatMap(report => report.workspace?.development ?? []).map(route => [route.id, route]));
-  const fallback = declaredDevelopmentEnv(verified);
-  const development = member.development.map(entry => {
-    if (entry.env) return entry;
-    const match = reported.get(entry.id);
-    const route = match && match.cwd === entry.cwd && match.command === entry.command ? match : fallback;
-    return { ...entry, env: route.env ?? {}, ...(route.debugEnv && !entry.debugEnv ? { debugEnv: route.debugEnv } : {}) };
-  });
-  return { ...member, development };
-}
-
 function refreshDevelopment(member, verified) {
-  member = backfillDevelopmentEnv(member, verified);
   const reports = verified.filter(report => report.adoptsCargoBinary);
   if (!reports.length) return member;
   const offered = developmentEntries({ projects: [] }, reports);
@@ -121,10 +106,6 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
   }
   const beforeGit = repositoryIdentity(root, moving);
   const projectRoot = path.join(workspace, member.directory);
-  // runner 只读取入口登记的环境变量。其他成员的旧入口在各自升级时才按其能力包声明补上。
-  const runnerChanged = workspaceEdits.some(edit => workspaceRuntimeFiles.includes(edit.relative));
-  const pendingDevelopmentEnv = runnerChanged ? manifest.projects.filter(project => project.id !== member.id &&
-    project.development.some(route => route.env === undefined)).map(project => project.id) : [];
   const summary = {
     action: moving ? 'wrap' : parent.member ? 'upgrade-member' : 'register',
     sourceRoot: root, workspaceRoot: workspace, projectRoot, member,
@@ -132,8 +113,6 @@ export function planWorkspaceMigration(root, parent, scan, repositoryIdentity, v
     ...(moving ? { workspaceFiles: fileRecords(files) } : { updateWorkspaceManifest: manifestChanged,
       workspaceFiles: workspaceEditRecords(workspaceEdits) }),
     agentRules: { path: agentsPath, sha256: sha256(agents.after), sources: memberFiles.map(rule => rule.relative) },
-    ...(pendingDevelopmentEnv.length ? { pendingDevelopmentEnv: { members: pendingDevelopmentEnv,
-      message: '这些成员的开发入口由旧版登记，请用 self-update 或逐个 upgrade 一并升级以补上能力包声明的环境变量' } } : {}),
     workspaceSha256: digest(manifest), git: beforeGit,
   };
   return { summary, parent, source, beforeGit, repositoryIdentity, files, nextManifest, manifestChanged, workspaceEdits, memberFiles };

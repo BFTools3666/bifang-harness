@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { discoverSkills } from '../scripts/catalog.mjs';
 import { planSelection } from '../scripts/selection.mjs';
@@ -8,7 +9,7 @@ import { loadTaskGuides, validateTaskGuides } from '../scripts/task-guides.mjs';
 import { queryKnowledge, withKnowledgeBatch } from '../scripts/harness.mjs';
 import { writeTree } from '../scripts/lifecycle-io.mjs';
 import { buildLayer, layerPath } from '../scripts/managed-layer.mjs';
-import { engineArgs, harnessJson, temporaryDirectory, testCatalog } from './workspace.mjs';
+import { engineArgs, harnessJson, resource, temporaryDirectory, testCatalog } from './workspace.mjs';
 
 const catalog = testCatalog();
 const search = (query, filters = {}) => discoverSkills(catalog, { query, ...filters }).map(item => item.id);
@@ -18,6 +19,7 @@ const guides = query => loadTaskGuides(catalog, plan, query).map(g =>
 const development = 'tsx-and-nshm.md';
 const runtime = 'runtime-and-capabilities.md';
 const qa = 'app-update-check.md';
+const { NSH_STABLE_VERSION } = await import(pathToFileURL(resource('nsh.adapter', 'scripts/nsh_runtime_policy.mjs')));
 const request = '从零创建一个NSH测试项目，验证升级、NSHM以及TSX的开发标准能否被正确检索、加载和执行';
 
 test('repeated knowledge queries agree with independent CLI calls across catalogs and roles', async t => {
@@ -92,20 +94,25 @@ test('mixed Chinese and technical names resolve before and after pack sync', t =
   }
   assert.deepEqual(search('TSX开发', { pack: 'nsh' }), search('TSX 开发', { pack: 'nsh' }));
   assert.deepEqual(search('TSX9开发'), []);
+  const version = 'NSH ' + NSH_STABLE_VERSION;
+  for (const query of [version.replace(' ', ''), '升级NSH到' + NSH_STABLE_VERSION]) {
+    assert.ok(search(query).includes('nsh.adapter'), query);
+    assert.deepEqual(guides(query), [runtime], query);
+  }
   assert.deepEqual(search('NSHM开发', { pack: 'tauri' }), []);
 });
 
 test('runner patch warnings lead to the runtime source checks before and after sync', t => {
   const cache = temporaryDirectory(t);
   assert.deepEqual(guides('NSH 补丁'), ['framework-patches.md']);
-  assert.deepEqual(guides('warning: Patch `nsh-extra v0.10.1` was not used in the crate graph.'), [runtime]);
+  assert.deepEqual(guides('warning: Patch `nsh-extra v' + NSH_STABLE_VERSION + '` was not used in the crate graph.'), [runtime]);
   for (const query of ['NSH 从零验证', 'NSH 从零回归', 'NSH 本地回归', 'NSH 提交前检查', 'NSH 回归耗时', 'NSH 文档提交', 'NSH CLI 回归测试', 'NSH CLI 补丁包未选用', 'NSH 补丁警告', 'patch was not used in the crate graph', 'NSH crates.io']) {
     assert.ok(search(query).includes('nsh.adapter'), query);
     const cold = harnessJson('discover', '--query', query, '--cache-dir', cache);
     assert.ok(cold.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
     assert.deepEqual(guides(query), [runtime], query);
     const [guide] = loadTaskGuides(catalog, plan, query);
-    assert.match(guide.content, /nsh-core = \{ version = "=0\.10\.1" \}/u);
+    assert.ok(guide.content.includes(`nsh-core = { version = "=${NSH_STABLE_VERSION}" }`));
     assert.match(guide.content, /npm run nsh:check -- -v/u);
     assert.match(guide.content, /cargo metadata --locked/u);
     assert(guide.content.includes('pre-commit'));

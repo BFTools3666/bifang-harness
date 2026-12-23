@@ -47,7 +47,7 @@ export function memberStateRelative(id) {
   return '.harness/projects/' + id;
 }
 
-export function monorepoProjects(workspace) {
+function monorepoProjects(workspace) {
   const file = path.join(workspace, 'workspace.json');
   if (!fs.lstatSync(file, { throwIfNoEntry: false })?.isFile() ||
       !fs.lstatSync(path.join(workspace, '.harness/run-workspace.mjs'), { throwIfNoEntry: false })?.isFile()) return [];
@@ -160,7 +160,7 @@ export async function importCapabilityScript(steps, id, relative, missing) {
 const capabilityId = /^[a-z0-9]+(?:-[a-z0-9]+)*\.[a-z0-9]+(?:-[a-z0-9]+)*$/u;
 
 /** 能力自身声明 cargoBinary 时即为可按 Cargo 二进制接入的适配器；声明 cargoBinaryOf 的能力复用该适配器的映射。 */
-export function cargoBinaryAdapter(step, steps = []) {
+function cargoBinaryAdapter(step, steps = []) {
   if (step?.cargoBinary) return step;
   return step?.cargoBinaryOf ? steps.find(item => item.id === step.cargoBinaryOf && item.cargoBinary) : undefined;
 }

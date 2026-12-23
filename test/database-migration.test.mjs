@@ -13,11 +13,17 @@ const target = {
   migration: 'sha256:' + 'a'.repeat(64), historyRequired: true,
 };
 const backup = { instance: target.instance, pointInTime: '2026-12-03T08:00:00Z', recoverability: 'restore job restore-431 passed' };
-const authorization = { instance: target.instance, migration: target.migration, reference: 'approved change CHG-294' };
+const authorization = { instance: target.instance, migration: target.migration, reference: 'approved change CHG-294',
+  scope: ['service:accounts', 'database:accounts'] };
+const migrator = 'deployed service @ build 24';
+const mode = 'startup migration';
+const pass = reference => ({ status: 'pass', reference });
 const rehearsal = {
   migration: target.migration, reference: 'migration run CI-2341',
   assertions: ['accounts.status exists', 'all existing account states were backfilled'],
-  history: 'migration recorded once after the previously applied migration',
+  history: 'migration recorded once after the previously applied migration', migrator, mode,
+  cases: { empty: pass('empty-start-37'), historical: pass('restore-and-migrate-37'),
+    repeat: pass('second-start-37'), interruptedRetry: pass('resumed-start-37') },
 };
 const cloud = {
   id: 'cloud-copy', location: 'remote', authorized: true, available: true,
@@ -51,7 +57,7 @@ function fixture(t) {
   const rules = { backup: rule(1), rehearsal: rule(2), dialect: rule(3), isolation: rule(4), authorization: rule(5) };
   const request = path.join(root, 'request.json');
   function run(overrides) {
-    fs.writeFileSync(request, JSON.stringify({ target, rules, backup, authorization, ...overrides }));
+    fs.writeFileSync(request, JSON.stringify({ ...productionEvidence(), rules, backup, postCutover: undefined, ...overrides }));
     return spawnSync(process.execPath, [engine, ...engineArgs(['migration', 'check', '--root', root, '--request', request])], { encoding: 'utf8' });
   }
   function check(overrides) {
@@ -147,6 +153,15 @@ test('migration check rejects evidence and authorization from a different migrat
   assert.deepEqual(result.production.blocking.map(item => item.condition).sort(), ['authorization', 'rehearsal']);
 });
 
+test('migration check rejects requests without the current schema version', t => {
+  const { run } = fixture(t);
+  for (const schemaVersion of [undefined, 1]) {
+    const result = run({ schemaVersion });
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /schemaVersion 应为 2/u);
+  }
+});
+
 test('migration check rejects invented or truncated source lines for a local requirement', t => {
   const { run, rule, rules } = fixture(t);
   for (const [line, text] of [[2, '只能使用本机数据库。'], [8, '仅使用本机数据库。']]) {
@@ -204,14 +219,11 @@ test('migration check retains completed rehearsal evidence when the cited backup
 });
 
 function productionEvidence() {
-  const migrator = 'deployed service @ build 24';
-  const mode = 'startup migration';
   const identity = { instance: target.instance, migration: target.migration };
-  const scope = ['service:accounts', 'database:accounts'];
-  const pass = reference => ({ status: 'pass', reference });
+  const { scope } = authorization;
   const { historyRequired, ...targetIdentity } = target;
   return {
-    schemaVersion: 2,
+    schemaVersion: 2, target,
     inspection: { ...targetIdentity, migrator, mode, reference: 'inspection-37',
       configuration: 'runtime-config-37', schema: 'schema-digest-37', paths: 'path-diff-37',
       ledger: { status: 'matched', reference: 'ledger-digest-37' } },
@@ -227,7 +239,7 @@ function productionEvidence() {
     ],
     cutover: { ...identity, scope, order: ['migrate with current build', 'switch traffic'],
       applicationRollback: 'incompatible', recovery: 'recovery-plan-37', restoreWrites: 'replay-plan-37' },
-    authorization: { ...authorization, scope },
+    authorization,
     postCutover: { ...identity, scope, migrator, mode, status: 'pass', reference: 'deploy-log-37',
       before: 'schema-and-deployed-build-36', after: 'schema-and-deployed-build-37',
       assertions: ['ledger does not contain duplicates', 'new binary can read and write accounts'] },
@@ -370,7 +382,7 @@ test('a created Workspace member and its loaded tester role reach the managed mi
   const clause = { file: 'MIGRATIONS.md', line: 1, text: '核对目标实例的可恢复备份。' };
   fs.writeFileSync(path.join(root, clause.file), clause.text);
   const evidence = path.join(scratch, 'evidence.json');
-  fs.writeFileSync(evidence, JSON.stringify({ target, rules: { backup: clause }, backup }));
+  fs.writeFileSync(evidence, JSON.stringify({ schemaVersion: 2, target, rules: { backup: clause }, backup }));
   const checked = harness('migration', 'check', '--root', root, '--project', server.id, '--request', evidence);
   assert.equal(checked.backup.status, 'verified');
   assert.equal(checked.production.status, 'hold');

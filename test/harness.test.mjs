@@ -339,8 +339,10 @@ test('a default Workspace member installs the Ponytail guides and resolves both 
   assert.deepEqual(inventory.projects.map(item => item.id), [id]);
   assert.ok(inventory.projects[0].capabilities.includes('qa.verify'));
   assert.ok(inventory.projects[0].stages.unit > 0);
-  const report = path.join(scratch, 'replay');
-  output(cli, ['evaluate', '--input', path.join(packRoot('qa'), 'examples/a-fixed'), '--out', report], scratch);
+  const demo = path.join(scratch, 'qa-demo');
+  output(path.join(packRoot('qa'), 'scripts/demo.mjs'), ['--out', demo], scratch);
+  const report = path.join(scratch, 'report');
+  output(cli, ['evaluate', '--input', path.join(demo, 'input/passed'), '--out', report], scratch);
   assert.equal(JSON.parse(fs.readFileSync(path.join(report, 'decision.json'), 'utf8')).code, 0);
 });
 

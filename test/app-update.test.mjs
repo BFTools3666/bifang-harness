@@ -137,11 +137,13 @@ test('installed update guides route to the selected members and linked workflow'
       const policy = resource('nsh.adapter', 'scripts/nsh_runtime_policy.mjs');
       const { NSH_STABLE_REVISION, NSH_STABLE_VERSION } = await import(pathToFileURL(policy));
       const developer = output('load', '--root', project, '--role', 'developer', '--task',
-        `升级NSH到${NSH_STABLE_VERSION}，ComboboxRef 和 SliderRef，nsh/extensions`);
+        `升级NSH到${NSH_STABLE_VERSION}，FileDialog、ShortcutInput、ComboboxRef 和 SliderRef，nsh/extensions`);
       for (const [owner, trigger, ...terms] of [
-        ['nsh.adapter', '升级NSH', `nsh ${NSH_STABLE_VERSION} (${NSH_STABLE_REVISION.slice(0, 7)})`],
+        ['nsh.adapter', '升级 NSH', `nsh ${NSH_STABLE_VERSION} (${NSH_STABLE_REVISION.slice(0, 7)})`],
         ['nsh.adapter', 'ComboboxRef', 'ref.node.measure()'],
-        [capability, 'nsh/extensions', 'extensions.roots', 'checkForExtension', 'HostProfile'],
+        ['nsh.adapter', 'FileDialog', 'FileDialog.openFolder()', 'FileDialog.saveFile()', 'capabilities.fs.write'],
+        ['nsh.adapter', 'ShortcutInput', 'nsh/base', 'app.keyboard.press', 'platform: "linux"'],
+        [capability, 'nsh/extensions', 'extensions.roots', 'checkForExtension', 'HostProfile', 'Extensions.install', 'Extensions.uninstall'],
       ]) {
         const guide = developer.taskGuides.find(item => item.capability === owner && item.matched.includes(trigger));
         assert.ok(guide?.file.startsWith(directory + path.sep), trigger);
@@ -153,7 +155,7 @@ test('installed update guides route to the selected members and linked workflow'
       const ota = taskGuides.find(item => item.capability === capability);
       assert.ok(ota.file.startsWith(directory + path.sep));
       assert.match(ota.file, /ota-packaging-and-keys\.md$/u);
-      for (const term of ['nsh publish', 'nsh verify', 'nsh certify', 'nsh revoke', '禁止指定任何本机文件']) {
+      for (const term of ['nsh publish', 'nsh verify', 'nsh certify', 'nsh revoke', '--previous-package', 'package.deltas', '`base`', '`result`', '禁止指定任何本机文件']) {
         assert.ok(ota.content.includes(term), term);
       }
     }

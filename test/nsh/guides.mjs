@@ -74,8 +74,7 @@ export async function verifyGuides({ app, target, lookup = queryKnowledge }, emp
       }
       assert.equal(read(g.file), g.content);
       if (file === runtime) {
-        for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs', 'knowledge', 'full', '检索和加载',
-          'affected', 'fallback', '受影响的检索词', 'knowledge-cache', 'cache.origins', 'cache.packs', '同一 Node 进程', '逐词检索', '文件清单、内容和执行权限',
+        for (const term of ['暂存区', 'pre-commit', 'verification/results.json', 'timingsMs', 'durationMs', '检索和加载', 'GUIDE.md#nsh-从零验证',
           'npm run nsh:check -- -v', 'cargo metadata --locked', '[[patch.unused]]']) {
           assert(g.content.includes(term), term);
         }

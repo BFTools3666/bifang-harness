@@ -31,7 +31,7 @@ const probeFiles = {
 };
 
 /**
- * 已选成员只启用所用能力包声明的线索。未选栈的首次接入，或所用能力包均未声明线索（旧版锁定）时读取全部线索。
+ * 已选成员只启用所用能力包声明的线索。未选栈的首次接入，或所用能力包均未声明线索时读取全部线索。
  */
 export function scanProbesFor(catalog, activeIds) {
   if (!activeIds) return undefined;

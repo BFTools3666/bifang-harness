@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { queryKnowledge } from '../scripts/harness.mjs';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
 import { findCargoTargetOverrides, findPythonUsage } from '../scripts/script-policy.mjs';
 import { engineFile as engine, harnessJson as harness, runHarness as run, temporaryDirectory, testCatalog } from './workspace.mjs';
@@ -15,7 +16,7 @@ function runRaw(args, cwd) {
 }
 
 
-test('pre-sync discover searches built-in and external pack summaries without synced cache', t => {
+test('pre-sync discover searches built-in and external pack summaries without synced cache', async t => {
   const cache = path.join(temporary(t), 'cold-cache');
   const go = runRaw(['discover', '--query', 'Go', '--cache-dir', cache]);
   assert.equal(go.status, 0, go.stderr);
@@ -25,8 +26,12 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(goPack.synced, false);
   assert.equal(goPack.syncCommand, 'node scripts/harness.mjs packs sync --pack go-server');
 
-  const nsh = harness('discover', '--query', 'NSH 0.10.1', '--cache-dir', cache);
-  assert.ok(nsh.matches.some(item => item.id === 'nsh.adapter' && item.synced === false));
+  const nshRelease = JSON.parse(fs.readFileSync(new URL('../scripts/catalog.json', import.meta.url), 'utf8'))
+    .externalPacks.nsh.keywords.find(word => /^NSH \d/u.test(word));
+  for (const query of [nshRelease, nshRelease.replace(' ', ''), '升级NSH到' + nshRelease.slice(4), 'FileDialog.openFolder', 'ShortcutInput', 'nshpkg --previous-package']) {
+    const nsh = await queryKnowledge('discover', '--query', query, '--cache-dir', cache);
+    assert.ok(nsh.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
+  }
 
   const rust = runRaw(['discover', '--pack', 'rust-server', '--query', 'Axum', '--cache-dir', cache]);
   assert.equal(rust.status, 0, rust.stderr);

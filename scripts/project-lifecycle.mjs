@@ -48,7 +48,6 @@ async function checkProjectEntry(root, plan, step, rustAdoptionBindings) {
 
 /**
  * 把能力包声明的开发环境变量写入该适配器报告的开发入口，入口自带的设置优先。
- * 新登记的入口总带 env（未声明时为空对象），没有 env 的入口即旧版登记、尚待升级补齐。
  */
 function withDevelopmentEnv(report, declared = {}) {
   const development = report.workspace?.development;

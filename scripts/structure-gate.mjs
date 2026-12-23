@@ -6,13 +6,12 @@ import { spawnStage } from './stage-runner.mjs';
 
 export const structureCheckResource = 'scripts/deslop.mjs';
 
-/** 优先使用成员锁定版本的 Rust 资源，旧版本没有该文件时使用当前 Rust 能力包。 */
+/** 成员已锁定该能力时使用其锁定版本的资源，未锁定时使用当前 Rust 能力包。 */
 export function rustResource(plan, currentRust, id, relative) {
   const step = plan?.steps.find(item => item?.id === id);
-  for (const file of [step && path.join(path.dirname(step.skill), relative), currentRust?.(id, relative)]) {
-    if (file && fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return file;
-  }
-  throw new Error('缺少 ' + id + ' 的 ' + relative + '，请运行 packs sync --pack rust');
+  const file = step ? path.join(path.dirname(step.skill), relative) : currentRust?.(id, relative);
+  if (file && fs.lstatSync(file, { throwIfNoEntry: false })?.isFile()) return file;
+  throw new Error('缺少 ' + id + ' 的 ' + relative + '，请运行 ' + (step ? 'self-update 升级该成员' : 'packs sync --pack rust'));
 }
 
 export async function checkRustStructure({ gateRoot, members, cargoConfigFile }) {

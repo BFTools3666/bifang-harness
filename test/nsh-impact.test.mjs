@@ -24,9 +24,10 @@ function index(change) {
 test('OTA and runtime documentation select the relevant roles and all co-loaded Skills', () => {
   const cases = scope(doc(ota));
   assert.equal(cases.scope, 'affected');
-  assert.deepEqual(cases.queries, ['应用更新', 'OTA']);
+  const expected = guideCases().matrix.filter(([, , files]) => files.some(file => ota.endsWith(file)));
+  assert.deepEqual(new Set(cases.matrix), new Set(expected));
+  for (const query of ['应用更新', 'OTA']) assert(cases.queries.includes(query));
   assert.deepEqual(roles(cases), ['developer', 'tester', 'operations']);
-  assert.equal(cases.matrix.length, 5);
   assert(cases.matrix.some(([, , files]) => files.some(f => f.includes('bifang-qa')) && files.some(f => f.includes('tsx-and-nshm'))));
   const framework = scope(doc(runtime));
   assert.deepEqual(roles(framework), ['developer']);
