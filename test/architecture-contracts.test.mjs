@@ -27,8 +27,10 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(goPack.syncCommand, 'node scripts/harness.mjs packs sync --pack go-server');
 
   const nshRelease = JSON.parse(fs.readFileSync(new URL('../scripts/catalog.json', import.meta.url), 'utf8'))
-    .externalPacks.nsh.keywords.find(word => /^NSH \d/u.test(word));
-  for (const query of [nshRelease, nshRelease.replace(' ', ''), '升级NSH到' + nshRelease.slice(4), 'FileDialog.openFolder', 'ShortcutInput', 'nshpkg --previous-package']) {
+    .externalPacks.nsh.keywords.find(word => /^NSH \d+\.\d+\.\d+$/u.test(word));
+  assert.ok(nshRelease, 'NSH catalog must include the full release version');
+  for (const query of [nshRelease, nshRelease.replace(' ', ''), '升级NSH到' + nshRelease.slice(4),
+    '升级NSH相关知识到' + nshRelease.slice(4), 'FileDialog.openFolder', 'ShortcutInput', 'AlertDialog.show', 'nsh symbolicate', 'nshpkg --previous-package']) {
     const nsh = await queryKnowledge('discover', '--query', query, '--cache-dir', cache);
     assert.ok(nsh.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
   }
