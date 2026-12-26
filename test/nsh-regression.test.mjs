@@ -31,7 +31,7 @@ test(knowledge ? 'NSH discovery and role loading on the installed skill layer'
   const request = knowledge && workerData;
   if (remote && !request) report.sources = snapshot.synchronize(evidence, mode);
   if (knowledge) {
-    const catalog = request && await snapshot.prepareKnowledge(report, request);
+    const catalog = request ? await snapshot.prepareKnowledge(report, request) : undefined;
     timingsMs.setup = Math.round(performance.now() - start);
     await snapshot.verifyKnowledge(report, scratch, evidence, request?.changes, catalog);
     if (!request) snapshot.verifySources(report);
