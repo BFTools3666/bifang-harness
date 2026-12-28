@@ -125,5 +125,13 @@ test('each capability is discoverable, focusable and includes its indexed knowle
       assert.ok(files.get(dir + file)?.bytes.length, id + ' ' + file);
       assert.ok(guides.some(g => g.file === path.join(path.dirname(capability.skill), file)), id + ' ' + file);
     }
+    // 安装时会把未收录的链接降为纯文本，因此从源文链接核对随 Skill 安装的脚本与资源。
+    for (const { file, content } of guides) {
+      for (const [, target] of content.matchAll(/(?<!!)\[[^\]\n]+\]\((?!\/|[a-z][a-z0-9+.-]*:)([^()\s#]+)/giu)) {
+        const linked = path.relative(path.dirname(capability.skill), path.resolve(path.dirname(file), target)).split(path.sep).join('/');
+        if (!linked || linked.startsWith('../') || capability.omitFromDownstream.some(name => linked === name || linked.startsWith(name + '/'))) continue;
+        assert.ok(files.has(dir + linked) || [...files.keys()].some(name => name.startsWith(dir + linked + '/')), id + ' ' + linked);
+      }
+    }
   }
 });
