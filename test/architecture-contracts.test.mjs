@@ -42,6 +42,10 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(rustPack.pack, 'rust-server');
   assert.equal(rustPack.synced, false);
   assert.equal(rustPack.syncCommand, 'node scripts/harness.mjs packs sync --pack rust-server');
+  for (const query of ['Docker 搭建 Redis', '本地 OSS 模拟器', 'oss-emulator']) {
+    const result = await queryKnowledge('discover', '--query', query, '--cache-dir', cache);
+    assert.ok(result.matches.some(item => item.id === 'rust-server.adapter' && item.synced === false), query);
+  }
   const rustStandards = runRaw(['discover', '--query', 'Rust 技术标准', '--cache-dir', cache]);
   assert.equal(rustStandards.status, 0, rustStandards.stderr);
   const standardsMatches = JSON.parse(rustStandards.stdout).matches;
