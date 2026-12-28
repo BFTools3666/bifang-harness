@@ -272,6 +272,19 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
     '--task', '访问令牌');
   const reference = name => item => item.file.endsWith(path.join(path.sep, 'references', name + '.md'));
   assert.ok(authStandard.taskGuides.some(reference('authentication-and-authorization')));
+  for (const [skill, service, query] of [
+    ['cache', 'redis', '用 Docker 搭建本地 Redis'],
+    ['object-storage', 'oss', '启动本地 OSS 模拟器'],
+  ]) {
+    const loaded = harness('load', '--root', root, '--project', 'suite_server', '--role', 'developer',
+      '--focus', 'rust-server.' + skill, '--task', query);
+    const installed = state + 'skills/rust-server-' + skill;
+    const guide = installed + '/references/local-' + service + '.md';
+    const script = 'setup-local-' + service + '.mjs';
+    assert.ok(loaded.taskGuides.some(item => item.file === path.join(root, guide)), query);
+    assert.ok(read(guide).includes('](../scripts/' + script + ')'));
+    assert.ok(fs.existsSync(path.join(root, installed, 'scripts', script)));
+  }
   const guide = 'references/infrastructure.md';
   assert.ok(fs.existsSync(path.join(root, state, 'skills/rust-server-adapter/', guide)));
   for (const name of ['persistence', 'mongodb', 'cache', 'message-queue', 'object-storage', 'grpc', 'logging', 'http-middleware']) {
