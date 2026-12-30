@@ -185,7 +185,17 @@ test('Mixed implementation and OTA scheduling can be requested together without 
   assert.deepEqual(guides('OTA').sort(), ['nsh.app-update', 'ota-packaging-and-keys.md', qa].sort());
 });
 
+test('NSH file APIs resolve to the dedicated skill and the installed desktop guide', () => {
+  for (const query of ['fs/promises', 'OPFS']) {
+    assert.equal(search(query, { pack: 'nsh' })[0], 'nsh.file-operations');
+    assert.deepEqual(guides(query), ['platform-capabilities.md']);
+  }
+});
+
 test('app upgrade topics and framework updates have distinct meanings', () => {
+  assert.deepEqual(guides('nsh update example-module'), [development]);
+  assert.deepEqual(guides('nsh update-manifest --channel beta'), ['nsh.app-update']);
+  assert.deepEqual(guides('nsh update-manifest 与 nsh update').sort(), ['nsh.app-update', development]);
   for (const query of ['升级', '验证升级', '应用升级', '升级逻辑']) {
     assert.deepEqual(new Set(guides(query)), new Set(['nsh.app-update', qa]), query);
   }

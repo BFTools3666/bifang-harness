@@ -10,7 +10,9 @@ const guidePath = /^(?:SKILL\.md|references\/[a-z0-9]+(?:-[a-z0-9]+)*\.md)$/u;
 function matchesTrigger(query, term) {
   if (!query.includes(term)) return false;
   const start = /^[a-z0-9]/u.test(term) ? '(?<![a-z0-9])' : '';
-  const end = /[a-z0-9]$/u.test(term) ? '(?![a-z0-9])' : '';
+  // 命令中的连字符属于子命令名，例如 tool update 不能命中 tool update-manifest。
+  const end = /^[a-z][\w-]* [a-z][\w-]*$/u.test(term) ? '(?![a-z0-9]|-[a-z0-9])'
+    : /[a-z0-9]$/u.test(term) ? '(?![a-z0-9])' : '';
   if (!start && !end) return query.includes(term);
   const escaped = term.replace(/[.*+?^\${}()|[\]\\]/gu, '\\$&');
   return new RegExp(start + escaped + end, 'u').test(query);

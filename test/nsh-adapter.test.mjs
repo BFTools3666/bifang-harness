@@ -113,6 +113,19 @@ test('a full Harness plan wires a real desktop and Web Mixed workspace', async t
   assert.equal(fs.readFileSync(cargo, 'utf8'), appliedCargo);
 });
 
+test('the macOS adapter preserves existing Cargo configuration in either filename', t => {
+  for (const name of ['config', 'config.toml']) {
+    const { root, args } = fixture(t, ['macos'], ['nsh.desktop']);
+    const directory = path.join(root, '.cargo');
+    fs.mkdirSync(directory);
+    const config = '[profile.dev]\nopt-level = 0\n';
+    fs.writeFileSync(path.join(directory, name), config);
+    execute(process.execPath, args, root);
+    assert.deepEqual(fs.readdirSync(directory), [name]);
+    assert.equal(read(directory, name), config);
+  }
+});
+
 test('a Web-only plan leaves desktop profile, code and protocol absent', t => {
   const { root, args } = fixture(t, ['web'], ['nsh.web']);
   const result = JSON.parse(execute(process.execPath, args, root));
