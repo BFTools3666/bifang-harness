@@ -18,36 +18,50 @@ export function taskTopics(query) {
   return new Set(query.split(clauses).flatMap(part => part.split(qualifier)[0].split(connectors).map(topic)));
 }
 
-export function discoveryTerms(query) {
+function discoveryWords(query) {
   const text = normalizeQuery(query);
   // 先取“甲、乙的开发标准”中的主题，再拆并列词，避免把后文的动作当作能力名。
   const list = text.split(clauses).find(part => qualifier.test(part) && connectors.test(part));
   const scope = list ? list.split(qualifier)[0] : text;
   const words = spaceWords(scope.includes('、') || list ? scope.split(connectors).map(topic).join(' ') : scope)
     .split(/[\s,、;。!?]+/u).filter(term => term && !/^(?:和|与|以及|及|到|\/)$/u.test(term));
-  return [...new Set(words.length ? words : text ? [text] : [])];
+  return words.length ? words : text ? [text] : [];
+}
+
+export function discoveryTerms(query) {
+  return [...new Set(discoveryWords(query))];
 }
 
 /** 保留整条能力的匹配优先级。同包不同能力可以由各自的精确关键词共同覆盖一次组合查询。 */
 export function prepareSearch(entries) {
   const index = entries.map(({ item, fields, detail }) => {
     const names = fields.map(normalizeQuery);
-    return { item, names: new Set(names), text: names.join('\0'), description: normalizeQuery(detail) };
+    const phrases = names.map(spaceWords).filter(name => name.includes(' '));
+    return { item, phrases, names: new Set(names), text: names.join('\0'), description: normalizeQuery(detail) };
   });
   return query => searchEntries(index, query);
 }
 
 function searchEntries(entries, query) {
-  const terms = discoveryTerms(query);
-  const phrase = terms.join(' ');
+  const words = discoveryWords(query);
+  const terms = [...new Set(words)];
+  const phrase = words.join(' ');
+  const padded = ' ' + phrase + ' ';
   const coverage = new Map();
   const hits = [];
-  for (const { item, names, text, description } of entries) {
+  for (const { item, phrases, names, text, description } of entries) {
+    // 在原顺序中匹配完整短语，再计入同包覆盖。先去重会丢掉多个短语共用的词。
+    const matched = new Set();
+    for (const name of phrases) {
+      if (padded.includes(' ' + name + ' ')) {
+        for (const word of name.split(' ')) matched.add(word);
+      }
+    }
     let score = 0;
     let complete = true;
     let exact = false;
     for (const term of terms) {
-      if (names.has(term)) {
+      if (names.has(term) || matched.has(term)) {
         score += 2;
         exact = true;
         if (!coverage.has(item.pack)) coverage.set(item.pack, new Set());

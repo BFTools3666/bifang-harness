@@ -409,7 +409,7 @@ test('an external Rust member snapshots the version inherited from its Cargo wor
 test('generated NSH manifests are skipped while release sources are still checked', t => {
   const workspace = fixture(t);
   const member = path.join(workspace, 'product');
-  const manifests = ['.nsh/rust/Cargo.toml', '.workspace-assets/package.json',
+  const manifests = ['.nsh/rust/Cargo.toml', '.plasmo/package.json',
     'app/.nsh/rust/Cargo.toml', 'src/release/Cargo.toml'];
   for (const file of manifests) {
     write(member, file, file.endsWith('Cargo.toml')
