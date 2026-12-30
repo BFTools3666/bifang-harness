@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { discoverSkills } from '../scripts/catalog.mjs';
+import { prepareSearch } from '../scripts/knowledge-query.mjs';
 import { planSelection } from '../scripts/selection.mjs';
 import { loadTaskGuides, validateTaskGuides } from '../scripts/task-guides.mjs';
 import { queryKnowledge, withKnowledgeBatch } from '../scripts/harness.mjs';
@@ -145,6 +146,21 @@ test('workspace registration is discoverable and the guide uses the generated en
   }
 });
 
+test('compound searches credit complete phrases only in the same pack and in word order', () => {
+  const find = prepareSearch([
+    ['a', 'storage', 'object storage'],
+    ['a', 'backup', 'object backup'],
+    ['a', 'query', 'SQL查询'],
+    ['b', 'other', 'object'],
+  ].map(([pack, id, name]) => ({ item: { pack, id }, fields: [name], detail: '' })));
+  const ids = query => find(query).map(hit => hit.item.id);
+  assert.deepEqual(ids('object storage、object backup、SQL查询'), ['storage', 'backup', 'query']);
+  assert.deepEqual(ids('storage object、SQL查询'), []);
+  assert.deepEqual(ids('object storages、SQL查询'), []);
+  assert.deepEqual(ids('object storage、未知主题'), []);
+  assert.deepEqual(ids('object、SQL查询'), []);
+});
+
 test('a compound search can span related capabilities without crossing packs or phases', () => {
   for (const query of ['TSX NSHM 升级逻辑', 'TSX、NSHM 和升级逻辑', '验证升级、NSHM以及TSX的开发标准', request]) {
     const ids = search(query);
@@ -155,6 +171,18 @@ test('a compound search can span related capabilities without crossing packs or 
   assert.deepEqual(search('TSX NSHM 不存在的主题'), []);
   assert.deepEqual(search('TSX、NSHM，未知词'), []);
   assert.deepEqual(search('NSHM Axum'), []);
+});
+
+test('Mixed implementation and OTA scheduling can be requested together without changing unrelated lookups', () => {
+  const query = 'Mixed 项目 TSX 优先、OTA 暂存后检查整包';
+  assert.deepEqual(search(query, { pack: 'nsh' }).sort(), ['nsh.adapter', 'nsh.app-update']);
+  assert.deepEqual(guides(query).sort(), [development, 'mixed-tsx-first.md', 'nsh.app-update',
+    'ota-packaging-and-keys.md', 'ota-scheduling.md', qa].sort());
+  assert.deepEqual(guides('验证Mixed的开发标准'), ['mixed-tsx-first.md']);
+  assert.deepEqual(guides('TSX9 优先'), []);
+  assert.deepEqual(guides('mixed content'), []);
+  assert.deepEqual(guides('TSX 请求编排'), [development]);
+  assert.deepEqual(guides('OTA').sort(), ['nsh.app-update', 'ota-packaging-and-keys.md', qa].sort());
 });
 
 test('app upgrade topics and framework updates have distinct meanings', () => {

@@ -337,9 +337,9 @@ test('Workspace push scopes declared member documentation and records by path', 
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
   const auditMember = manifest.projects.find(project => project.id === auditSource);
   auditMember.id = audit;
-  auditMember.versionInputs = { base: 'saas', paths: ['docs/adr'] };
+  auditMember.versionInputs = { paths: ['docs/adr'] };
   manifest.backend.member = audit;
-  manifest.projects.find(project => project.id === billing).versionInputs = { base: 'saas', paths: ['docs/' + billing] };
+  manifest.projects.find(project => project.id === billing).versionInputs = { paths: ['docs/' + billing] };
   write('workspace.json', JSON.stringify(manifest, null, 2) + '\n');
   const baseline = ['finalize', '--project', billing, '--project', audit];
   run(...baseline, '--apply', run(...baseline).sha256);

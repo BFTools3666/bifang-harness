@@ -21,7 +21,7 @@
 | 共用 Rust | [bifang-skills-for-rust](https://github.com/BFTools3666/bifang-skills-for-rust) |
 | 共用 React | [bifang-skills-for-react](https://github.com/BFTools3666/bifang-skills-for-react) |
 
-Tauri 需要 Rust 与 React 两个共用包。NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。Rust Server、Rust CLI 与 Rust stdio MCP 也复用共用 Rust 包。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
+Tauri 需要 Rust 与 React 两个共用包。NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。Mixed 项目优先用端内 TypeScript 实现当前宿主合同支持的客户端业务逻辑。Rust Server、Rust CLI 与 Rust stdio MCP 也复用共用 Rust 包。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
 
 ```sh
 node scripts/harness.mjs packs sync --pack cli --pack mcp
@@ -353,7 +353,7 @@ pnpm run test quick_start_billing_server
 
 ### framework 业务库
 
-各端把领域模型、业务规则、用例、计算逻辑和对应测试放入 `framework/<库名>/`，应用成员实现界面、HTTP、IPC 及平台接线。单项目使用的业务核心也放在这里。独立维护的业务库沿用 `{项目名}-{类型}-{其他附加}` 命名，例如 `quick-start-rust-rules`。共享库使用自己的清单，多个子项目可直接使用同一版本的源码。
+各端把领域模型、核心业务规则、用例、计算逻辑和对应测试放入 `framework/<库名>/`。应用成员负责界面、端内交互流程、请求编排、视图派生、HTTP、IPC 及平台接线。多个成员共用的纯规则按实际消费者选择实现语言。单项目使用的业务核心也放在这里。独立维护的业务库沿用 `{项目名}-{类型}-{其他附加}` 命名，例如 `quick-start-rust-rules`。共享库使用自己的清单，多个子项目可直接使用同一版本的源码。
 
 以声明该依赖的文件所在目录为基准计算相对路径。下面的例子假设清单位于 Workspace 的直接子项目内。
 
@@ -363,7 +363,7 @@ pnpm run test quick_start_billing_server
 | `Cargo.toml` | Workspace 根 `[workspace.dependencies]` 登记 `quick-start-rust-rules = { path = "framework/quick-start-rust-rules" }`，成员写 `quick-start-rust-rules.workspace = true` |
 | `go.mod` | `require example.test/quick-start-go-rules v0.0.0` 与 `replace example.test/quick-start-go-rules => ../framework/quick-start-go-rules` |
 
-Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将业务实现和单元测试放入根 `framework/`，NSH 与 Tauri 成员内的 Core 通过根工作区登记的依赖重新导出这些接口。
+Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将 Core 实现和对应单元测试放入根 `framework/`，NSH 与 Tauri 成员内的 Core 通过根工作区登记的依赖重新导出这些接口。
 
 ## 下游生命周期
 
@@ -619,7 +619,7 @@ Monorepo 发布使用 Workspace 根 Git 提交和所选成员的版本与门禁�
 
 ### 应用更新与整包升级
 
-新项目先确定首发整包的能力、更新方式和分发范围。按客户端、更新服务和管理端成员运行 `load --root <Workspace> --project <ID> --role <角色> --task "应用更新"`。NSH 项目用 `--task "TSX NSHM"` 核对原生边界，用 `--task "OTA"` 核对签发和激活。用 `app-update check --root <规则所在仓库根> --request <证据JSON文件>` 复核规则出处、实际证据和正式发布授权。服务端公开验证资源按适用能力的打包指南随二进制归档交付。 [应用更新流程](WORKFLOWS.md#应用更新与整包升级) · [检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/app-update-check.md)
+新项目先确定首发整包的能力、更新方式和分发范围。按客户端、更新服务和管理端成员运行 `load --root <Workspace> --project <ID> --role <角色> --task "应用更新"`。NSH 项目用 `--task "Mixed 项目 TSX 优先"` 核对端内业务逻辑与原生边界。用 `--task "OTA"` 核对签发和激活。Rust 服务端用 `--task "OTA 分发策略"` 核对宿主筛选、强更和增量签发前回放。用 `app-update check --root <规则所在仓库根> --request <证据JSON文件>` 复核规则出处、实际证据和正式发布授权。服务端公开验证资源按适用能力的打包指南随二进制归档交付。 [应用更新流程](WORKFLOWS.md#应用更新与整包升级) · [检查请求格式](https://github.com/BFTools3666/bifang-skills-for-qa/blob/main/.agents/skills/bifang-qa/references/app-update-check.md)
 
 ### 数据库迁移证据检查
 

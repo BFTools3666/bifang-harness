@@ -5,7 +5,7 @@ import { cargoTables } from './workspace-cargo.mjs';
 
 export const frameworkDirectory = 'framework';
 // Tool state and generated output; generated manifests may contain machine-specific dependency paths.
-const ignored = new Set(['.git', '.harness', '.nsh', '.plasmo', '.workspace-assets', 'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage']);
+const ignored = new Set(['.git', '.harness', '.nsh', '.plasmo', 'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage']);
 const manifests = new Map([['package.json', 'node'], ['Cargo.toml', 'rust'], ['go.mod', 'go']]);
 const configNames = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-(?:workspace|lock)\.yaml|yarn\.lock|bun\.lock|Cargo\.(?:toml|lock)|go\.(?:mod|work)|(?:ts|js)config(?:\.[\w-]+)?\.json)$/u;
 const localProtocol = /^(?:file|link|portal|(?:path|git)\+file):/iu;

@@ -117,7 +117,7 @@ test('installed update guides route to the selected members and linked workflow'
     const updates = workflow.split('## 应用更新与整包升级')[1]?.split('\n## ')[0];
     assert.match(updates, /首发整包/u);
     for (const text of [updates, ...report.taskGuides.map(guide => guide.content)]) {
-      assert.doesNotMatch(text, /旧宿主|旧客户端|旧端所用|较早宿主/u);
+      assert.doesNotMatch(text, /旧宿主|低版本宿主|早期宿主|既有宿主|旧客户端|旧端所用|较早宿主/u);
     }
     if (pack === 'nsh') {
       const config = launch.taskGuides.find(item => item.capability === capability);
