@@ -1,7 +1,7 @@
 /** 目录检索和任务索引共用的中英文输入规则。保留标识符内的数字、点号和连字符。 */
 export const normalizeQuery = text => text.normalize('NFKC').toLowerCase().trim().replace(/\s+/gu, ' ');
 
-/** 在中文与英文数字、名称与版本号之间断词，「升级NSH」等同「升级 NSH」，「NSH0.11」等同「NSH 0.11」。 */
+/** 在中文与英文数字、名称与版本号之间断词，「升级NSH」等同「升级 NSH」，「NSH0.12」等同「NSH 0.12」。 */
 export const spaceWords = text => text
   .replace(/(?<=[a-z0-9])(?=\p{Script=Han})|(?<=\p{Script=Han})(?=[a-z0-9])|(?<=[a-z]{2})(?=\d+\.\d)/gu, ' ');
 

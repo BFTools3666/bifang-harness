@@ -30,7 +30,8 @@ test('pre-sync discover searches built-in and external pack summaries without sy
     .externalPacks.nsh.keywords.find(word => /^NSH \d+\.\d+\.\d+$/u.test(word));
   assert.ok(nshRelease, 'NSH catalog must include the full release version');
   for (const query of [nshRelease, nshRelease.replace(' ', ''), '升级NSH到' + nshRelease.slice(4),
-    '升级NSH相关知识到' + nshRelease.slice(4), 'FileDialog.openFolder', 'ShortcutInput', 'AlertDialog.show', 'nsh symbolicate', 'nshpkg --previous-package']) {
+    '升级NSH相关知识到' + nshRelease.slice(4), '升级NSH知识库 到' + nshRelease.slice(4),
+    'contextMenu', 'smoothWheel', 'Notifications.show', 'updater.replaces', 'fs/promises', 'FileDialog.openFolder', 'ShortcutInput', 'AlertDialog.show', 'nsh symbolicate', 'nshpkg --previous-package']) {
     const nsh = await queryKnowledge('discover', '--query', query, '--cache-dir', cache);
     assert.ok(nsh.matches.some(item => item.id === 'nsh.adapter' && item.synced === false), query);
   }
