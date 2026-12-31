@@ -21,6 +21,7 @@ test('design symptoms select the relevant guides without business page or GUI as
     ['小字看不清、悬停后文字变淡', [0]], ['数字跳动、单位没对齐', [1]],
     ['图标在暗色背景看不见', [0, 2]], ['窗口缩小后按钮被挤掉', [3]],
     ['首屏太空、背景图抢内容', [4]], ['弹框关闭后焦点丢失', [5]],
+    ['构图', [4]], ['调整页面构图', [4]],
     ['切换页面后旧数据又回来了', [5]], ['D010 T011', []],
   ]) assert.deepEqual(ui(web, symptom), expected.map(i => gui[i]), symptom);
   for (const id of ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'react-web.adapter', 'plasmo-extension.adapter']) {
@@ -148,7 +149,18 @@ test('technical questions resolve from the offline registry to the installed gui
     ['本地 OSS 模拟器', 'private-objects'], ['大文件直传', 'signed-downloads'],
     ['浏览器缓存设计', 'cache-design'], ['数据库备份', 'schema-parity'],
   ]) assert.ok(!byName(loadTaskGuides(catalog, server, task)).includes(unwanted), task);
+  check('workflow.stages', [
+    ['workflow.stages', 'archify.md', 'ArchifyExtra', 'Archify', 'Archify 3.5.0', '升级Archify版本和使用知识库',
+      '架构图', '时序图', '数据流图', '流程图', 'architecture diagram', 'sequence diagram', 'data flow diagram', 'workflow diagram'],
+    ['workflow.stages', 'application-boundaries.md', '数据库架构设计', '架构设计', '应用分层', '共享库边界', 'application architecture'],
+  ]);
+  check('rust.core', [
+    ['rust.core', 'client-protocol.md', '传输协议版本', '单宿主', '按需拆包', '共享客户端协议', '运行时依赖隔离', 'shared client protocol', 'pass-through crate'],
+  ]);
   const mixed = [
+    ['nsh.adapter', 'headless-services.md', 'TS Service Worker', '无界面TS服务', 'TS服务', 'TS Service', 'TypeScript service',
+      '跨页面编排', 'Service 与 Store', '订阅与首读', '会话代次隔离', 'headless TypeScript service'],
+    ['nsh.adapter', 'write-receipts.md', '邮件已读回执', '写入回执', '写后回读', '本地投影', 'write receipt', 'authoritative snapshot'],
     ['nsh.adapter', 'mixed-tsx-first.md', 'mixed content', 'Mixed 项目', 'NSH Mixed', 'TSX 业务逻辑', 'TSX优先开发',
       'Rust 逻辑迁到 TSX', 'TSX-first development', 'TSX business logic', 'TSX 快照截断', 'TSX 匿名直连'],
   ];
@@ -174,6 +186,24 @@ test('technical questions resolve from the offline registry to the installed gui
   ]);
 });
 
+test('architecture questions load only the layers in the selected stack and focus', () => {
+  const web = planSelection(catalog, ['react-web.adapter']);
+  assert.deepEqual(byName(loadTaskGuides(catalog, web, '画一张架构图')), ['archify']);
+  const task = '应用分层、无界面 TS 服务、写入回执、共享客户端协议';
+  for (const [id, focus, expected] of [
+    ['nsh.desktop', [], ['application-boundaries', 'headless-services', 'write-receipts', 'client-protocol']],
+    ['nsh.mobile', ['rust.core'], ['client-protocol']],
+    ['react-web.adapter', [], ['application-boundaries']],
+    ['cli.adapter', [], ['application-boundaries', 'client-protocol']],
+  ]) {
+    const plan = planSelection(catalog, [id], focus);
+    assert.deepEqual(byName(loadTaskGuides(catalog, plan, task)).sort(), expected.sort(), id);
+  }
+  const entry = planSelection(catalog, ['nsh.desktop']);
+  for (const task of ['TypeScript 服务端错误', '无界面服务端'])
+    assert.ok(!byName(loadTaskGuides(catalog, entry, task)).includes('headless-services'), task);
+});
+
 test('generated skill entries resolve indexed references locally across adapters', () => {
   const entries = ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'react-web.adapter',
     'plasmo-extension.adapter', 'rust-server.adapter', 'web-portal.adapter',
@@ -181,7 +211,7 @@ test('generated skill entries resolve indexed references locally across adapters
   for (const id of entries) {
     const plan = planSelection(catalog, [id]);
     const { files } = buildLayer(plan, catalog, path.dirname(path.dirname(engineFile)));
-    const guides = loadTaskGuides(catalog, plan, topics + ' 异步验收 性能验收 文件恢复验收 数据库类型验收 字形验收 补丁验收 视觉验收 交互验收');
+    const guides = loadTaskGuides(catalog, plan, topics + ' Archify 应用分层 无界面 TS 服务 写入回执 共享客户端协议 异步验收 性能验收 文件恢复验收 数据库类型验收 字形验收 补丁验收 视觉验收 交互验收');
     for (const guide of guides) {
       const step = plan.steps.find(item => item.id === guide.capability);
       if (!step) continue; // Optional references remain in the pinned source.

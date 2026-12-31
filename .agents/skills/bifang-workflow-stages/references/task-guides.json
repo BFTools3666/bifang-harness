@@ -1,5 +1,15 @@
 [
   {
+    "file": "references/application-boundaries.md",
+    "topics": ["架构设计"],
+    "triggers": ["应用分层", "应用架构设计", "客户端架构", "多入口架构", "共享库边界", "application layering", "application architecture", "shared library boundaries"]
+  },
+  {
+    "file": "references/archify.md",
+    "topics": ["流程图"],
+    "triggers": ["Archify", "架构图", "架构可视化", "时序图", "数据流图", "绘制流程图", "交互式流程图", "architecture diagram", "sequence diagram", "data flow diagram", "workflow diagram"]
+  },
+  {
     "file": "references/framework-patches.md",
     "triggers": ["T06", "框架补丁", "补丁失败", "补丁退役", "补丁试应用", "补丁生命周期", "补丁依赖", "补丁升级", "补丁失效", "补丁治理"]
   }

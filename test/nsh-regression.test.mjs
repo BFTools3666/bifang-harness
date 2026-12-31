@@ -20,8 +20,10 @@ test(knowledge ? 'NSH discovery and role loading on the installed skill layer'
   : 'NSH CLI and managed module lifecycle keep the release graph free of unused patches and dependencies', async t => {
   const start = performance.now();
   const scratch = temporaryDirectory(t, 'nsh-regression-');
-  const output = process.env.BIFANG_NSH_REPORT ? path.resolve(process.env.BIFANG_NSH_REPORT) : path.join(scratch, 'run');
-  fs.mkdirSync(output);
+  const requested = process.env.BIFANG_NSH_REPORT || path.join(scratch, 'run');
+  fs.mkdirSync(requested);
+  // Match the canonical project paths returned by create, including macOS /var → /private/var.
+  const output = fs.realpathSync(requested);
   const evidence = path.join(output, 'verification');
   fs.mkdirSync(evidence);
   const timingsMs = {};
