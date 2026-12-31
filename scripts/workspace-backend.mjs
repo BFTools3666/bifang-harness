@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { isRetiredCapability } from './pack-dependencies.mjs';
 import { hook, jsonBytes, ordinaryPath, projectRoot, projectStatePath } from './lifecycle-io.mjs';
 import { readLayer } from './managed-layer.mjs';
 import { planSelection } from './selection.mjs';
@@ -97,11 +98,18 @@ function recordedServerMode(memberRoot) {
   return readCreation(memberRoot)?.initialized?.find(item => typeof item?.serverMode === 'string')?.serverMode;
 }
 
-/** 服务端成员未在本次范围内检查时，从其创建记录读取适配器，不加载范围外的能力包。 */
+/** 从成员记录识别后端。接入的旧项目可能只有选择清单，不加载范围外的能力包。 */
 function recordedServerAdapter(workspace, memberId) {
   const project = workspace.manifest.projects.find(item => item.id === memberId);
-  const verified = readCreation(ordinaryPath(workspace.root, project.directory))?.verified;
-  return verified?.length === 1 ? verified[0].capability : undefined;
+  const root = ordinaryPath(workspace.root, project.directory);
+  const verified = readCreation(root)?.verified;
+  if (Array.isArray(verified)) {
+    if (verified.length === 1) return verified[0]?.capability;
+    const retired = verified.find(item => isRetiredCapability(item?.capability));
+    if (retired) return retired.capability;
+  }
+  const selected = readJsonIfExists(projectStatePath(root, 'bifang/capabilities.json'))?.selected;
+  return Array.isArray(selected) ? selected.find(isRetiredCapability) : undefined;
 }
 
 const posixPath = value => value.split(path.sep).join('/');
@@ -151,7 +159,11 @@ async function inspectBackendOf(workspace, catalogFor, inspectedIds) {
     inspectMemberBackend(workspace.root, project, catalogFor)))).filter(Boolean);
   const projectIds = new Set(manifest.projects.map(project => project.id));
   const recordedMember = manifest.backend?.member && projectIds.has(manifest.backend.member) ? manifest.backend.member : undefined;
-  const member = recordedMember ?? members.find(item => item.role === 'server')?.id ?? null;
+  const server = recordedMember ?? members.find(item => item.role === 'server')?.id ?? null;
+  const adapterId = server && (members.find(item => item.id === server && item.role === 'server')?.adapterId
+    ?? recordedServerAdapter(workspace, server));
+  // 旧成员保留原登记，追加其他成员时不再提供或默认接入其适配器。
+  const member = isRetiredCapability(adapterId) ? null : server;
   const recordedBaseUrls = {};
   const baseUrls = {};
   const sources = {};
@@ -184,9 +196,7 @@ async function inspectBackendOf(workspace, catalogFor, inspectedIds) {
     workspaceRoot: workspace.root,
     hasServer: Boolean(member),
     member,
-    adapterId: member && (projects.some(project => project.id === member)
-      ? members.find(item => item.id === member && item.role === 'server')?.adapterId
-      : recordedServerAdapter(workspace, member)),
+    adapterId: member && adapterId,
     recordedMember: recordedMember ?? null,
     recordedBaseUrls,
     baseUrls,
@@ -255,7 +265,7 @@ export function resolveBatchBackendOptions({ members, adapterOptions = {}, servi
     }
   }
 
-  const member = existingBackend?.member ?? (batchServer ? serverMemberId : undefined);
+  const member = existingBackend?.member ?? (batchServer ? serverMemberId : existingBackend?.recordedMember);
   const backendAdapterId = existingBackend?.member ? existingBackend.adapterId : batchServer?.id;
   const nextBaseUrls = { ...(existingBackend?.baseUrls ?? {}), ...explicitShared };
   if (member || connected.length) {

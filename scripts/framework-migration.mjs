@@ -46,7 +46,7 @@ export function frameworkChanges(root, workspace, filename, defaults = {}) {
       throw new Error('库源目录须独立且位于项目内：' + move.from);
     }
     const snapshot = librarySnapshot(source);
-    if (!snapshot.manifests.length) throw new Error('库源缺少 package.json、Cargo.toml 或 go.mod：' + move.from);
+    if (!snapshot.manifests.length) throw new Error('库源缺少 package.json 或 Cargo.toml：' + move.from);
     const to = frameworkDirectory + '/' + move.name;
     if (workspace && fs.lstatSync(ordinaryPath(workspace, to), { throwIfNoEntry: false })) {
       throw new Error('framework 库目录已存在：' + to);

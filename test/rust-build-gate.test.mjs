@@ -21,7 +21,7 @@ function fixture(t) {
   const gate = `export function prepareCargoBuild({projectRoot, buildDirectory, manifestPath, environment, args}) {
     const checked = JSON.stringify({projectRoot, buildDirectory, manifestPath, args});
     if (environment.BIFANG_TEST_BLOCK_BUILD) throw new Error(checked);
-    return {targetDirectory: projectRoot + '-shared-target', environment: {...environment, BIFANG_TEST_RUST_CONFIG: checked}};
+    return {targetDirectory: projectRoot + '-shared-target', environment: {...process.env, ...environment, BIFANG_TEST_RUST_CONFIG: checked}};
   }`;
   return { directory, write, gate };
 }
@@ -36,6 +36,7 @@ test('managed unit routes load the registered Monorepo Cargo gate and pass the w
   write('.harness/projects/desktop/bifang/skills/bifang-rust-core/' + cargoBuildResource, gate);
   write('Cargo.toml');
   const runner = write('desktop/unit.mjs', `import assert from 'node:assert/strict';
+    assert.equal(process.env.NODE_TEST_CONTEXT, undefined);
     assert.equal(process.env.CARGO_TARGET_DIR, ${JSON.stringify(directory + '-shared-target')});
     assert.deepEqual(JSON.parse(process.env.BIFANG_TEST_RUST_CONFIG), ${JSON.stringify({
       projectRoot: directory, buildDirectory: member, args: [],
@@ -150,36 +151,6 @@ test('NSH package-manager routes that select another directory declare the Cargo
       assert.deepEqual(JSON.parse(error.message), {
         projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args: [],
       });
-      return true;
-    });
-  }
-});
-
-test('Tauri wrappers check the native Cargo directory and forward only Cargo passthrough flags', t => {
-  const { directory, write, gate } = fixture(t);
-  const helper = write('host-gate.mjs', gate);
-  const cwd = path.dirname(write('gui/package.json', '{}'));
-  const manifestPath = write('gui/src-tauri/Cargo.toml');
-  const args = ['--config', 'build.target-dir="isolated"'];
-  for (const [command, prefix] of [['pnpm', ['exec', 'tauri']], ['PNPM.cmd', ['exec', 'tauri']],
-    ['npm', ['exec', '--', 'tauri']], ['npm', ['run', 'tauri', '--']], ['npx', ['--no-install', 'tauri']],
-    ['npm', ['exec', '--package', '@tauri-apps/cli', '--', 'tauri']], ['npx', ['-p', '@tauri-apps/cli', '--', 'tauri']]]) {
-    assert.throws(() => spawnStage({ command, args: [...prefix, 'build', '--config', 'overlay.json', '--', ...args] },
-      cwd, 'release', { BIFANG_TEST_BLOCK_BUILD: '1' }, { projectRoot: directory, cargoConfigFile: helper }), error => {
-      assert.deepEqual(JSON.parse(error.message), {
-        projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args,
-      });
-      return true;
-    });
-  }
-  for (const route of [
-    { command: 'pnpm', args: ['--dir', cwd, 'exec', 'tauri', 'build'] },
-    { command: 'npm', args: ['exec', '--workspace', 'gui', '--', 'tauri', 'build'] },
-  ]) {
-    assert.throws(() => spawnStage(route, directory, 'release'), /需要声明 cargo\.manifestPath/u);
-    assert.throws(() => spawnStage({ ...route, cargo: { manifestPath: 'gui/src-tauri/Cargo.toml' } }, directory, 'release',
-      { BIFANG_TEST_BLOCK_BUILD: '1' }, { cargoConfigFile: helper }), error => {
-      assert.deepEqual(JSON.parse(error.message), { projectRoot: directory, buildDirectory: path.dirname(manifestPath), manifestPath, args: [] });
       return true;
     });
   }

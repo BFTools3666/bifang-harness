@@ -328,7 +328,7 @@ test('a created Workspace member and its loaded tester role reach the managed mi
   const request = path.join(scratch, 'create.json');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'migration_fixture', nameZh: '迁移流程', nameEn: 'Migration Fixture', owner: 'Tester',
-    adapterPlatforms: { 'go-server': ['server'], 'react-web': ['web'] }, ...createLogoFixture(scratch),
+    adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] }, ...createLogoFixture(scratch),
   }));
   function harness(...args) {
     const result = spawnSync(process.execPath, [engine, ...engineArgs(args)],
@@ -336,7 +336,7 @@ test('a created Workspace member and its loaded tester role reach the managed mi
     assert.equal(result.status, 0, result.stderr);
     return JSON.parse(result.stdout);
   }
-  const created = harness('create', '--root', root, '--workspace-members', '--select', 'react-web.adapter', '--select', 'go-server.adapter',
+  const created = harness('create', '--root', root, '--workspace-members', '--select', 'react-web.adapter', '--select', 'rust-server.adapter',
     '--request', request, '--apply');
   assert.equal(created.status, 'created');
   const { id, directory } = created.projects.find(project => project.id === 'migration_fixture_web');
@@ -373,10 +373,10 @@ test('a created Workspace member and its loaded tester role reach the managed mi
 
   const server = created.projects.find(project => project.id === 'migration_fixture_server');
   const migration = harness('load', '--root', root, '--project', server.id, '--role', 'tester', '--task', '数据库迁移和生产切换');
-  const guidance = migration.taskGuides.find(guide => guide.capability === 'go-server.persistence');
+  const guidance = migration.taskGuides.find(guide => guide.capability === 'rust-server.persistence');
   const serverState = projectStateDirectory(path.join(root, server.directory));
-  assert.equal(guidance.file, path.join(serverState, 'bifang/skills/go-implement-persistence/references/migration.md'));
-  assert.match(guidance.content, /database\.auto_migrate/u);
+  assert.equal(guidance.file, path.join(serverState, 'bifang/skills/rust-server-persistence/references/query-and-migration.md'));
+  assert.match(guidance.content, /Migrator::up/u);
   const format = migration.taskGuides.find(guide => guide.capability === 'qa.verify');
   assert.equal(format.file, path.join(serverState, 'bifang/skills/bifang-qa/references/database-migration-check.md'));
   const clause = { file: 'MIGRATIONS.md', line: 1, text: '核对目标实例的可恢复备份。' };

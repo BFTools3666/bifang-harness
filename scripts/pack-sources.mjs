@@ -7,7 +7,7 @@ import { promisify } from 'node:util';
 import { assertFields, readCatalog, readJson, validateCatalog } from './catalog.mjs';
 import { byCodeUnit, digest, jsonBytes, ordinaryPath } from './lifecycle-io.mjs';
 import { orderCapabilities } from './selection.mjs';
-import { dependencyPacks } from './pack-dependencies.mjs';
+import { dependencyPacks, isRetiredPack } from './pack-dependencies.mjs';
 
 const runGit = promisify(execFile);
 const oid = /^[a-f0-9]{40}$/u;
@@ -101,8 +101,8 @@ function headMatches(directory, source) {
   return fs.readFileSync(head, 'utf8').trim() === source.commit;
 }
 
-function resolveSnapshot(cache, sources) {
-  const exact = snapshotDir(cache, sources);
+function resolveSnapshot(cache, sources, snapshotSources = sources) {
+  const exact = snapshotDir(cache, snapshotSources);
   if (fs.existsSync(exact)) {
     // 完整快照可以服务单端任务。每个实际依赖必须在读取清单前核对提交和工作树。
     return { directory: exact, verifySource: source => {
@@ -133,11 +133,14 @@ export function openPackCatalog(cache, registry, pins, requestedPacks) {
   const scope = cacheScope(cache);
   const requested = pins ?? currentSources(cache);
   if (!requested) throw new Error('尚未同步远端能力包，请先运行 packs sync。已同步时，将 --cache-dir 设为返回的 cache 路径');
-  const sources = checkedSources(registry, requested, pins === undefined && scope === undefined);
+  // 全量缓存仍按原清单定位，仅读取和校验在用的包。项目锁定版本和定向缓存仍须严格匹配。
+  const full = pins === undefined && scope === undefined;
+  const active = full ? requested.filter(source => !isRetiredPack(source?.id)) : requested;
+  const sources = checkedSources(registry, active, full);
   if (pins === undefined && scope && !checkedPackIds(registry, scope.ids).every(id => sources.some(source => source.id === id))) {
     throw new Error('定向能力包版本清单不完整，请运行 packs sync');
   }
-  const snapshot = resolveSnapshot(cache, sources);
+  const snapshot = resolveSnapshot(cache, sources, active.length === requested.length ? sources : requested);
   if (!snapshot) {
     throw new Error(pins ? '项目锁定的能力包版本未缓存，请运行 packs restore --root <项目根>。已同步到其他目录时，用 --cache-dir 传入同步返回的 cache 路径'
       : '已登记的能力包缓存缺失，请运行 packs sync');

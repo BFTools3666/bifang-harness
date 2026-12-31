@@ -6,8 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { planVersionEdits, readProjectVersion } from '../scripts/project-version.mjs';
 import { planSelection } from '../scripts/selection.mjs';
-import { createLogoFixture } from './logo-fixture.mjs';
-import { engineArgs, engineFile, testCatalog } from './workspace.mjs';
+import { testCatalog } from './workspace.mjs';
 
 const oldVersion = '1.2.5';
 const newVersion = '1.3.0';
@@ -33,65 +32,39 @@ function fixture(t, ...capabilities) {
   return { root, scratch, planEdits, actual, read, write, apply };
 }
 
-test('Go version edits follow the active configuration override or the shared fallback', async t => {
-  const { scratch, root, planEdits, actual, read, write, apply } = fixture(t, 'go-server.adapter');
-  const request = path.join(scratch, 'create.json');
-  fs.writeFileSync(request, JSON.stringify({ projectId: 'ledger', nameZh: '账本', nameEn: 'Ledger',
-    owner: 'Team', targetPlatforms: ['server'], ...createLogoFixture(scratch) }));
-  execFileSync(process.execPath, [engineFile, ...engineArgs(['create', '--root', root, '--request', request,
-    '--select', 'go-server.adapter', '--apply'])]);
-  const base = 'ledger_server/configs/config.yaml';
-  const beta = 'ledger_server/configs/config-beta.yaml';
-  write(base, read(base).replace('version: 0.1.0', 'version: ' + oldVersion));
-  write(beta, 'app:\n  version: "' + oldVersion + '" # candidate\n');
-  const original = read(base);
-  const betaBefore = read(beta);
-  assert.equal(await actual('beta'), oldVersion);
-  apply(await planEdits('beta'), [beta]);
-  assert.equal(read(beta), betaBefore.replace(oldVersion, newVersion));
-  assert.equal(read(base), original);
-  assert.equal(await actual('beta'), newVersion);
+test('NSH updates inherited and explicit Cargo versions, declared JSON mirrors and a tracked lock', async t => {
+  const { root, planEdits, actual, read, write, apply } = fixture(t, 'nsh.rust-core');
+  const mirrors = ['desktop/package.json', 'desktop/nsh.json'];
+  const paths = ['ledger_core', 'ledger_gui', 'utility'];
+  write('Cargo.toml', ['[workspace]', 'resolver = "2"', 'members = ' + JSON.stringify(paths), '',
+    '[workspace.package]', 'version = "' + oldVersion + '" # product', '',
+    '[workspace.metadata.bifang-harness]', 'project-id = "ledger"', 'interfaces = ["gui"]',
+    'target-platforms = ["macos"]', 'version-mirrors = ' + JSON.stringify(mirrors), ''].join('\n'));
+  for (const name of paths) {
+    const version = name === 'ledger_gui' ? 'version = "' + oldVersion + '"' : 'version.workspace = true';
+    write(name + '/Cargo.toml', '[package]\nname = "' + name + '"\n' + version + '\nedition = "2021"\n');
+    write(name + '/src/lib.rs', '');
+  }
+  for (const file of mirrors) write(file, JSON.stringify({ version: oldVersion, schema: oldVersion }) + '\n');
+  const registry = 'registry+https://github.com/rust-lang/crates.io-index';
+  const registryEntry = '[[package]]\nname = "ledger_core"\nversion = "' + oldVersion + '"\nsource = "' + registry + '"\n';
+  const localLock = (version, dependencyVersion) => ['version = 4', ...paths.map(name =>
+    '[[package]]\nname = "' + name + '"\nversion = "' + version + '"' +
+    (name === 'ledger_gui' ? '\ndependencies = [\n "ledger_core ' + dependencyVersion + '",\n "ledger_core ' +
+      oldVersion + ' (' + registry + ')",\n]' : '')), registryEntry].join('\n\n');
+  write('Cargo.lock', localLock(oldVersion, oldVersion));
+  execFileSync('git', ['init', '--template=', '--quiet', '--initial-branch=main'], { cwd: root });
+  execFileSync('git', ['add', 'Cargo.lock'], { cwd: root });
   assert.equal(await actual(), oldVersion);
-  apply(await planEdits(), [base]);
+  apply(await planEdits(), ['Cargo.toml', 'Cargo.lock', 'ledger_gui/Cargo.toml', ...mirrors]);
+  assert.equal(read('Cargo.lock'), localLock(newVersion, newVersion));
+  assert.match(read('ledger_core/Cargo.toml'), /version\.workspace = true/u);
+  for (const file of mirrors) assert.deepEqual(JSON.parse(read(file)), { version: newVersion, schema: oldVersion });
   assert.equal(await actual(), newVersion);
-  assert.equal(read(base), original.replace('version: ' + oldVersion, 'version: ' + newVersion));
 });
 
-for (const adapter of ['tauri', 'nsh']) {
-  test(adapter + ' updates inherited and explicit Cargo versions, declared JSON mirrors and a tracked lock', async t => {
-    const { root, planEdits, actual, read, write, apply } = fixture(t, adapter + '.rust-core');
-    const mirrors = ['desktop/package.json', adapter === 'tauri' ? 'desktop/tauri.conf.json' : 'desktop/nsh.json'];
-    const paths = ['ledger_core', 'ledger_gui', 'utility'];
-    write('Cargo.toml', ['[workspace]', 'resolver = "2"', 'members = ' + JSON.stringify(paths), '',
-      '[workspace.package]', 'version = "' + oldVersion + '" # product', '',
-      '[workspace.metadata.bifang-harness]', 'project-id = "ledger"', 'interfaces = ["gui"]',
-      'target-platforms = ["macos"]', 'version-mirrors = ' + JSON.stringify(mirrors), ''].join('\n'));
-    for (const name of paths) {
-      const version = name === 'ledger_gui' ? 'version = "' + oldVersion + '"' : 'version.workspace = true';
-      write(name + '/Cargo.toml', '[package]\nname = "' + name + '"\n' + version + '\nedition = "2021"\n');
-      write(name + '/src/lib.rs', '');
-    }
-    for (const file of mirrors) write(file, JSON.stringify({ version: oldVersion, schema: oldVersion }) + '\n');
-    const registry = 'registry+https://github.com/rust-lang/crates.io-index';
-    const registryEntry = '[[package]]\nname = "ledger_core"\nversion = "' + oldVersion + '"\nsource = "' + registry + '"\n';
-    const localLock = (version, dependencyVersion) => ['version = 4', ...paths.map(name =>
-      '[[package]]\nname = "' + name + '"\nversion = "' + version + '"' +
-      (name === 'ledger_gui' ? '\ndependencies = [\n "ledger_core ' + dependencyVersion + '",\n "ledger_core ' +
-        oldVersion + ' (' + registry + ')",\n]' : '')), registryEntry].join('\n\n');
-    write('Cargo.lock', localLock(oldVersion, oldVersion));
-    execFileSync('git', ['init', '--template=', '--quiet', '--initial-branch=main'], { cwd: root });
-    execFileSync('git', ['add', 'Cargo.lock'], { cwd: root });
-    assert.equal(await actual(), oldVersion);
-    apply(await planEdits(), ['Cargo.toml', 'Cargo.lock', 'ledger_gui/Cargo.toml', ...mirrors]);
-    assert.equal(read('Cargo.lock'), localLock(newVersion, newVersion));
-    assert.match(read('ledger_core/Cargo.toml'), /version\.workspace = true/u);
-    for (const file of mirrors) assert.deepEqual(JSON.parse(read(file)), { version: newVersion, schema: oldVersion });
-    assert.equal(await actual(), newVersion);
-  });
-}
-
 test('a registered Rust member updates its packages in the tracked Workspace root Cargo.lock', async t => {
-  const { scratch, planEdits, actual, read, write, apply } = fixture(t, 'tauri.rust-core');
+  const { scratch, planEdits, actual, read, write, apply } = fixture(t, 'nsh.rust-core');
   const project = { id: 'ledger', directory: 'ledger', name: 'Ledger', purpose: 'Testing', technologies: ['Rust'], development: [] };
   const register = projects => write('../workspace.json', JSON.stringify({ schemaVersion: 1, name: 'Workspace', repository: 'monorepo', projects }));
   register([project]);

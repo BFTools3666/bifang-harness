@@ -9,24 +9,16 @@ import { createLogoFixture } from './logo-fixture.mjs';
 import { engineArgs, engineFile } from './workspace.mjs';
 import { projectStatePath } from '../scripts/lifecycle-io.mjs';
 
-const capability = 'go-server.local-build';
-const project = 'sample_server';
-
-function fixture(t, includeLocalBuild, nativePackage = false) {
+const capability = 'rust-server.local-build';
+function fixture(t, { local = false } = {}) {
+  const adapter = local ? 'rust-server' : 'plasmo-extension';
+  const project = local ? 'sample_server' : 'sample_extension';
   const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-build-cli-'));
   t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
   const root = path.join(scratch, 'workspace');
-  const member = path.join(root, project);
   const request = path.join(scratch, 'request.json');
-  const env = { ...process.env };
-  if (includeLocalBuild) {
-    const host = spawnSync('go', ['env', '-json', 'GOHOSTOS', 'GOHOSTARCH'], { encoding: 'utf8' });
-    assert.equal(host.status, 0, host.error?.message ?? host.stderr);
-    const { GOHOSTOS, GOHOSTARCH } = JSON.parse(host.stdout);
-    Object.assign(env, { GOOS: GOHOSTOS, GOARCH: GOHOSTARCH });
-  }
   function run(command, args, cwd) {
-    return spawnSync(command, args, { cwd, env, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
+    return spawnSync(command, args, { cwd, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 });
   }
   function output(result) {
     assert.equal(result.status, 0, result.stderr || result.error?.message);
@@ -39,26 +31,30 @@ function fixture(t, includeLocalBuild, nativePackage = false) {
   const harness = (...args) => JSON.parse(output(cli(...args)));
   const git = (...args) => output(run('git', args, root));
   fs.writeFileSync(request, JSON.stringify({ projectId: 'sample', nameZh: '构建服务', nameEn: 'Build Service',
-    owner: 'Build Fixture', purpose: 'Exercise the local build command', adapterPlatforms: { 'go-server': ['server'] },
+    owner: 'Build Fixture', purpose: 'Exercise the local build command',
+    adapterPlatforms: { [adapter]: local ? ['server'] : ['chrome-mv3', 'firefox-mv2'] },
     ...createLogoFixture(scratch) }));
-  const select = includeLocalBuild ? ['--select', capability] : [];
-  harness('create', '--workspace-members', '--request', request, '--select', 'go-server.adapter', ...select, '--apply');
+  const select = local ? ['--select', capability] : [];
+  harness('create', '--workspace-members', '--request', request, '--select', adapter + '.adapter', ...select, '--apply');
   git('config', '--local', 'user.name', 'Build Fixture');
   git('config', '--local', 'user.email', 'fixture@example.invalid');
   git('config', '--local', 'commit.gpgsign', 'false');
   git('config', '--local', 'tag.gpgsign', 'false');
   git('config', '--local', 'core.hooksPath', path.join(scratch, 'no-hooks'));
-  // Use a version probe without third-party Go modules, and compile an actual host executable.
-  const main = path.join(member, 'cmd/server/main.go');
-  const source = message => 'package main\nimport "fmt"\nfunc main() { fmt.Println(' + JSON.stringify(message) + ') }\n';
-  if (!nativePackage) {
-    fs.writeFileSync(path.join(member, 'scripts/harness-release.mjs'),
-      'import assert from "node:assert/strict";\nassert.equal(process.argv[2], "--version");\nconsole.log("0.1.0");\n');
+  const main = path.join(root, project, 'server/src/main.rs');
+  const source = message => 'fn main() { println!(' + JSON.stringify(message) + '); }\n';
+  if (local) {
+    // Keep the native build focused on the fixture entry point, without compiling the server framework.
+    const manifest = path.join(root, project, 'server/Cargo.toml');
+    const header = fs.readFileSync(manifest, 'utf8').split('[features]')[0];
+    fs.writeFileSync(manifest, header + '[dependencies]\n' +
+      'axum = { workspace = true, optional = true }\ntokio = { workspace = true, optional = true }\n');
+    fs.writeFileSync(path.join(root, project, 'server/src/lib.rs'), '');
     fs.writeFileSync(main, source('baseline'));
   }
   git('add', '--all');
-  git('commit', '-m', 'Create local build fixture');
-  return { scratch, root, request, cli, harness, git, run, output, main, source };
+  if (!local) git('commit', '-m', 'Create local build fixture');
+  return { scratch, root, project, request, cli, harness, git, run, output, main, source };
 }
 
 function rejected(result, message) {
@@ -66,12 +62,12 @@ function rejected(result, message) {
   assert.match(result.stderr, message);
 }
 
-test('build --local compiles the uncommitted Go member and collects a runnable dev binary without a release', t => {
-  const { root, cli, harness, git, run, output, main, source } = fixture(t, true);
+test('build --local compiles the uncommitted Rust member and collects a runnable dev binary without a release', t => {
+  const { root, project, cli, harness, git, run, output, main, source } = fixture(t, { local: true });
   const args = ['build', '--project', project, '--local', capability];
   fs.writeFileSync(main, source('working tree binary'));
   const dirty = git('status', '--porcelain');
-  assert.ok(dirty.includes('cmd/server/main.go'));
+  assert.ok(dirty.includes('server/src/main.rs'));
   assert.equal(git('tag', '--list'), '');
 
   const preview = harness(...args);
@@ -104,20 +100,31 @@ test('build --local compiles the uncommitted Go member and collects a runnable d
   assert.equal(git('tag', '--list'), '');
 });
 
-test('packages a batch from one local commit with release configuration and archives fresh native products', t => {
-  const goos = process.platform === 'win32' ? 'windows' : process.platform;
-  const goarch = process.arch === 'x64' ? 'amd64' : process.arch;
-  if (!/^(darwin|linux|windows)\/(amd64|arm64)$/u.test(goos + '/' + goarch)) return t.skip('unsupported host');
-  const { scratch, root, request, cli, harness, git } = fixture(t, false, true);
-  const second = 'worker_server';
-  const target = goos + '/' + goarch;
+test('packages a batch from one local commit with release configuration and archives fresh extension ZIPs', t => {
+  const { scratch, root, project, request, cli, harness, git } = fixture(t);
+  const second = 'worker_extension';
+  const target = 'chrome-mv3';
   fs.writeFileSync(request, JSON.stringify({ ...JSON.parse(fs.readFileSync(request)), projectId: 'worker', nameEn: 'Batch worker' }));
-  harness('add', '--workspace-members', '--request', request, '--select', 'go-server.adapter', '--apply');
+  harness('add', '--workspace-members', '--request', request, '--select', 'plasmo-extension.adapter', '--apply');
   const selected = [project, second];
   for (const id of selected) {
     const member = path.join(root, id);
     const stagesFile = projectStatePath(member, 'stages.json');
     const stages = JSON.parse(fs.readFileSync(stagesFile));
+    stages.test.unit = [{ capability: 'plasmo-extension.adapter', cwd: '.', command: 'node', reporter: 'tap',
+      args: ['--test', '--test-reporter=tap', 'package.test.mjs'] }];
+    fs.writeFileSync(path.join(member, 'package.test.mjs'), 'import assert from "node:assert/strict";\n' +
+      'import test from "node:test";\ntest("unit stage", () => assert.equal(process.env.BIFANG_STAGE, "test"));\n');
+    // Use a real ZIP as the fixture payload without installing browser tooling in the commit snapshot.
+    fs.rmSync(path.join(member, 'pnpm-lock.yaml'));
+    git('archive', '--format=zip', '--prefix=' + id + '/', '--output=' + path.join(member, 'fixture.zip'), 'HEAD', 'workspace.json');
+    fs.writeFileSync(path.join(member, 'scripts/build.mjs'), `import fs from 'node:fs';
+import assert from 'node:assert/strict';
+assert.equal(process.env.BIFANG_STAGE, 'release');
+assert.deepEqual(process.argv.slice(2), ['package', '${target}']);
+fs.mkdirSync('build', { recursive: true });
+fs.copyFileSync('fixture.zip', 'build/${target}-release.zip');
+`);
     stages.release.e2e = [{ cwd: '.', command: 'node', args: ['verify-build.mjs'] }];
     fs.writeFileSync(stagesFile, JSON.stringify(stages));
     fs.writeFileSync(path.join(member, 'verify-build.mjs'), `import fs from 'node:fs';
@@ -131,7 +138,7 @@ assert.equal(fs.readFileSync(zip).readUInt32LE(0), 0x04034b50);
   git('commit', '-m', 'Register checks for the formal local build');
   const head = git('rev-parse', 'HEAD');
   fs.writeFileSync(path.join(root, 'workspace.json'), 'dirty and invalid workspace manifest');
-  const stale = path.join(root, project, 'dist', `server-${goos}-${goarch}.zip`);
+  const stale = path.join(root, project, 'build', target + '-release.zip');
   fs.mkdirSync(path.dirname(stale), { recursive: true });
   fs.writeFileSync(stale, 'stale ZIP from another build');
 
@@ -157,15 +164,15 @@ assert.equal(fs.readFileSync(zip).readUInt32LE(0), 0x04034b50);
     assert.equal(targets.multiple, true);
     assert.equal(targets.minItems, 1);
     assert.ok(!Object.hasOwn(targets, 'default'));
-    assert.ok(targets.options.some(option => option.capability === 'go-server.package' && option.target === target));
+    assert.ok(targets.options.some(option => option.capability === 'plasmo-extension.package' && option.target === target));
   }
   const batch = path.join(scratch, 'build.json');
-  const targets = selected.map(project => ({ project, capability: 'go-server.package', target }));
+  const targets = selected.map(project => ({ project, capability: 'plasmo-extension.package', target }));
   const requestFor = projects => fs.writeFileSync(batch, JSON.stringify({ schemaVersion: 1, projects }));
   const args = ['build', ...flags, '--request', batch, '--e2e'];
 
   const alternate = form.projects[0].result.fields[0].options
-    .find(option => option.target.startsWith(goos + '/') && option.target !== target);
+    .find(option => option.target !== target);
   assert.ok(alternate);
   const repeatedProject = [...targets, { ...targets[0], target: alternate.target }];
   requestFor(repeatedProject);
@@ -186,7 +193,7 @@ assert.equal(fs.readFileSync(zip).readUInt32LE(0), 0x04034b50);
   assert.ok(preview.projects.every(member => member.route.target === target && /<源码快照>/u.test(member.route.cwd)));
   assert.ok(preview.projects.every(member => member.route.collectionDirectory.includes(path.join('release', head))));
   assert.equal(harness(...args).sha256, preview.sha256);
-  const single = ['build', ...flags, '--project', project, '--local', 'go-server.package', '--target', target];
+  const single = ['build', ...flags, '--project', project, '--local', 'plasmo-extension.package', '--target', target];
   assert.equal(harness(...single).projects[0].project, project);
   rejected(cli(...single, '--apply', preview.sha256), /摘要/u);
   requestFor(targets.slice().reverse());
@@ -203,7 +210,7 @@ assert.equal(fs.readFileSync(zip).readUInt32LE(0), 0x04034b50);
     assert.equal(manifest.sourceHead, head);
     assert.equal(manifest.target, target);
     assert.equal(manifest.verification.e2e.status, 'passed');
-    assert.equal(manifest.verification.artifacts.archive.stageConfig, 'matched');
+    assert.deepEqual(fs.readFileSync(built.artifacts[index]), fs.readFileSync(path.join(root, selected[index], 'fixture.zip')));
     assert.equal(manifest.artifacts[0].sha256, createHash('sha256').update(fs.readFileSync(built.artifacts[index])).digest('hex'));
   }
   assert.equal(git('rev-parse', 'HEAD'), head);
@@ -213,7 +220,7 @@ assert.equal(fs.readFileSync(zip).readUInt32LE(0), 0x04034b50);
 });
 
 test('build keeps legacy source delivery and explicit package selection separate', t => {
-  const { scratch, request, cli, harness, git } = fixture(t, false);
+  const { scratch, project, request, cli, harness, git } = fixture(t);
   const scope = ['--project', project];
   rejected(cli('build', ...scope, '--local', capability), /能力|选择/u);
 
@@ -225,7 +232,7 @@ test('build keeps legacy source delivery and explicit package selection separate
   const inventory = JSON.parse(fs.readFileSync(path.join(state, 'bifang/inventory.json')));
   const stagesFile = path.join(state, 'stages.json');
   const stages = JSON.parse(fs.readFileSync(stagesFile));
-  stages.test.unit = [{ capability: 'go-server.adapter', cwd: '.', command: 'node', reporter: 'tap',
+  stages.test.unit = [{ capability: 'plasmo-extension.adapter', cwd: '.', command: 'node', reporter: 'tap',
     args: ['--test', '--test-reporter=tap', 'legacy.test.mjs'] }];
   fs.writeFileSync(stagesFile, JSON.stringify(stages));
   fs.writeFileSync(path.join(member, 'legacy.test.mjs'), 'import test from "node:test";\ntest("legacy checkout", () => {});\n');
@@ -257,7 +264,7 @@ test('build keeps legacy source delivery and explicit package selection separate
   const contextFile = path.join(state, 'release-context.json');
   const context = JSON.parse(fs.readFileSync(contextFile));
   fs.writeFileSync(contextFile, JSON.stringify({ ...context,
-    after: { action: 'package', capability: 'go-server.package', target: 'linux/amd64' } }));
+    after: { action: 'package', capability: 'plasmo-extension.package', target: 'chrome-mv3' } }));
   rejected(cli('build', ...scope), /form package/u);
   rejected(cli('build', ...scope, '--apply', ship.sha256), /form package/u);
 });

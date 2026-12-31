@@ -47,7 +47,7 @@ async function discover(empty, scoped, cases, lookup) {
     for (const cache of [empty, active]) assert.deepEqual(await ids(cache, query), [], query);
   }
   if (cases.phase) assert.deepEqual(await ids(active, combined.at(-1), '--phase', 'verify'), []);
-  if (cases.pack) assert.deepEqual(await ids(active, 'NSHM开发', '--pack', 'tauri'), []);
+  if (cases.pack) assert.deepEqual(await ids(active, 'NSHM开发', '--pack', 'react-web'), []);
   assert(!fs.existsSync(empty));
   return discovery;
 }

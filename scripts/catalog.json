@@ -11,7 +11,7 @@
       "summary": "Rust 命令行程序、参数解析、JSON 输出、退出码及原生打包。",
       "keywords": ["Rust CLI", "Clap", "命令行", "JSON 输出", "退出码"],
       "creation": {
-        "order": 7,
+        "order": 5,
         "adapter": "cli.adapter",
         "label": "Rust CLI 命令行工具",
         "description": "创建可在终端运行、可由脚本调用的 Rust 命令行程序。"
@@ -24,19 +24,6 @@
       "summary": "Git 仓库初始化、需求分类建分支、同步主分支、推送建 PR、清理已合并分支和远端引用复核。",
       "keywords": ["Git 管理", "git.commits", "git.release", "git.cleanup", "清理分支", "新需求", "Bug 修复", "重构", "仓库身份", "提交模板", "PR", "发布分支", "标签"]
     },
-    "go-server": {
-      "url": "https://github.com/BFTools3666/bifang-skills-for-go-server",
-      "branch": "main",
-      "title": "Go Server",
-      "summary": "Go + Gin 后端服务、数据迁移、REST/GraphQL、可选基础设施、应用更新分发与多平台打包。",
-      "keywords": ["Go", "Gin", "后端服务", "REST API", "GraphQL", "SQLite", "MySQL", "PostgreSQL", "MongoDB", "Swagger", "Redis", "WebSocket", "SSE", "gRPC", "消息队列", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "日志", "对象存储", "S3", "MinIO", "OSS", "COS", "数据库迁移", "应用更新", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T03", "文件恢复", "T04", "参数类型", "预编译语句"],
-      "creation": {
-        "order": 5,
-        "adapter": "go-server.adapter",
-        "label": "Go 后端服务",
-        "description": "创建向网页、客户端或其他系统提供 API 的服务。"
-      }
-    },
     "mcp": {
       "url": "https://github.com/BFTools3666/bifang-skills-for-mcp",
       "branch": "main",
@@ -44,7 +31,7 @@
       "summary": "基于 Rust 的本地 stdio MCP 服务、工具契约和原生打包。",
       "keywords": ["Rust MCP", "MCP", "stdio", "rmcp", "工具服务", "归档验收"],
       "creation": {
-        "order": 8,
+        "order": 6,
         "adapter": "mcp.adapter",
         "label": "Rust stdio MCP 服务",
         "description": "创建由 MCP 客户端启动并通过标准输入输出调用的 Rust 工具服务。"
@@ -57,7 +44,7 @@
       "summary": "Native Shell Mixed 全端应用，端内业务逻辑优先使用 TSX，涵盖 NSHM、Rust Core、OTA 宿主兼容与整包更新。",
       "keywords": ["NSH", "Native Shell", "NSH 0.12", "NSH 0.12.0", "NSH 知识库", "NSH0.12.0", "升级NSH到0.12.0", "升级NSH相关知识到0.12.0", "NSH 工具链", "nsh vendor", "__eh_frame section too large", "nsh test --changed", "nsh test --attach", "ERR_NSH_TEST_COVERED", "role:splitter", "nsh compat record", "nsh compat check", "nsh-unknown-key", "nsh-invalid-value", "MediaSession", "Notifications.show", "Notifications.on", "Photos.pickVideo", "WebView", "injectJavaScript", "系统媒体控制", "UrlScheme", "ShortcutInput", "AlertDialog.show", "RichEditor", "selectionMenu", "contextMenu", "LayoutAnimation", "smoothWheel", "wheelMomentum", "onFileDragOver", "spellCheck", "DataTable", "sharedScope", "sharedResize", "onColumnMove", "FileDialog", "FileDialog.openFiles", "fs/promises", "OPFS", "FileDialog.openFolders", "FileDialog.saveFile", "文件对话框", "asset:/", "nsh symbolicate", "NSH 运行时裁剪", "iOS 透明图标", "TSX", "NSHM", "TSX 开发", "NSHM 开发", "nsh:add", "nsh add", "nsh:update", "nsh:remove", "nsh update", "nsh remove", "NSHM 空模块", "空模块接入", "未使用依赖", "空模块接入时未使用依赖的警告", "cargo::unused_dependencies", "cargo::unused_workspace_dependencies", "unused dependency", "unused workspace dependency", "NSHM 更新", "NSHM 移除", "NSHM 依赖清理", "NSHM 依赖同步", "NSHM 更新与移除", "模块移除时的依赖清理", "Cargo 工作区依赖同步", "NSHM 接入", "Cargo 工作区依赖登记", "NSHM 自动登记", "nsh.lock", "NSH 升级", "升级 NSH", "NSH 框架升级", "NSH 运行时升级", "NSH CLI", "NSH 从零验证", "NSH 本地回归", "NSH 提交前检查", "NSH 回归耗时", "NSH 文档提交", "NSH 从零回归", "NSH CLI 回归测试", "NSH 回归", "补丁包未选用", "补丁警告", "patch was not used in the crate graph", "NSH crates.io", "native_module", "原生模块", "原生桥接", "请求编排", "事件订阅", "跨桥调用", "升级", "应用升级", "升级逻辑", "首发整包", "整包更新", "全量更新", "热更新", "强更", "强制更新", "宿主能力", "nsh/extensions", "nsh/updater", "updater.replaces", "nsh update-manifest", "nsh update-manifest --channel", "Extensions.install", "Extensions.uninstall", "nshpkg --previous-package", "OTA 增量包", "扩展包", "HostProfile", "linkedSignal", "ComboboxRef", "SliderRef", "sharedElement", "sharedBounds", "dragValue", "全端应用", "桌面", "Android", "iOS", "Web", "TUI", "终端", "nsh-extra", "camera", "location", "photos", "push", "speech", "share", "相机", "定位", "相册", "推送", "语音识别", "分享", "OAuth", "nsh-oauth2", "自启", "开机启动", "autostart", "通知", "系统通知", "Notifications", "全局快捷键", "GlobalShortcut", "应用更新", "整包升级", "OTA", "OTA 打包", "密钥管理", "Key 管理", "T01", "lifecycle()", "wakeCount", "AbortSignal.any", "异步刷新", "T02", "onPrefetch", "ReadonlyListSource", "宿主负载", "T06", "框架补丁", "补丁试应用", "自定义标题栏避让原生窗控并保留拖动区域", "自绘标题栏保留系统按钮", "自绘标题栏避让原生窗控", "NSH 标题栏按钮无法点击", "验证标题栏拖动区域与按钮点击", "NSH custom title bar", "custom title bar with native window controls", "titleBar.controls", "win.titleBar()", "保留原生窗控", "标题栏避让系统按钮", "windowDrag", "TitleBar", "NSH OTA 按需下载", "客户端 NSH OTA 按需更新", "NSH 按需更新", "NSH 按需下载", "OTA 按需下载", "OTA 按需更新", "按需更新 NSH", "on-demand OTA download", "OTA 宿主版本门槛", "宿主版本门槛", "最低宿主版本", "minimum shell version", "待重启更新撤回与替换", "待重启更新撤回", "OTA 候选替换", "OTA 暂存撤回", "staged update withdrawal", "checkForPackage", "downloadPackage", "shellInfo", "runningPackage", "restartToPackage", "移动端 OTA 重启", "暂存包能否作为增量基线", "OTA 补丁基线", "staged patch base", "补丁还原后摘要不同", "OTA 补丁还原", "增量补丁校验", "delta result verification", "package.deltas", "按需安装签名扩展", "签名扩展按需安装", "签名扩展激活失败", "extension activation failure", "checkForExtension", "downloadExtension", "Extensions.activate", "Mixed", "NSH Mixed", "Mixed 项目", "TSX 优先", "TSX 业务逻辑", "TSX 作为业务逻辑优先开发", "业务逻辑放在 TSX", "Rust 逻辑迁到 TSX", "TSX 与 Rust 分工", "TSX 端内业务", "TSX 快照截断", "TSX 匿名直连", "Storage.setItem", "TSX-first", "TSX business logic", "Mixed TSX", "Mixed 开发", "Mixed 业务逻辑", "TSX 优先开发", "TSX 业务逻辑优先", "业务逻辑迁到 TSX", "TSX-first development", "Mixed OTA", "TSX OTA", "OTA 共享资源", "OTA 构建号占用", "OTA shared assets", "OTA 暂存后检查整包", "强更缓存到期", "mandatory update expiry"],
       "creation": {
-        "order": 2,
+        "order": 1,
         "adapter": "nsh.adapter",
         "label": "NSH 全端应用",
         "description": "在同一个项目中按需启用桌面、移动、Web 或终端界面。"
@@ -70,7 +57,7 @@
       "summary": "Chrome MV3 与 Firefox MV2 浏览器扩展、React popup/options 与扩展存储。",
       "keywords": ["Plasmo", "浏览器扩展", "Web Extension", "Chrome MV3", "Firefox MV2", "popup", "options", "后台恢复", "跨上下文通信", "Port 重连", "弹窗生命周期", "弹窗布局"],
       "creation": {
-        "order": 4,
+        "order": 3,
         "adapter": "plasmo-extension.adapter",
         "label": "Plasmo 浏览器扩展",
         "description": "创建运行在 Chrome 或 Firefox 中的浏览器扩展。"
@@ -97,7 +84,7 @@
       "summary": "React + Vite + Mantine Web 应用、路由主题、列表页与静态构建。",
       "keywords": ["React Web", "Vite", "Mantine", "网站", "管理后台", "Web 前端", "列表页", "更新管理端", "应用更新", "OTA", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包上传", "浏览器生命周期", "响应式布局", "实际渲染", "自定义元素 connectedCallback 同步触发 ready", "custom element", "customElements.whenDefined", "Web Components", "首次 ready 事件"],
       "creation": {
-        "order": 3,
+        "order": 2,
         "adapter": "react-web.adapter",
         "label": "React Web",
         "description": "创建通过浏览器访问的网站、管理后台或其他 Web 应用。"
@@ -124,23 +111,10 @@
       "summary": "Rust Server 默认技术栈与业务规则，涵盖 Tokio、Axum/Tower、Scalar/OpenAPI、async-graphql、SeaORM Entity、SeaQuery、Rustls 和按需基础设施。",
       "keywords": ["Rust Server", "Rust 技术标准", "Rust 事实标准", "Rust Server 技术栈", "Axum", "Tokio", "async-graphql", "后端服务", "REST API", "GraphQL", "GraphQL 订阅", "WebSocket", "SSE", "gRPC", "Scalar", "OpenAPI", "SeaORM", "Entity", "SeaQuery", "TLS", "Rustls", "SQLite", "ORM", "SQLx", "PostgreSQL", "MySQL", "MongoDB", "Redis", "本地 Redis", "Docker Compose", "Docker 搭建 Redis", "缓存", "RabbitMQ", "Kafka", "NATS", "RocketMQ", "消息队列", "对象存储", "本地对象存储", "S3", "MinIO", "OSS", "本地 OSS", "OSS 模拟器", "OSS 兼容服务", "Docker 搭建 OSS", "oss-emulator", "COS", "日志", "客户端兼容", "上游超时", "幂等性", "权限撤销", "在线迁移", "事务发件箱", "Outbox", "模块化单体", "微服务", "服务发现", "定时任务", "Saga", "契约测试", "OTLP", "业务审计", "备份还原", "PITR", "Webhook", "断点续传", "批量导入", "批量 API", "OIDC", "租户配额", "账期", "金额精度", "生产密钥轮换", "数据库迁移", "应用更新", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包升级", "OTA", "公开验证材料", "T02", "查询成本", "T04", "参数类型", "预编译语句", "HEAD 无响应体如何读取 Content-Length", "HEAD response length", "HEAD Content-Length", "HEAD 请求长度", "HEAD 响应长度", "HEAD 表示长度", "reqwest HEAD", "HEAD 长度为 0", "HEAD response body", "Content-Length for HEAD", "Content-Length in HEAD", "定长响应最后一块与流式校验", "定长响应截断", "等长损坏", "truncated HTTP response", "fixed-length response", "响应体截断", "正文截断", "流式内容校验", "流式摘要校验", "truncated response body", "streaming checksum", "same-length corruption", "incomplete HTTP response", "定长正文", "Linux ELF 去符号后检查动态链接", "ELF 去符号", "strip ELF symbols", "ELF 剥离符号", "ELF 动态链接验收", "归档副本去符号", "stripped ELF", "ELF symbol stripping", "ELF dynamic linking", "ELF 符号剥离", "readelf", "慢查询晚回填覆盖新版本", "stale cache fill", "缓存回填时怎样计算剩余 TTL", "remaining cache TTL", "缓存版本回填", "旧查询回填", "缓存重连后读到旧值", "缓存剩余有效期", "回填 TTL", "cache versioning", "cache TTL on write", "Redis 请求内共享超时预算", "per-request cache budget", "MGET 部分命中怎么批量回填", "partial cache hits", "缓存命中率分母怎么算", "cache hit ratio denominator", "缓存请求预算", "Redis 超时预算", "MGET 部分未命中", "批量缓存回填", "缓存命中率", "cache I/O budget", "MGET partial hits", "cache hit rate", "大值缓存分片清单缺片", "cache chunk manifest", "缓存分片清单", "大值缓存分片", "cache chunking", "chunked cache", "缓存回填覆盖", "旧值回填", "late cache fill", "缓存回填续期", "cache TTL from sample time", "缓存回填过期", "Redis 重连后旧值", "Redis timeout budget", "MGET 部分缺失", "缓存部分命中", "缓存命中统计", "缓存分片缺失", "缓存缺片", "缓存分片校验", "Redis 大值分片", "missing cache chunk", "服务端缓存", "服务端读缓存", "server-side cache", "缓存回填竞态", "缓存 TTL 续期", "Redis 共享 I/O 预算", "Redis 缓存分片", "OSS 模式", "私有 OSS", "接入 OSS", "OSS 接入", "对象存储设计", "私有对象存储", "对象存储去重", "内容寻址", "对象防覆盖", "private object storage", "content-addressed storage", "阿里云 OSS", "附件迁移", "迁移附件", "迁入 OSS", "OSS 迁移", "对象存储迁移", "切换附件引用", "版本化资源部署", "静态资源清单", "attachment migration", "versioned assets", "OSS 直连", "OSS 直下", "OSS 直链", "OSS 下载", "预签名下载", "下载预签名", "签名下载", "STS 下载", "临时下载地址", "下载代理回退", "presigned download", "signed download URL", "download fallback", "服务端缓存设计", "Redis 缓存设计", "读缓存设计", "统计缓存", "统计读缓存", "分页缓存", "缓存失效范围", "跨天缓存", "aggregate cache", "cache invalidation scope", "paginated cache", "server cache design", "缓存设计", "cache design", "数据库设计", "表结构设计", "数据库建模", "建库路径", "建库一致性", "结构漂移", "种子数据", "内置数据升级", "重建表", "表重建", "database design", "schema parity", "schema drift", "seed data", "建表", "OTA 分发策略", "OTA 宿主筛选", "强更候选优先级", "增量签发前回放", "OTA host filtering", "mandatory installer precedence", "OTA delta replay"],
       "creation": {
-        "order": 6,
+        "order": 4,
         "adapter": "rust-server.adapter",
         "label": "Rust 后端服务",
         "description": "创建基于 Axum 和 Tokio 的 Rust HTTP 服务，为网页、客户端或其他系统提供 API。"
-      }
-    },
-    "tauri": {
-      "url": "https://github.com/BFTools3666/bifang-skills-for-tauri",
-      "branch": "main",
-      "title": "Tauri",
-      "summary": "Tauri 2 + Rust Core + React WebView 跨平台桌面应用与本机安装包。",
-      "keywords": ["Tauri", "Tauri 2", "桌面应用", "WebView", "IPC", "CSP", "签名", "公证", "托盘", "深链接", "DMG", "NSIS", "应用更新", "应用升级", "升级逻辑", "首发整包", "强更", "强制更新", "整包更新", "整包升级", "OTA", "窗口生命周期", "跨窗口任务"],
-      "creation": {
-        "order": 1,
-        "adapter": "tauri.adapter",
-        "label": "Tauri 桌面应用",
-        "description": "创建可安装在 macOS、Windows 或 Linux 上的桌面软件。"
       }
     },
     "version": {
@@ -157,7 +131,7 @@
       "summary": "用 Hugo 或纯静态 HTML、CSS、JavaScript 制作门户网站，完成内容规划、响应式设计、SEO 和本地验收。",
       "keywords": ["门户网站", "企业官网", "营销型网站", "产品网站", "博客站", "营销单页", "Hugo", "纯静态", "Web Portal", "SEO", "首屏构图", "视觉焦点", "响应式排版"],
       "creation": {
-        "order": 9,
+        "order": 7,
         "adapter": "web-portal.adapter",
         "label": "门户网站（Hugo / 纯静态）",
         "description": "创建面向访客的企业官网、营销站、产品网站、博客或单页，按栏目规划内容并验证页面。"

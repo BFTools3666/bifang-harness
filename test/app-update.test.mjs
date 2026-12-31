@@ -86,8 +86,7 @@ test('installed update guides route to the selected members and linked workflow'
   const { root } = fixture(t);
   const catalog = testCatalog();
   const layers = [
-    ['nsh', 'nsh.app-update'], ['tauri', 'tauri.app-update'], ['go-server', 'go-server.app-update'],
-    ['rust-server', 'rust-server.app-update'], ['react-web', 'react-web.adapter'],
+    ['nsh', 'nsh.app-update'], ['rust-server', 'rust-server.app-update'], ['react-web', 'react-web.adapter'],
   ];
   const fresh = output('discover', '--query', '首发整包', '--cache-dir', path.join(root, 'empty-cache'));
   const local = output('discover', '--query', '首发整包');
@@ -159,7 +158,7 @@ test('installed update guides route to the selected members and linked workflow'
         assert.ok(ota.content.includes(term), term);
       }
     }
-    if (['go-server', 'rust-server'].includes(pack)) {
+    if (pack === 'rust-server') {
       const upload = output('load', '--root', project, '--role', 'tester', '--task', '首次上传时上传目录不存在');
       assert.deepEqual(new Set(upload.taskGuides.map(item => item.capability)), new Set([capability, 'qa.verify']));
       assert.ok(upload.taskGuides.every(guide => guide.content.includes('#上传文件的存储目录')));

@@ -21,9 +21,8 @@ export function stageEnvironment(stage, extra) {
 const require = createRequire(import.meta.url);
 export const cargoBuildResource = 'scripts/cargo_device_config.mjs';
 
-function cargoArguments(args, passthrough) {
+function cargoArguments(args) {
   const separator = args.indexOf('--');
-  if (passthrough) return separator < 0 ? [] : args.slice(separator + 1);
   return separator < 0 ? args : args.slice(0, separator);
 }
 
@@ -78,25 +77,19 @@ function cargoBuildRoute(route, cwd, projectRoot) {
   const tool = wrapped ? packageOperand(route.args, actionIndex + 1) : actionIndex;
   const script = route.args[tool];
   const packageTool = wrapped || manager === 'npx' || manager === 'pnpm';
-  const invokesTauri = packageTool &&
-    /^(?:tauri|@tauri-apps\/cli(?:@[^\s]+)?)$/u.test(script);
-  const tauri = route.capability === 'tauri.package' || route.id === 'tauri' ||
-    /^tauri(?:\.exe)?$/iu.test(route.command) || invokesTauri;
   const nshPackage = route.capability === 'nsh.package';
   const nshExecutable = /^nsh(?:\.exe)?$/iu;
   const invokesNsh = packageTool && nshExecutable.test(script);
   const nsh = invokesNsh || nshExecutable.test(path.basename(route.command)) ||
     route.capability === 'nsh.adapter' || route.id === 'nsh' || route.id?.startsWith('nsh-');
   const nshChecker = route.args.some(arg => /(?:^|[/\\])(?:check_nsh_toolchain|run_scoped_tests)\.mjs$/u.test(arg));
-  if (!(direct || tauri || nshPackage || nsh || nshChecker || route.reporter === 'cargo' || cargo)) return;
+  if (!(direct || nshPackage || nsh || nshChecker || route.reporter === 'cargo' || cargo)) return;
 
-  if (!cargo && manager && (invokesTauri || invokesNsh || nshPackage) && route.args.slice(0, tool).some(arg =>
+  if (!cargo && manager && (invokesNsh || nshPackage) && route.args.slice(0, tool).some(arg =>
     packageScopeOptions.has(arg.split('=', 1)[0]) || /^-[CFw]./u.test(arg))) {
     throw new Error('改变包管理器工作范围的 Rust 命令需要声明 cargo.manifestPath 和实际构建目录');
   }
-  const separatesNpmScript = manager === 'npm' && (action === 'run' || action === 'run-script') && route.args[tool + 1] === '--';
-  const toolArgs = invokesTauri ? route.args.slice(separatesNpmScript ? tool + 2 : tool + 1) : route.args;
-  const args = direct ? cargoArguments(route.args, false) : tauri ? cargoArguments(toolArgs, true) : [];
+  const args = direct ? cargoArguments(route.args) : [];
   // NSH can otherwise choose its own target directory when Cargo's setting comes from config.toml alone.
   const forwardTarget = !direct && (nshPackage || nsh || nshChecker);
   if (cargo) {
@@ -104,14 +97,10 @@ function cargoBuildRoute(route, cwd, projectRoot) {
     return { manifestPath: path.resolve(projectRoot, manifestPath), args, forwardTarget,
       buildDirectory: path.resolve(projectRoot, buildDirectory ?? path.dirname(manifestPath)) };
   }
-  if (!direct) {
-    let native;
-    if (tauri) native = path.join(cwd, 'src-tauri');
-    else if (nshPackage || (nshChecker && route.args.includes('package'))) native = nshPackageDirectory(projectRoot);
-    if (native) {
-      const customNshPackage = nshPackage && manager === 'pnpm' && action === 'run' && script?.startsWith('package:');
-      return { manifestPath: path.join(native, 'Cargo.toml'), buildDirectory: customNshPackage ? cwd : native, args, forwardTarget };
-    }
+  if (!direct && (nshPackage || (nshChecker && route.args.includes('package')))) {
+    const native = nshPackageDirectory(projectRoot);
+    const customNshPackage = nshPackage && manager === 'pnpm' && action === 'run' && script?.startsWith('package:');
+    return { manifestPath: path.join(native, 'Cargo.toml'), buildDirectory: customNshPackage ? cwd : native, args, forwardTarget };
   }
   return { buildDirectory: cwd, args, forwardTarget };
 }
@@ -161,6 +150,8 @@ function windowsPackageCommand(command, cwd, env) {
 export function spawnStage(route, cwd, stage, extra, { projectRoot = cwd, cargoConfigFile, cargoConfigCandidate, ...options } = {}) {
   const { command, args } = route;
   const env = stageCargoEnvironment(route, cwd, projectRoot, cargoConfigFile, cargoConfigCandidate, stageEnvironment(stage, extra));
+  // The Cargo gate can merge the parent runner's settings back into the child environment.
+  if (stage === 'test') delete env.NODE_TEST_CONTEXT;
   const settings = { ...options, cwd, env };
   if (process.platform !== 'win32' || !packageManagerName(command)) {
     return spawnSync(command, args, settings);
