@@ -17,14 +17,11 @@ const otherManifests = new Map([
   ['build.gradle', 'Gradle'], ['build.gradle.kts', 'Gradle'], ['Package.swift', 'Swift'],
   ['Gemfile', 'Ruby'], ['composer.json', 'PHP'], ['CMakeLists.txt', 'CMake'],
 ]);
-const tauriConfigs = ['tauri.conf.json', 'tauri.conf.json5', 'Tauri.toml'];
 const rustFiles = ['Cargo.lock', 'rust-toolchain.toml', 'rust-toolchain', '.cargo/config', '.cargo/config.toml'];
 // 扫描线索及其额外读取的配置。各能力包在 pack.json 的 scanProbes 中声明需要哪些线索。
 const probeFiles = {
   node: ['package.json', 'pnpm-workspace.yaml', ...locks.keys()],
   rust: rustFiles,
-  go: ['go.work', 'go.sum'],
-  tauri: [],
   nsh: [],
   axum: [],
   plasmo: [],
@@ -44,11 +41,11 @@ export function scanProbesFor(catalog, activeIds) {
   }
   return probes;
 }
-const projectManifests = ['package.json', 'tsconfig.json', 'pnpm-workspace.yaml', 'go.mod', 'go.work',
-  'Cargo.toml', 'nsh.json', ...tauriConfigs, ...otherManifests.keys()];
-const manifestNames = new Set([...projectManifests, ...locks.keys()]);
-
-export const projectRootMarkers = [...projectManifests, ...tauriConfigs.map(name => 'src-tauri/' + name)];
+export const projectRootMarkers = ['package.json', 'tsconfig.json', 'pnpm-workspace.yaml',
+  'Cargo.toml', 'nsh.json', ...otherManifests.keys()];
+export const retiredDesktopMarkers = ['tauri.conf.json', 'tauri.conf.json5', 'Tauri.toml']
+  .flatMap(file => [file, 'src-tauri/' + file]);
+const manifestNames = new Set([...projectRootMarkers, ...locks.keys()]);
 
 function projectFiles(root, stageRelative) {
   const evidence = new Map();
@@ -105,7 +102,7 @@ function* directories(root, nested) {
       continue;
     }
     const folders = children.filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
-    yield [directory, new Set(children.filter(entry => entry.isFile()).map(entry => entry.name)), folders.includes('src-tauri')];
+    yield [directory, new Set(children.filter(entry => entry.isFile()).map(entry => entry.name))];
     for (const child of folders) {
       if (!child.startsWith('.') && !ignored.has(child)) queue.push(path.posix.join(directory, child));
     }
@@ -135,8 +132,9 @@ function nodeManager(manifest, entries, inherited) {
 
 function scriptsFrom(manifest, manager) {
   return Object.entries(manifest?.scripts ?? {})
-    .filter(([name, command]) => /^(?:dev|start|test|check|build|package|tauri)(?:[:\w-]*)$/u.test(name) &&
-      typeof command === 'string' && command.trim())
+    .filter(([name, command]) => /^(?:dev|start|test|check|build|package)(?:[:\w-]*)$/u.test(name) &&
+      typeof command === 'string' && command.trim() &&
+      !/(?:^|[\s/&|;])(?:tauri\b|go\s+(?:run|build|test)\b)/u.test(command))
     .map(([name, command]) => ({
       name,
       ...(manager && manager !== 'ambiguous' ? { command: manager, args: ['run', name] } : {}),
@@ -162,7 +160,6 @@ export function scanProject(root, detectors = new Map(), probes) {
   const files = projectFiles(root, stageRelative);
   const projects = [];
   const nested = [];
-  const absorbed = new Set();
   const workspace = files.readJson('workspace.json');
   const members = workspace?.schemaVersion === 1 && Array.isArray(workspace.projects) &&
     files.mark('.harness/run-workspace.mjs')
@@ -176,11 +173,10 @@ export function scanProject(root, detectors = new Map(), probes) {
   const managers = new Map();
   let hasProjectFiles = false;
 
-  for (const [directory, entries, hasNative] of members === null ? directories(root, nested) : []) {
+  for (const [directory, entries] of members === null ? directories(root, nested) : []) {
     if ([...entries].some(entry => !entry.startsWith('.'))) hasProjectFiles = true;
-    if (absorbed.has(directory)) continue;
     const inherited = managers.get(path.posix.dirname(directory));
-    if (directory !== '.' && !hasNative && ![...entries].some(entry => manifestNames.has(entry))) {
+    if (directory !== '.' && ![...entries].some(entry => manifestNames.has(entry))) {
       managers.set(directory, inherited);
       continue;
     }
@@ -206,32 +202,17 @@ export function scanProject(root, detectors = new Map(), probes) {
     if (scan.node && (dependencies.has('typescript') || observed('tsconfig.json'))) technologies.add('TypeScript');
     if (dependencies.has('react')) technologies.add('React');
     if (dependencies.has('vite')) technologies.add('Vite');
-    const nestedTauri = scan.tauri && hasNative ? tauriConfigs.find(name => observed('src-tauri/' + name)) : undefined;
-    const rootTauri = scan.tauri && tauriConfigs.find(name => entries.has(name) && observed(name));
-    const tauriConfig = nestedTauri ?? rootTauri;
-    if (tauriConfig) files.read(relative(nestedTauri ? 'src-tauri/' + tauriConfig : tauriConfig));
-    if (nestedTauri) absorbed.add(relative('src-tauri'));
-    const nativeCargo = nestedTauri ? 'src-tauri/Cargo.toml' : 'Cargo.toml';
-    const cargo = [scan.rust && observed('Cargo.toml') ? files.readText(relative('Cargo.toml')) : null,
-      nestedTauri && observed(nativeCargo) ? files.readText(relative(nativeCargo)) : null].filter(Boolean).join('\n');
-    if (cargo || seen.has(relative('Cargo.toml')) || seen.has(relative(nativeCargo))) technologies.add('Rust');
-    if (nestedTauri) {
-      for (const name of rustFiles) {
-        if (observed('src-tauri/' + name)) files.read(relative('src-tauri/' + name));
-      }
-    }
+    const cargo = scan.rust && observed('Cargo.toml') ? files.readText(relative('Cargo.toml')) : null;
+    if (cargo !== null) technologies.add('Rust');
     const nshConfig = scan.nsh && observed('nsh.json');
     const crate = /^\s*\[package\]\s*$/mu.test(cargo);
     const nsh = nshConfig || (scan.nsh && crate && /^\s*["']?nsh-(?:app|core)["']?\s*(?:\.workspace\s*)?=/mu.test(cargo));
-    const tauri = tauriConfig || (scan.tauri && crate && /^\s*["']?tauri["']?\s*(?:\.workspace\s*)?=/mu.test(cargo));
     const axum = scan.axum && crate && /^\s*["']?axum["']?\s*(?:\.workspace\s*)?=/mu.test(cargo);
     const plasmo = scan.plasmo && dependencies.has('plasmo');
-    const go = scan.go && observed('go.mod') ? files.readText(relative('go.mod')) : null;
-    const gin = go !== null && /^\s*(?:require\s+)?github\.com\/gin-gonic\/gin\s+\S/mu.test(go);
-    if (go !== null) technologies.add('Go');
-    if (gin) technologies.add('Gin');
+    // 旧快照中的 Web 检测器可能把桌面内嵌页当成网站，通用脚本也不能为它登记启动入口。
+    if (node && !plasmo && !nsh && !axum && ([...dependencies].some(name => name.startsWith('@tauri-apps/')) ||
+        retiredDesktopMarkers.some(observed))) continue;
     if (axum) technologies.add('Axum');
-    if (tauri) technologies.add('Tauri');
     if (nsh) technologies.add('NSH');
     if (plasmo) technologies.add('Plasmo');
     for (const [filename, technology] of probes ? [] : otherManifests) {
@@ -268,12 +249,9 @@ export function scanProject(root, detectors = new Map(), probes) {
       targets = [...new Set([...targets, ...detectedTargets])];
       return true;
     };
-    const configPaths = {
-      ...(tauriConfig ? { tauri: relative(nestedTauri ? 'src-tauri/' + tauriConfig : tauriConfig) } : {}),
-      ...(nshConfig ? { nsh: relative('nsh.json') } : {}),
-    };
+    const configPaths = nshConfig ? { nsh: relative('nsh.json') } : {};
     const context = { directory, technologies: new Set(technologies), configPaths, cargoFacts: facts, manifest, dependencies,
-      goMod: go, files: detectorFiles };
+      files: detectorFiles };
     const superseded = new Set();
     for (const [id, { detect, supersedes }] of detectors) {
       if (superseded.has(id)) continue;

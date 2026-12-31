@@ -74,8 +74,8 @@ async function fixture(t, withPeer = false) {
   };
   const repo = root => ({ url: 'https://github.com/BFTools3666/' + path.basename(root), branch: 'main' });
   const catalog = { harnessRepository: repo(harness), externalPacks: { nsh: repo(nsh), rust: repo(rust) } };
-  const peer = path.join(parent, 'bifang-skills-for-go-server');
-  if (withPeer) catalog.externalPacks['go-server'] = repo(peer);
+  const peer = path.join(parent, 'bifang-skills-for-react-web');
+  if (withPeer) catalog.externalPacks['react-web'] = repo(peer);
   for (const root of [harness, nsh, rust, ...(withPeer ? [peer] : [])]) {
     git(parent, 'init', '--template=', '-b', 'main', root);
     git(root, 'config', 'user.name', 'Developer');
@@ -295,7 +295,7 @@ test('prepared pins survive packed refs, reject changed bytes or a moved peer, a
   { skip: process.platform === 'win32' }, async t => {
     const { harness, nsh, peer, stage, git, commit, calls } = await fixture(t, true);
     const state = path.join(harness, '.git/bifang-nsh-check');
-    const copy = path.join(state, 'knowledge-cache/packs/snapshots/knowledge/bifang-skills-for-go-server/test/nsh.txt');
+    const copy = path.join(state, 'knowledge-cache/packs/snapshots/knowledge/bifang-skills-for-react-web/test/nsh.txt');
     assert.equal(fs.readFileSync(copy, 'utf8'), 'base');
     const file = path.join(nsh, '.git/bifang-nsh-check/sources.json');
     const config = JSON.parse(fs.readFileSync(file));
@@ -323,7 +323,7 @@ test('prepared pins survive packed refs, reject changed bytes or a moved peer, a
     await moved;
     assert.equal(git(nsh, 'rev-parse', 'HEAD'), before);
     await commit(nsh);
-    assert.equal(calls().at(-1)['go-server'], 'next');
+    assert.equal(calls().at(-1)['react-web'], 'next');
     assert.equal(fs.readFileSync(copy, 'utf8'), 'next');
   });
 

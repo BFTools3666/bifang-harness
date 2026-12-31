@@ -53,13 +53,13 @@ import { engineArgs, engineFile } from './workspace.mjs';
     fs.writeFileSync(file, contents);
   };
   function add(id) {
-    const projectId = id.replace(/_server$/u, '');
-    fs.writeFileSync(request, JSON.stringify({ projectId, nameZh: '账单服务', nameEn: projectId,
-      owner: 'Git Fixture', purpose: '管理账单', adapterPlatforms: { 'go-server': ['server'] }, ...logo }));
-    const [member] = run('add', '--workspace-members', '--request', request, '--select', 'go-server.adapter', '--apply').projects;
+    const projectId = id.replace(/_web$/u, '');
+    fs.writeFileSync(request, JSON.stringify({ projectId, nameZh: '账单网站', nameEn: projectId,
+      owner: 'Git Fixture', purpose: '管理账单', adapterPlatforms: { 'react-web': ['web'] }, ...logo }));
+    const [member] = run('add', '--workspace-members', '--request', request, '--select', 'react-web.adapter', '--apply').projects;
     const stagesFile = id + '/.harness/stages.json';
     const stages = JSON.parse(fs.readFileSync(path.join(root, stagesFile), 'utf8'));
-    stages.test.unit = [{ capability: 'go-server.adapter', cwd: '.', command: 'node',
+    stages.test.unit = [{ capability: 'react-web.adapter', cwd: '.', command: 'node',
       args: ['--test', '--test-reporter=tap', '.harness/unit.test.mjs'], reporter: 'tap' }];
     write(stagesFile, JSON.stringify(stages));
     write(id + '/.harness/unit.test.mjs', 'import { equal } from "node:assert/strict";\n' +
@@ -77,12 +77,12 @@ import { engineArgs, engineFile } from './workspace.mjs';
 
 test('one Workspace baseline commits reviewed members and leaves unrelated staging intact', t => {
   const { root, cli, run, git, add, write } = fixture(t);
-  add('billing_server');
-  add('audit_server');
-  assert.match(cli('finalize', '--project', 'billing_server').stderr, /同时选择：audit_server/u);
-  const selected = ['--project', 'billing_server', '--project', 'audit_server'];
+  add('billing_web');
+  add('audit_web');
+  assert.match(cli('finalize', '--project', 'billing_web').stderr, /同时选择：audit_web/u);
+  const selected = ['--project', 'billing_web', '--project', 'audit_web'];
   const snapshot = run('verify', '--snapshot', ...selected);
-  assert.deepEqual(snapshot.projects.map(item => item.id), ['billing_server', 'audit_server']);
+  assert.deepEqual(snapshot.projects.map(item => item.id), ['billing_web', 'audit_web']);
   const preview = run('finalize', ...selected);
   assert.equal(preview.sourceSha256, snapshot.sourceSha256);
   write('unrelated.txt', 'A separate staged change\n');
@@ -91,29 +91,29 @@ test('one Workspace baseline commits reviewed members and leaves unrelated stagi
   assert.equal(result.status, 'finalized');
   assert.equal(result.head, git('rev-parse', 'HEAD'));
   assert.equal(git('status', '--porcelain'), 'A  unrelated.txt');
-  for (const id of ['audit_server', 'billing_server']) {
+  for (const id of ['audit_web', 'billing_web']) {
     assert.ok(!fs.existsSync(path.join(root, id, '.git')));
     const state = JSON.parse(git('show', 'HEAD:' + id + '/.harness/verification.json'));
     assert.equal(state.sourceSha256, preview.sourceSha256);
   }
-  assert.deepEqual(JSON.parse(git('show', 'HEAD:workspace.json')).projects.map(item => item.id), ['billing_server', 'audit_server']);
+  assert.deepEqual(JSON.parse(git('show', 'HEAD:workspace.json')).projects.map(item => item.id), ['billing_web', 'audit_web']);
   const cargo = git('show', 'HEAD:Cargo.toml');
   fs.appendFileSync(path.join(root, 'Cargo.toml'), '\n# Independent root change\n');
-  add('third_server');
-  const next = run('finalize', '--project', 'third_server');
-  run('finalize', '--project', 'third_server', '--apply', next.sha256);
+  add('third_web');
+  const next = run('finalize', '--project', 'third_web');
+  run('finalize', '--project', 'third_web', '--apply', next.sha256);
   assert.equal(git('show', 'HEAD:Cargo.toml'), cargo);
   assert.equal(git('diff', '--name-only'), 'Cargo.toml');
   assert.equal(git('diff', '--cached', '--name-only'), 'unrelated.txt');
   assert.ok(git('diff-tree', '--name-only', '--no-commit-id', '-r', 'HEAD').split('\n')
-    .every(file => file.startsWith('third_server/') || file === 'workspace.json'));
+    .every(file => file.startsWith('third_web/') || file === 'workspace.json'));
 });
 
 
 
 test('a fresh autocrlf checkout verifies the original and centralized managed layers', t => {
   const { root, scratch, run, runAt, git, add, write } = fixture(t);
-  const id = 'billing_server';
+  const id = 'billing_web';
   const attributes = path.join(root, '.gitattributes');
   const productRule = 'product.txt text eol=crlf\n';
   fs.appendFileSync(attributes, productRule);
@@ -150,7 +150,7 @@ test('Workspace baseline includes a member registered through adoption', t => {
   // Existing Monorepos may predate the generated Git attributes and root Cargo workspace.
   fs.unlinkSync(path.join(root, '.gitattributes'));
   fs.unlinkSync(path.join(root, 'Cargo.toml'));
-  add('billing_server');
+  add('billing_web');
   const id = 'legacy_portal';
   const member = path.join(root, id);
   write(id + '/package.json', JSON.stringify({ name: 'legacy-portal', version: '1.2.3',
@@ -163,22 +163,22 @@ test('Workspace baseline includes a member registered through adoption', t => {
   const adopted = runAt(member, 'upgrade', '--adopt', '--apply', adoption.sha256);
   assert.equal(adopted.verification.adapters[0].capability, 'react-web.adapter');
   assert.equal(fs.existsSync(path.join(member, '.harness/creation.json')), false);
-  const selected = ['--project', 'billing_server', '--project', id];
+  const selected = ['--project', 'billing_web', '--project', id];
   const snapshot = run('verify', '--snapshot', ...selected);
-  assert.deepEqual(snapshot.projects.map(project => project.id), ['billing_server', id]);
+  assert.deepEqual(snapshot.projects.map(project => project.id), ['billing_web', id]);
   const preview = run('finalize', ...selected);
   assert.equal(preview.sourceSha256, snapshot.sourceSha256);
   write(id + '/src/main.tsx', 'export {};\n');
   const stale = cli('finalize', ...selected, '--apply', preview.sha256);
   assert.notEqual(stale.status, 0);
   assert.match(stale.stderr, /摘要不匹配/u);
-  for (const project of ['billing_server', id]) {
+  for (const project of ['billing_web', id]) {
     assert.equal(fs.existsSync(path.join(root, project, '.harness/verification.json')), false);
   }
   const refreshed = run('finalize', ...selected);
   const applied = run('finalize', ...selected, '--apply', refreshed.sha256);
   assert.equal(applied.head, git('rev-parse', 'HEAD'));
-  for (const project of ['billing_server', id]) {
+  for (const project of ['billing_web', id]) {
     const state = JSON.parse(git('show', 'HEAD:' + project + '/.harness/verification.json'));
     assert.equal(state.sourceSha256, refreshed.sourceSha256);
     assert.equal(state.inventorySha256, snapshot.projects.find(item => item.id === project).inventorySha256);
@@ -188,111 +188,113 @@ test('Workspace baseline includes a member registered through adoption', t => {
   assert.equal(git('ls-files', '--', 'Cargo.toml'), '');
 
   fs.writeFileSync(request, JSON.stringify({ projectId: 'desk', nameZh: '账单桌面', nameEn: 'Desk',
-    owner: 'Git Fixture', purpose: '查看账单', adapterPlatforms: { tauri: ['macos'] }, ...createLogoFixture(scratch) }));
-  const [desktop] = run('add', '--workspace-members', '--request', request, '--select', 'tauri.adapter', '--apply').projects;
+    owner: 'Git Fixture', purpose: '查看账单', adapterPlatforms: { nsh: ['macos'] }, ...createLogoFixture(scratch) }));
+  const [desktop] = run('add', '--workspace-members', '--request', request, '--select', 'nsh.desktop', '--apply').projects;
   const finalize = ['finalize', '--project', desktop.id];
   run(...finalize, '--apply', run(...finalize).sha256);
-  assert.match(git('show', 'HEAD:Cargo.toml'), /desk_tauri\/desk_tauri_gui\/src-tauri/u);
+  assert.match(git('show', 'HEAD:Cargo.toml'), /desk_nsh\/desk_nsh/u);
   assert.equal(git('status', '--porcelain'), '');
 });
 
 test('Workspace baseline requires affected consumers only for a changed shared library', t => {
   const { root, cli, run, git, add, write } = fixture(t);
   const library = 'framework/billing_rules';
-  const rules = library + '/rules.go';
-  write(library + '/go.mod', 'module example.invalid/billing-rules\n\ngo 1.26.0\n');
-  write(rules, 'package billingrules\n\nconst Rate = 1\n');
+  const rules = library + '/index.js';
+  write(library + '/package.json', JSON.stringify({ name: 'billing-rules', version: '1.0.0' }));
+  write(rules, 'export const Rate = 1;\n');
   function addConsumer(id) {
     add(id);
-    fs.appendFileSync(path.join(root, id, 'go.mod'),
-      '\nrequire example.invalid/billing-rules v0.0.0\nreplace example.invalid/billing-rules => ../' + library + '\n');
+    const file = id + '/package.json';
+    const manifest = JSON.parse(fs.readFileSync(path.join(root, file), 'utf8'));
+    manifest.dependencies['billing-rules'] = 'file:../' + library;
+    write(file, JSON.stringify(manifest));
   }
   function finalize(...selection) {
     const preview = run('finalize', ...selection);
     return run('finalize', ...selection, '--apply', preview.sha256);
   }
-  addConsumer('billing_server');
-  const billing = finalize('--project', 'billing_server');
-  const billingRecord = git('show', 'HEAD:billing_server/.harness/verification.json');
-  addConsumer('reports_server');
-  const reports = finalize('--project', 'reports_server');
+  addConsumer('billing_web');
+  const billing = finalize('--project', 'billing_web');
+  const billingRecord = git('show', 'HEAD:billing_web/.harness/verification.json');
+  addConsumer('reports_web');
+  const reports = finalize('--project', 'reports_web');
   assert.equal(git('diff', '--name-only', billing.head, reports.head, '--', library), '');
-  const reportsRecord = git('show', 'HEAD:reports_server/.harness/verification.json');
+  const reportsRecord = git('show', 'HEAD:reports_web/.harness/verification.json');
 
-  addConsumer('audit_server');
-  write(rules, 'package billingrules\n\nconst Rate = 2\n');
-  write('billing_server/local.txt', 'Existing member change outside the new baseline\n');
-  const denied = cli('finalize', '--project', 'audit_server');
+  addConsumer('audit_web');
+  write(rules, 'export const Rate = 2;\n');
+  write('billing_web/local.txt', 'Existing member change outside the new baseline\n');
+  const denied = cli('finalize', '--project', 'audit_web');
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /framework.*同时选择/u);
-  assert.match(denied.stderr, /billing_server/u);
-  assert.match(denied.stderr, /reports_server/u);
+  assert.match(denied.stderr, /billing_web/u);
+  assert.match(denied.stderr, /reports_web/u);
   assert.equal(git('rev-parse', 'HEAD'), reports.head);
   assert.match(git('show', 'HEAD:' + rules), /Rate = 1/u);
-  assert.equal(fs.existsSync(path.join(root, 'audit_server/.harness/verification.json')), false);
+  assert.equal(fs.existsSync(path.join(root, 'audit_web/.harness/verification.json')), false);
 
-  const dependency = 'reports_server/go.mod';
+  const dependency = 'reports_web/package.json';
   const original = fs.readFileSync(path.join(root, dependency), 'utf8');
-  const withoutLibrary = original.replace(/^.*example\.invalid\/billing-rules.*\n/gmu, '');
-  assert.notEqual(withoutLibrary, original);
-  assert.match(git('show', 'HEAD:' + dependency), /example\.invalid\/billing-rules/u);
-  write(dependency, withoutLibrary);
-  const stillDenied = cli('finalize', '--project', 'audit_server', '--project', 'billing_server');
+  const withoutLibrary = JSON.parse(original);
+  delete withoutLibrary.dependencies['billing-rules'];
+  assert.match(git('show', 'HEAD:' + dependency), /framework\/billing_rules/u);
+  write(dependency, JSON.stringify(withoutLibrary));
+  const stillDenied = cli('finalize', '--project', 'audit_web', '--project', 'billing_web');
   assert.notEqual(stillDenied.status, 0);
-  assert.match(stillDenied.stderr, /reports_server/u);
+  assert.match(stillDenied.stderr, /reports_web/u);
   write(dependency, original);
 
-  const audit = finalize('--project', 'audit_server', '--project', 'billing_server', '--project', 'reports_server');
+  const audit = finalize('--project', 'audit_web', '--project', 'billing_web', '--project', 'reports_web');
   assert.equal(audit.head, git('rev-parse', 'HEAD'));
   assert.match(git('show', 'HEAD:' + rules), /Rate = 2/u);
-  assert.equal(git('show', 'HEAD:billing_server/.harness/verification.json'), billingRecord);
-  assert.equal(git('show', 'HEAD:reports_server/.harness/verification.json'), reportsRecord);
-  assert.match(git('show', 'HEAD:audit_server/.harness/verification.json'), /sourceSha256/u);
-  assert.equal(git('status', '--porcelain'), '?? billing_server/local.txt');
+  assert.equal(git('show', 'HEAD:billing_web/.harness/verification.json'), billingRecord);
+  assert.equal(git('show', 'HEAD:reports_web/.harness/verification.json'), reportsRecord);
+  assert.match(git('show', 'HEAD:audit_web/.harness/verification.json'), /sourceSha256/u);
+  assert.equal(git('status', '--porcelain'), '?? billing_web/local.txt');
 });
 
 test('Workspace baseline keeps out-of-scope manifest edits out of the commit', t => {
   const { root, cli, run, git, add, write } = fixture(t);
-  add('billing_server');
-  const first = run('finalize', '--project', 'billing_server');
-  const initial = run('finalize', '--project', 'billing_server', '--apply', first.sha256);
-  add('audit_server');
+  add('billing_web');
+  const first = run('finalize', '--project', 'billing_web');
+  const initial = run('finalize', '--project', 'billing_web', '--apply', first.sha256);
+  add('audit_web');
   const original = fs.readFileSync(path.join(root, 'workspace.json'), 'utf8');
   const edited = JSON.parse(original);
-  edited.projects.find(project => project.id === 'billing_server').purpose = 'Unreviewed change';
+  edited.projects.find(project => project.id === 'billing_web').purpose = 'Unreviewed change';
   write('workspace.json', JSON.stringify(edited));
-  const denied = cli('finalize', '--project', 'audit_server');
+  const denied = cli('finalize', '--project', 'audit_web');
   assert.notEqual(denied.status, 0);
   assert.match(denied.stderr, /workspace\.json.*未选项目/u);
   assert.equal(git('rev-parse', 'HEAD'), initial.head);
   assert.equal(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'), JSON.stringify(edited));
   write('workspace.json', original);
-  const resumed = run('finalize', '--project', 'audit_server');
-  run('finalize', '--project', 'audit_server', '--apply', resumed.sha256);
+  const resumed = run('finalize', '--project', 'audit_web');
+  run('finalize', '--project', 'audit_web', '--apply', resumed.sha256);
   assert.equal(git('status', '--porcelain'), '');
 });
 
 test('Workspace push reuses a ready PR and both member tags publish the same merged commit', t => {
   const { scratch, root, cli, run, runAt, git, openHostedPr, add, request, write } = fixture(t, { pullRequests: true });
-  add('billing_server');
-  add('audit_server');
-  const selected = ['--project', 'billing_server', '--project', 'audit_server'];
+  add('billing_web');
+  add('audit_web');
+  const selected = ['--project', 'billing_web', '--project', 'audit_web'];
   const baseline = run('finalize', ...selected);
   run('finalize', ...selected, '--apply', baseline.sha256);
   const remote = path.join(scratch, 'remote.git');
   git('init', '--bare', '--initial-branch=main', '--template=', remote);
   git('remote', 'add', 'fixture', remote);
-  assert.match(cli('push', '--project', 'billing_server').stderr, /同时选择：audit_server/u);
+  assert.match(cli('push', '--project', 'billing_web').stderr, /同时选择：audit_web/u);
   const initial = run('push', ...selected);
-  assert.deepEqual(initial.verification.map(item => item.id), ['billing_server', 'audit_server']);
+  assert.deepEqual(initial.verification.map(item => item.id), ['billing_web', 'audit_web']);
   assert.match(cli('push', ...selected).stderr, /禁止直接向 main 推送/u);
   const workBranch = 'work/billing';
   git('switch', '-c', workBranch);
-  write('billing_server/new.txt', 'Member source\n');
-  git('add', '--', 'billing_server/new.txt');
+  write('billing_web/new.txt', 'Member source\n');
+  git('add', '--', 'billing_web/new.txt');
   git('commit', '-m', 'feat: Update billing');
   openHostedPr(workBranch);
-  const memberPush = run('push', '--project', 'billing_server');
+  const memberPush = run('push', '--project', 'billing_web');
   assert.equal(memberPush.verification[0].unit.results[0].passed, 1);
   assert.equal(memberPush.pullRequest.status, 'updated');
   assert.equal(memberPush.pullRequest.base, 'main');
@@ -301,9 +303,9 @@ test('Workspace push reuses a ready PR and both member tags publish the same mer
 
   const data = { channel: 'release', date: '2026-11-30' };
   fs.writeFileSync(request, JSON.stringify({ ...data, tag: 'v0.1.0-custom' }));
-  assert.match(cli('release', '--project', 'billing_server', '--request', request).stderr, /成员前缀 billing_server/u);
+  assert.match(cli('release', '--project', 'billing_web', '--request', request).stderr, /成员前缀 billing_web/u);
   fs.writeFileSync(request, JSON.stringify(data));
-  for (const id of ['billing_server', 'audit_server']) {
+  for (const id of ['billing_web', 'audit_web']) {
     const args = ['release', '--project', id, '--request', request];
     const preview = run(...args);
     const released = run(...args, '--apply', preview.sha256);
@@ -314,31 +316,30 @@ test('Workspace push reuses a ready PR and both member tags publish the same mer
     assert.equal(git('--git-dir', remote, 'rev-parse', released.release.tag + '^{commit}'), released.head);
     assert.ok(!fs.existsSync(path.join(root, id, '.harness/release-context.json')));
   }
-  const tag = 'billing_server/v0.1.0-20261130';
+  const tag = 'billing_web/v0.1.0-20261130';
   const checkout = path.join(scratch, 'release-checkout');
   git('clone', '--depth=1', '--branch', tag, '--template=', pathToFileURL(remote).href, checkout);
   const checkoutGit = (...args) => git('-C', checkout, ...args);
   assert.equal(checkoutGit('rev-parse', '--is-shallow-repository'), 'true');
   assert.equal(checkoutGit('rev-parse', 'HEAD'), memberPush.head);
-  const inventory = 'billing_server/.harness/bifang/inventory.json';
+  const inventory = 'billing_web/.harness/bifang/inventory.json';
   assert.deepEqual(fs.readFileSync(path.join(checkout, inventory)), fs.readFileSync(path.join(root, inventory)));
-  assert.equal(runAt(checkout, 'verify', '--project', 'billing_server').root, path.join(checkout, 'billing_server'));
+  assert.equal(runAt(checkout, 'verify', '--project', 'billing_web').root, path.join(checkout, 'billing_web'));
   assert.equal(git('--git-dir', remote, 'rev-parse', 'main'), memberPush.head);
   assert.equal(git('status', '--porcelain'), '');
 });
 
 test('Workspace push scopes declared member documentation and records by path', t => {
   const { scratch, root, cli, run, git, add, write } = fixture(t);
-  const billing = 'billing_server';
+  const billing = 'billing_web';
   const audit = 'adr';
-  const auditSource = 'audit_server';
+  const auditSource = 'audit_web';
   add(auditSource);
   add(billing);
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
   const auditMember = manifest.projects.find(project => project.id === auditSource);
   auditMember.id = audit;
   auditMember.versionInputs = { paths: ['docs/adr'] };
-  manifest.backend.member = audit;
   manifest.projects.find(project => project.id === billing).versionInputs = { paths: ['docs/' + billing] };
   write('workspace.json', JSON.stringify(manifest, null, 2) + '\n');
   const baseline = ['finalize', '--project', billing, '--project', audit];
@@ -403,7 +404,7 @@ test('Workspace push scopes declared member documentation and records by path', 
 
 test('branch push runs registered units for workflow-only and adapter members', t => {
   const { scratch, root, cli, run, runAt, git, add, write } = fixture(t);
-  add('billing_server');
+  add('billing_web');
   const id = 'legacy_app';
   const member = path.join(root, id);
   write(id + '/package.json', JSON.stringify({ name: 'legacy-app', version: '1.0.0' }));
@@ -421,7 +422,7 @@ test('branch push runs registered units for workflow-only and adapter members', 
   }));
   setUnits([]);
   write(unitFile, 'import "./sum.mjs";\n');
-  const selected = ['--project', id, '--project', 'billing_server'];
+  const selected = ['--project', id, '--project', 'billing_web'];
   const baseline = run('finalize', ...selected);
   run('finalize', ...selected, '--apply', baseline.sha256);
   const remote = path.join(scratch, 'push.git');
@@ -440,27 +441,27 @@ test('branch push runs registered units for workflow-only and adapter members', 
   blockedApply(/单元测试未报告非空通过结果/u);
   write(unitFile, 'import test from "node:test";\nimport assert from "node:assert/strict";\n' +
     'import { sum } from "./sum.mjs";\ntest("sum", () => assert.equal(sum(2, 3), 5));\n');
-  const manifest = 'billing_server/go.mod';
+  const manifest = 'billing_web/package.json';
   const original = fs.readFileSync(path.join(root, manifest));
-  write(manifest, 'module broken.example/server\n');
+  write(manifest, '{}');
   git('commit', '-am', 'Exercise the selected adapter check');
   const broken = cli(...args);
   assert.notEqual(broken.status, 0);
-  assert.match(broken.stderr, /需要有效的 Go\/Gin 成员/u);
+  assert.match(broken.stderr, /需要 React\/Vite Web 成员/u);
   assert.equal(git('ls-remote', 'fixture'), '');
   write(manifest, original);
-  git('commit', '-am', 'Restore the Go adapter');
+  git('commit', '-am', 'Restore the Web adapter');
   const pushed = run(...args);
   assert.deepEqual(pushed.verification.map(({ id, unit }) => [id, unit.results]), [
     ['legacy_app', [{ capability: 'product.unit', passed: 1 }]],
-    ['billing_server', [{ capability: 'go-server.adapter', passed: 1 }]],
+    ['billing_web', [{ capability: 'react-web.adapter', passed: 1 }]],
   ]);
   assert.equal(git('ls-remote', 'fixture', 'refs/heads/main').split('\t')[0], pushed.head);
 });
 
 test('central member state supports verification, upgrade, test and idempotent release', t => {
   const { root, scratch, cli, run, git, add, write, request } = fixture(t);
-  const id = 'billing_server';
+  const id = 'billing_web';
   add(id);
   const directory = 'billing-app';
   const member = path.join(root, directory);
@@ -523,10 +524,10 @@ test('central member state supports verification, upgrade, test and idempotent r
 
 test('a failed release stops on a fixed branch until the correction is pushed and merged', t => {
   const { scratch, cli, run, git, openHostedPr, add, request, write } = fixture(t, { pullRequests: true });
-  const id = 'billing_server';
+  const id = 'billing_web';
   add(id);
-  add('audit_server');
-  const baseline = ['finalize', '--project', id, '--project', 'audit_server'];
+  add('audit_web');
+  const baseline = ['finalize', '--project', id, '--project', 'audit_web'];
   run(...baseline, '--apply', run(...baseline).sha256);
   const unit = id + '/.harness/unit.test.mjs';
   const good = git('show', 'HEAD:' + unit);
@@ -578,8 +579,8 @@ test('a failed release stops on a fixed branch until the correction is pushed an
 
 test('Workspace push stops on draft PRs and preserves branches for ready-PR retry', t => {
   const { scratch, cli, cliWithEnv, run, runWithEnv, git, openHostedPr, add, write } = fixture(t, { pullRequests: true });
-  add('billing_server');
-  const selected = ['--project', 'billing_server'];
+  add('billing_web');
+  const selected = ['--project', 'billing_web'];
   run('finalize', ...selected, '--apply', run('finalize', ...selected).sha256);
   const remote = path.join(scratch, 'draft-gate.git');
   git('init', '--bare', '--initial-branch=main', '--template=', remote);
@@ -591,7 +592,7 @@ test('Workspace push stops on draft PRs and preserves branches for ready-PR retr
   const start = ['branch', 'start', ...selected, '--type', 'fixed', '--summary', 'draft-gate'];
   const { branch } = run(...start, '--apply', run(...start).sha256);
   const branchRef = 'refs/heads/' + branch;
-  const file = 'billing_server/invoice.txt';
+  const file = 'billing_web/invoice.txt';
   write(file, 'Invoice v1\n');
   git('add', '--', file);
   git('commit', '-m', 'fix: document invoice');
@@ -641,9 +642,9 @@ test('Workspace push stops on draft PRs and preserves branches for ready-PR retr
 
 test('Workspace push syncs remote primary before checks, auto-merges PR when permitted, switches back to main and cleans branches', t => {
   const { scratch, root, cli, run, runWithEnv, git, openHostedPr, add, write } = fixture(t, { pullRequests: true });
-  add('billing_server');
-  add('audit_server');
-  const selected = ['--project', 'billing_server', '--project', 'audit_server'];
+  add('billing_web');
+  add('audit_web');
+  const selected = ['--project', 'billing_web', '--project', 'audit_web'];
   const baseline = run('finalize', ...selected);
   run('finalize', ...selected, '--apply', baseline.sha256);
   const remote = path.join(scratch, 'auto-merge.git');
@@ -659,13 +660,13 @@ test('Workspace push syncs remote primary before checks, auto-merges PR when per
   git('-C', peer, 'config', 'commit.gpgsign', 'false');
 
   const startBranch = (type, summary) => {
-    const preview = run('branch', 'start', '--project', 'billing_server', '--type', type, '--summary', summary, '--date', '2026-12-08');
-    return run('branch', 'start', '--project', 'billing_server', '--type', type, '--summary', summary, '--date', '2026-12-08', '--apply', preview.sha256);
+    const preview = run('branch', 'start', '--project', 'billing_web', '--type', type, '--summary', summary, '--date', '2026-12-08');
+    return run('branch', 'start', '--project', 'billing_web', '--type', type, '--summary', summary, '--date', '2026-12-08', '--apply', preview.sha256);
   };
 
   // 协作者推进远端 main 后，主工作区创建新需求分支，验证本地 main 自动对齐。
-  fs.writeFileSync(path.join(peer, 'audit_server', 'peer-1.txt'), 'Peer update 1\n');
-  git('-C', peer, 'add', '--', 'audit_server/peer-1.txt');
+  fs.writeFileSync(path.join(peer, 'audit_web', 'peer-1.txt'), 'Peer update 1\n');
+  git('-C', peer, 'add', '--', 'audit_web/peer-1.txt');
   git('-C', peer, 'commit', '-m', 'chore: peer update 1');
   git('-C', peer, 'push', 'origin', 'main');
   const peerHead1 = git('-C', peer, 'rev-parse', 'HEAD');
@@ -676,9 +677,9 @@ test('Workspace push syncs remote primary before checks, auto-merges PR when per
   assert.equal(git('rev-parse', 'main'), peerHead1);
 
   // 业务分支开发期间，远端 main 再次推进。
-  write('billing_server/invoice.txt', 'Invoice v1\n');
+  write('billing_web/invoice.txt', 'Invoice v1\n');
   const gateRuns = path.join(scratch, 'gate-heads');
-  write('billing_server/.harness/unit.test.mjs', `import { execFileSync } from 'node:child_process';
+  write('billing_web/.harness/unit.test.mjs', `import { execFileSync } from 'node:child_process';
 import { appendFileSync, existsSync } from 'node:fs';
 import test from 'node:test';
 test('advance the primary during the first verification', () => {
@@ -687,24 +688,24 @@ test('advance the primary during the first verification', () => {
   if (!existsSync(log)) execFileSync('git', ['-C', ${JSON.stringify(peer)}, 'push', 'origin', 'main']);
   appendFileSync(log, execFileSync('git', ['rev-parse', 'HEAD']));
 });\n`);
-  git('add', '--', 'billing_server/invoice.txt', 'billing_server/.harness/unit.test.mjs');
+  git('add', '--', 'billing_web/invoice.txt', 'billing_web/.harness/unit.test.mjs');
   git('commit', '-m', 'feat: add invoice');
   const beforeSyncHead = git('rev-parse', 'HEAD');
 
-  fs.writeFileSync(path.join(peer, 'audit_server', 'peer-2.txt'), 'Peer update 2\n');
-  git('-C', peer, 'add', '--', 'audit_server/peer-2.txt');
+  fs.writeFileSync(path.join(peer, 'audit_web', 'peer-2.txt'), 'Peer update 2\n');
+  git('-C', peer, 'add', '--', 'audit_web/peer-2.txt');
   git('-C', peer, 'commit', '-m', 'chore: peer update 2');
   git('-C', peer, 'push', 'origin', 'main');
   const peerHead2 = git('-C', peer, 'rev-parse', 'HEAD');
 
   // 门禁期间远端主线前进，必须合入该提交并重新跑门禁。
-  fs.writeFileSync(path.join(peer, 'audit_server', 'peer-3.txt'), 'Peer update 3\n');
-  git('-C', peer, 'add', '--', 'audit_server/peer-3.txt');
+  fs.writeFileSync(path.join(peer, 'audit_web', 'peer-3.txt'), 'Peer update 3\n');
+  git('-C', peer, 'add', '--', 'audit_web/peer-3.txt');
   git('-C', peer, 'commit', '-m', 'chore: peer update during verification');
   const peerHead3 = git('-C', peer, 'rev-parse', 'HEAD');
   openHostedPr(task1.branch);
   const mergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote, BIFANG_TEST_ADVANCE_PRIMARY: '1' },
-    'push', '--project', 'billing_server');
+    'push', '--project', 'billing_web');
   const verifiedHeads = fs.readFileSync(gateRuns, 'utf8').trim().split('\n');
   assert.equal(verifiedHeads.length, 2);
   assert.notEqual(verifiedHeads[0], verifiedHeads[1]);
@@ -725,17 +726,17 @@ test('advance the primary during the first verification', () => {
   assert.equal(git('rev-parse', 'main'), git('--git-dir', remote, 'rev-parse', 'main'));
   assert.equal(git('branch', '--list', task1.branch), '');
   assert.equal(git('ls-remote', 'origin', 'refs/heads/' + task1.branch), '');
-  assert.ok(fs.existsSync(path.join(root, 'billing_server/invoice.txt')));
-  assert.ok(fs.existsSync(path.join(root, 'audit_server/peer-2.txt')));
+  assert.ok(fs.existsSync(path.join(root, 'billing_web/invoice.txt')));
+  assert.ok(fs.existsSync(path.join(root, 'audit_web/peer-2.txt')));
 
   // 无合并权限时：略过自动合并，切回 main，删除本地业务分支，保留远端业务分支支撑 open PR。
   const task2 = startBranch('fixed', 'no-merge-perm');
-  write('billing_server/fix.txt', 'Fix v1\n');
-  git('add', '--', 'billing_server/fix.txt');
+  write('billing_web/fix.txt', 'Fix v1\n');
+  git('add', '--', 'billing_web/fix.txt');
   git('commit', '-m', 'fix: handle edge case');
   openHostedPr(task2.branch);
   const unmergedPush = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote, BIFANG_TEST_PR_MERGE_DENIED: '1' },
-    'push', '--project', 'billing_server');
+    'push', '--project', 'billing_web');
   assert.equal(unmergedPush.sync.status, 'up-to-date');
   assert.equal(unmergedPush.pullRequest.status, 'updated');
   assert.equal(unmergedPush.merge.status, 'skipped');
@@ -750,23 +751,23 @@ test('advance the primary during the first verification', () => {
   // 已推送的分支遇到同一行冲突时，保留合并现场，完成后续提同一个 PR。
   git('switch', '-c', task2.branch, unmergedPush.head);
   git('-C', peer, 'pull', '--ff-only');
-  fs.writeFileSync(path.join(peer, 'billing_server', 'fix.txt'), 'Peer fix\n');
-  git('-C', peer, 'add', '--', 'billing_server/fix.txt');
+  fs.writeFileSync(path.join(peer, 'billing_web', 'fix.txt'), 'Peer fix\n');
+  git('-C', peer, 'add', '--', 'billing_web/fix.txt');
   git('-C', peer, 'commit', '-m', 'fix: add peer behavior');
   git('-C', peer, 'push', 'origin', 'main');
-  const conflicting = cli('push', '--project', 'billing_server');
+  const conflicting = cli('push', '--project', 'billing_web');
   assert.notEqual(conflicting.status, 0);
-  assert.match(conflicting.stderr, /遇到内容冲突.*\n- "billing_server\/fix\.txt"\n.*merge --continue/u);
+  assert.match(conflicting.stderr, /遇到内容冲突.*\n- "billing_web\/fix\.txt"\n.*merge --continue/u);
   assert.equal(git('rev-parse', 'MERGE_HEAD'), git('-C', peer, 'rev-parse', 'HEAD'));
   assert.equal(git('branch', '--show-current'), task2.branch);
   assert.equal(git('--git-dir', remote, 'rev-parse', task2.branch), unmergedPush.head);
-  write('billing_server/fix.txt', 'Fix v1\nPeer fix\n');
-  git('add', '--', 'billing_server/fix.txt');
+  write('billing_web/fix.txt', 'Fix v1\nPeer fix\n');
+  git('add', '--', 'billing_web/fix.txt');
   git('-c', 'core.editor=true', 'merge', '--continue');
-  const resumed = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote }, 'push', '--project', 'billing_server');
+  const resumed = runWithEnv({ BIFANG_TEST_PR_AUTO_MERGE_REMOTE: remote }, 'push', '--project', 'billing_web');
   assert.equal(resumed.pullRequest.status, 'updated');
   assert.equal(resumed.pullRequest.url, unmergedPush.pullRequest.url);
   assert.equal(resumed.merge.status, 'merged');
   assert.equal(resumed.cleanup.remoteDeleted, true);
-  assert.equal(git('show', 'main:billing_server/fix.txt'), 'Fix v1\nPeer fix');
+  assert.equal(git('show', 'main:billing_web/fix.txt'), 'Fix v1\nPeer fix');
 });

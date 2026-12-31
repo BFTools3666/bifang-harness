@@ -8,14 +8,14 @@ import { pinSourceLinks, readPackRegistry, sourceReference } from '../scripts/ca
 import { projectStatePath } from '../scripts/lifecycle-io.mjs';
 import { buildLayer } from '../scripts/managed-layer.mjs';
 import { planSelection } from '../scripts/selection.mjs';
-import { engineArgs, engineFile as engine, packRoot, resource, temporaryDirectory, testCatalog } from './workspace.mjs';
+import { planWorkspaceMembers } from '../scripts/workspace-creation-plan.mjs';
+import { engineArgs, engineFile as engine, packRoot, temporaryDirectory, testCatalog } from './workspace.mjs';
 import { requireShipTarget } from '../scripts/workflow-forms.mjs';
 import { acceptsWorkspaceBackend, describeAdapterCreationForm } from '../scripts/shared-creation-fields.mjs';
 import { generateIconSet } from '../.agents/skills/bifang-ui-identity/scripts/icons.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = path.dirname(path.dirname(engine));
-const tauriProfile = resource('tauri.adapter', 'scripts/tauri_profile_from_plan.mjs');
 const roleIds = ['product-manager', 'designer', 'project-manager', 'developer', 'tester', 'operations'];
 const designerReference = 'references/frontend-design-direction';
 const designerReferenceFiles = ['SKILL.md', 'LICENSE', 'README.md', 'package.json', 'scripts/check-evidence.js'];
@@ -211,11 +211,10 @@ test('map validation accepts CRLF and rejects outdated content', t => {
 test('host adapters expand the applicable shared language standards', () => {
   const { packSources } = testCatalog();
   const cases = [
-    ['tauri.adapter', ['react.foundation', 'rust.best-practices', 'rust.core', 'rust.dependency-review']],
     ['nsh.web', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
     ['react-web.adapter', ['react.foundation']],
     ['plasmo-extension.adapter', ['react.foundation']],
-    ['go-server.adapter', []],
+    ['web-portal.adapter', []],
     ['rust-server.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
     ['cli.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
     ['mcp.adapter', ['rust.best-practices', 'rust.core', 'rust.dependency-review']],
@@ -229,8 +228,9 @@ test('host adapters expand the applicable shared language standards', () => {
       assert.ok(steps.indexOf(step) < steps.findIndex(item => item.id === adapter));
     }
   }
-  const strings = ids(harness('load', '--select', 'tauri.i18n'));
-  assert.ok(strings.indexOf('react.i18n') < strings.indexOf('tauri.i18n'));
+  const session = ids(harness('load', '--select', 'react-web.identity-session'));
+  assert.ok(session.includes('react.auth-session'));
+  assert.ok(session.indexOf('react.auth-session') < session.indexOf('react-web.identity-session'));
 });
 
 test('Rust hosts load the shared database and TLS rules without a server dependency', () => {
@@ -238,7 +238,7 @@ test('Rust hosts load the shared database and TLS rules without a server depende
     const { matches } = harness('discover', '--pack', 'rust', '--query', term);
     assert.ok(matches.some(step => step.id === 'rust.dependency-review'), term);
   }
-  for (const adapter of ['nsh.desktop', 'tauri.adapter', 'cli.adapter', 'mcp.adapter', 'rust-server.adapter']) {
+  for (const adapter of ['nsh.desktop', 'cli.adapter', 'mcp.adapter', 'rust-server.adapter']) {
     const { steps, taskGuides } = harness('load', '--select', adapter, '--task', '本地数据库查询和 TLS');
     const standard = steps.find(step => step.id === 'rust.best-practices');
     assert.match(standard.content, /SeaORM.*Entity.*SeaQuery.*SQLx.*Rustls/su);
@@ -300,9 +300,9 @@ test('a default Workspace member installs the Ponytail guides and resolves both 
   const root = path.join(scratch, 'Ponytail Workspace');
   const request = path.join(scratch, 'create.json');
   fs.writeFileSync(request, JSON.stringify({ projectId: 'ponytail_fixture', nameZh: '开发验收', nameEn: 'Ponytail Fixture',
-    owner: 'Tester', adapterPlatforms: { 'go-server': ['server'] }, ...createLogoFixture(scratch) }));
+    owner: 'Tester', adapterPlatforms: { 'rust-server': ['server'] }, ...createLogoFixture(scratch) }));
   const { status, projects: [{ id, directory }] } = JSON.parse(output(engine, ['create', '--root', root, '--workspace-members',
-    '--select', 'go-server.adapter', '--request', request, '--apply'], scratch));
+    '--select', 'rust-server.adapter', '--request', request, '--apply'], scratch));
   assert.equal(status, 'created');
   const managed = projectStatePath(path.join(root, directory), 'bifang');
   const developer = 'skills/bifang-role-developer';
@@ -329,9 +329,9 @@ test('a default Workspace member installs the Ponytail guides and resolves both 
   assert.ok(fs.readFileSync(path.join(qa, 'SKILL.md'), 'utf8').includes(`](../bifang-role-developer/${review})`));
   assert.equal(active.filter(item => item === 'qa.verify').length, 1);
   const member = ['--root', root, '--project', id];
-  const focused = harness('load', ...member, '--role', 'tester', '--focus', 'go-server.adapter', '--task', '专项回归和测试报告');
+  const focused = harness('load', ...member, '--role', 'tester', '--focus', 'rust-server.adapter', '--task', '专项回归和测试报告');
   assert.equal(ids(focused).filter(item => item === 'qa.verify').length, 1);
-  assert.ok(ids(focused).includes('go-server.adapter'));
+  assert.ok(ids(focused).includes('rust-server.adapter'));
   const guides = focused.taskGuides.filter(guide => guide.capability === 'qa.verify');
   assert.deepEqual(guides.map(guide => guide.file), ['journeys', 'input'].map(name => path.join(qa, 'references', name + '.md')));
   const cli = path.join(qa, 'scripts/qa.mjs');
@@ -366,7 +366,7 @@ test('designer can find ECC and Taste Skill offline and combine them with native
   const native = ids(harness('plan', '--role', 'designer', '--select', 'nsh.desktop', '--select', 'ui.visual-design'));
   assert.ok(native.includes('nsh.desktop') && native.includes('ui.visual-design'));
   assert.ok(!native.some(id => id.startsWith('react.')));
-  assert.ok(!ids(harness('plan', '--role', 'designer', '--select', 'go-server.adapter')).includes('ui.visual-design'));
+  assert.ok(!ids(harness('plan', '--role', 'designer', '--select', 'rust-server.adapter')).includes('ui.visual-design'));
 });
 
 test('business page guides are discoverable offline and match each part of a design task', t => {
@@ -402,21 +402,21 @@ test('business page guides are discoverable offline and match each part of a des
 
 test('page guidance requires the GUI foundation within the active focus', t => {
   const task = ['--task', '管理页的列表筛选和配置表单'];
-  for (const id of ['react-web.adapter', 'plasmo-extension.adapter', 'tauri.adapter', 'nsh.mobile']) {
+  for (const id of ['react-web.adapter', 'plasmo-extension.adapter', 'nsh.mobile']) {
     const plan = harness('load', '--select', id, ...task);
     assert.ok(ids(plan).includes('ui.foundation'), id);
     assert.deepEqual(plan.taskGuides.map(item => path.basename(item.file)),
       ['business-pages.md', 'data-grid.md', 'configuration-pages.md'], id);
     assert.ok(!ids(plan).some(active => active.endsWith('.list-view')), id);
   }
-  for (const id of ['ui.identity', 'go-server.adapter', 'rust-server.adapter', 'cli.adapter', 'mcp.adapter', 'nsh.tui']) {
+  for (const id of ['ui.identity', 'rust-server.adapter', 'cli.adapter', 'mcp.adapter', 'nsh.tui']) {
     const plan = harness('load', '--select', id, ...task);
     assert.ok(ids(plan).includes('ui.identity'), id);
     assert.ok(!plan.taskGuides.some(item => item.capability === 'ui.foundation'), id);
   }
   const selection = path.join(temporary(t), 'selection.json');
-  harness('select', '--select', 'ui.visual-design', '--select', 'go-server.adapter', '--out', selection);
-  const focused = harness('load', '--selection', selection, '--focus', 'go-server.adapter', ...task);
+  harness('select', '--select', 'ui.visual-design', '--select', 'rust-server.adapter', '--out', selection);
+  const focused = harness('load', '--selection', selection, '--focus', 'rust-server.adapter', ...task);
   assert.ok(!focused.taskGuides.some(item => item.capability === 'ui.foundation'));
 });
 
@@ -522,8 +522,8 @@ test('roles load independently and can share the current capability plan', t => 
   assert.notEqual(invalid.status, 0);
   assert.match(invalid.stderr, /未知角色 unknown/u);
 
-  harness('select', '--select', 'react-web.adapter', '--select', 'go-server.adapter', '--out', selection);
-  const args = ['--selection', selection, '--focus', 'go-server.adapter'];
+  harness('select', '--select', 'react-web.adapter', '--select', 'rust-server.adapter', '--out', selection);
+  const args = ['--selection', selection, '--focus', 'rust-server.adapter'];
   const plan = harness('plan', ...args);
   const withRole = harness('plan', '--role', 'developer', ...args);
   assert.deepEqual(withRole, { ...plan, role: roles.find(role => role.id === 'developer') });
@@ -538,8 +538,7 @@ test('the operations role loads the packaging guide and form from each selected 
     ['mcp.adapter', 'mcp.package', ['mcp-macos', 'mcp-windows', 'mcp-linux']],
     ['react-web.adapter', 'react-web.build', ['web']],
     ['plasmo-extension.adapter', 'plasmo-extension.package', ['chrome-mv3', 'firefox-mv2']],
-    ['go-server.adapter', 'go-server.package', ['darwin/amd64', 'darwin/arm64', 'linux/amd64', 'linux/arm64', 'windows/amd64', 'windows/arm64']],
-    ['tauri.adapter', 'tauri.package', ['macos', 'windows', 'linux']],
+    ['rust-server.adapter', 'rust-server.package', ['macos/x64', 'macos/arm64', 'linux/x64', 'linux/arm64', 'windows/x64', 'windows/arm64']],
     ['nsh.web', 'nsh.package', ['macos', 'windows', 'linux', 'android', 'ios-simulator', 'ios', 'web'], ['tui']],
   ];
   for (const [adapter, packaging, buildTargets, projectTargets = []] of cases) {
@@ -561,11 +560,9 @@ test('the operations role loads the packaging guide and form from each selected 
 test('project intake offers development capabilities as one multi-select after basic information', t => {
   const cache = ['--cache-dir', path.join(temporary(t), 'empty-cache')];
   const choices = new Map([
-    ['tauri.adapter', /Tauri.*桌面/u],
     ['nsh.adapter', /NSH.*全端/u],
     ['react-web.adapter', /React.*Web/u],
     ['plasmo-extension.adapter', /Plasmo.*扩展|扩展.*Plasmo/u],
-    ['go-server.adapter', /Go.*(?:后端服务|服务端)/u],
     ['rust-server.adapter', /Rust.*(?:后端服务|服务端)/u],
     ['cli.adapter', /Rust CLI.*命令行/u],
     ['mcp.adapter', /Rust stdio MCP.*服务/u],
@@ -624,8 +621,8 @@ test('project intake offers development capabilities as one multi-select after b
   assert.equal(grouped.phase, 'base');
   assert.equal(grouped.layout, 'workspace-members');
   assert.equal(harness('form', 'create', '--phase', 'capabilities', '--root', proposedRoot, ...cache).phase, 'capabilities');
-  const details = harness('form', 'create', '--phase', 'details', '--root', proposedRoot, '--select', 'go-server.adapter');
-  assert.deepEqual(details.forms.map(form => form.capability), ['go-server.adapter']);
+  const details = harness('form', 'create', '--phase', 'details', '--root', proposedRoot, '--select', 'rust-server.adapter');
+  assert.deepEqual(details.forms.map(form => form.capability), ['rust-server.adapter']);
   assert.ok(!fs.existsSync(proposedRoot));
 });
 
@@ -678,11 +675,11 @@ test('creating and adding members keep QA out of user choices and request fields
   }
 });
 
-test('Workspace creation rejects backend adapters with the same member suffix before preparing details', () => {
-  const result = invoke(engine, ['form', 'create', '--workspace-members', '--phase', 'details',
-    '--select', 'go-server.adapter', '--select', 'rust-server.adapter']);
-  assert.equal(result.status, 1);
-  assert.match(result.stderr, /go-server\.adapter.*rust-server\.adapter.*_server.*分批/u);
+test('Workspace creation rejects duplicate member suffixes before preparing details', () => {
+  const catalog = testCatalog();
+  catalog.capabilities.get('cli.adapter').memberSuffix = 'server';
+  assert.throws(() => planWorkspaceMembers(catalog, ['cli.adapter', 'rust-server.adapter']),
+    /cli\.adapter.*rust-server\.adapter.*_server.*分批/u);
 });
 
 test('creation forms expose only the documented phases', t => {
@@ -717,8 +714,8 @@ test('release forms describe source publication and package forms expose adapter
     ['workflow.self-update']);
   assert.deepEqual(harness('discover', '--pack', 'workflow', '--query', '创建项目', ...cache).matches.map(item => item.id),
     ['workflow.workspace']);
-  const args = ['--select', 'tauri.adapter'];
-  assert.deepEqual(harness('form', 'create', ...args).adapterPacks, ['tauri']);
+  const args = ['--select', 'nsh.desktop'];
+  assert.deepEqual(harness('form', 'create', ...args).adapterPacks, ['nsh']);
   const release = harness('form', 'release', ...args);
   assert.deepEqual(release.fields.map(field => field.id),
     ['channel', 'remote', 'branch', 'targetBranch', 'tag', 'version', 'date', 'gates']);
@@ -734,10 +731,10 @@ test('release forms describe source publication and package forms expose adapter
   const [form] = packageForm.forms;
   assert.ok(packageForm.confirmations.some(item => item.includes('产品版本')));
   assert.ok(packageForm.confirmations.some(item => item.includes('release/artifacts/')));
-  assert.equal(form.capability, 'tauri.package');
+  assert.equal(form.capability, 'nsh.package');
   assert.ok(form.targets.some(option => option.value === 'linux' && option.workflow === 'ship'));
-  const localBuild = harness('form', 'package', '--select', 'go-server.local-build');
-  assert.deepEqual(localBuild.localBuilds.map(({ capability, stage }) => [capability, stage]), [['go-server.local-build', 'dev']]);
+  const localBuild = harness('form', 'package', '--select', 'rust-server.local-build');
+  assert.deepEqual(localBuild.localBuilds.map(({ capability, stage }) => [capability, stage]), [['rust-server.local-build', 'dev']]);
   assert.equal(packageForm.localBuilds, undefined);
   const web = ['--select', 'nsh.web'];
   const webPackage = harness('form', 'package', ...web);
@@ -757,7 +754,7 @@ test('release forms describe source publication and package forms expose adapter
 });
 
 test('every form asks one question per turn and creation requires a user-provided directory', () => {
-  const selected = ['--select', 'tauri.adapter'];
+  const selected = ['--select', 'nsh.desktop'];
   const forms = [
     harness('form', 'workspace'),
     harness('form', 'add', '--workspace-members'),
@@ -801,19 +798,19 @@ test('grouped creation records each adapter platform without sharing compatible 
   const scratch = temporary(t);
   const root = path.join(fs.realpathSync(scratch), 'desktop-platforms');
   const request = path.join(scratch, 'request.json');
-  const selection = ['--select', 'nsh.desktop', '--select', 'tauri.adapter'];
+  const selection = ['--select', 'nsh.desktop', '--select', 'nsh.about', '--select', 'cli.adapter'];
   const review = harness('form', 'create', '--workspace-members', '--phase', 'review', ...selection);
   assert.ok(review.request.fields.some(field => field.id === 'adapterPlatforms' && field.required));
   assert.ok(!review.request.fields.some(field => field.id === 'targetPlatforms'));
 
-  const model = { projectId: 'desktop_platforms', nameZh: '桌面双端', nameEn: 'Desktop Platforms',
+  const model = { projectId: 'desktop_platforms', nameZh: '桌面应用和命令行', nameEn: 'Desktop Platforms',
     owner: 'Fixture', purpose: '确认各端平台独立',
-    adapterPlatforms: { nsh: ['macos'], tauri: ['linux'] }, ...createLogoFixture(scratch) };
+    adapterPlatforms: { nsh: ['macos'], cli: ['linux'] }, ...createLogoFixture(scratch) };
   const args = ['create', '--workspace-members', '--root', root, '--request', request, ...selection];
   for (const [adapterPlatforms, targetPlatforms, error] of [
-    [{ nsh: ['macos'] }, undefined, /adapterPlatforms\.tauri/u],
+    [{ nsh: ['macos'] }, undefined, /adapterPlatforms\.cli/u],
     [{ ...model.adapterPlatforms, 'react-web': ['web'] }, undefined, /react-web/u],
-    [{ ...model.adapterPlatforms, tauri: ['linux', 'linux'] }, undefined, /不重复的目标平台/u],
+    [{ ...model.adapterPlatforms, cli: ['linux', 'linux'] }, undefined, /不重复的目标平台/u],
     [model.adapterPlatforms, ['macos'], /无需 targetPlatforms/u],
   ]) {
     fs.writeFileSync(request, JSON.stringify({ ...model, adapterPlatforms, targetPlatforms }));
@@ -823,11 +820,11 @@ test('grouped creation records each adapter platform without sharing compatible 
     assert.ok(!fs.existsSync(root));
   }
   fs.writeFileSync(request, JSON.stringify(model));
-  const expected = [['desktop_platforms_nsh', ['macos']], ['desktop_platforms_tauri', ['linux']]];
+  const expected = [['desktop_platforms_nsh', ['macos']], ['desktop_platforms_cli', ['linux']]];
   const preview = harness(...args);
   assert.deepEqual(preview.projects.map(({ identity }) => [identity.projectId, identity.targetPlatforms]), expected);
-  assert.equal(preview.projects.find(({ identity }) => identity.projectId === 'desktop_platforms_nsh').identityResources.brandSupport, undefined);
-  assert.equal(preview.projects.find(({ identity }) => identity.projectId === 'desktop_platforms_tauri').identityResources.brandSupport.source, 'bifang');
+  assert.equal(preview.projects.find(({ identity }) => identity.projectId === 'desktop_platforms_nsh').identityResources.brandSupport.source, 'bifang');
+  assert.equal(preview.projects.find(({ identity }) => identity.projectId === 'desktop_platforms_cli').identityResources.brandSupport, undefined);
   assert.ok(!fs.existsSync(root));
   const result = harness(...args, '--apply');
   assert.deepEqual(result.projects.map(project => [project.id, project.targetPlatforms]), expected);
@@ -841,12 +838,11 @@ test('grouped creation records each adapter platform without sharing compatible 
 });
 
 test('framework details precede the Logo step and the final creation request', t => {
-  for (const id of ['go-server', 'nsh', 'plasmo-extension', 'react-web', 'tauri']) {
+  for (const id of ['rust-server', 'nsh', 'plasmo-extension', 'react-web']) {
     const capability = id + '.adapter';
     const selected = harness('form', 'add', '--workspace-members', '--select', capability);
     assert.equal(selected.phase, 'details');
     assert.deepEqual(selected.fields, []);
-    if (id === 'tauri') assert.match(selected.interaction.instructions, /内置毕方预设/u);
     assert.deepEqual(selected.forms.map(form => form.capability), [capability]);
     const [{ pack, file, source, capability: _, ...form }] = selected.forms;
     assert.equal(pack, id);
@@ -956,16 +952,16 @@ test('project creation requires three distinct valid PNG candidates and a select
 
 test('shared backend prompts are scoped per member for both current and cached adapter forms', () => {
   const args = ['form', 'create', '--workspace-members', '--phase', 'details'];
-  const adapters = ['go-server.adapter', 'nsh.mobile', 'tauri.adapter', 'react-web.adapter', 'plasmo-extension.adapter'];
+  const adapters = ['rust-server.adapter', 'nsh.mobile', 'react-web.adapter', 'plasmo-extension.adapter'];
   const current = harness(...args, ...adapters.flatMap(id => ['--select', id]));
   const form = new Map(current.forms.map(item => [item.pack, item.fields]));
   const field = (pack, id) => form.get(pack).find(item => item.id === id);
-  assert.equal(field('go-server', 'serverMode'), undefined);
+  assert.equal(field('rust-server', 'serverMode'), undefined);
 
-  const clients = ['nsh', 'tauri', 'react-web', 'plasmo-extension'];
+  const clients = ['nsh', 'react-web', 'plasmo-extension'];
   for (const pack of clients) {
     assert.deepEqual(field(pack, 'serverMode').options, field('nsh', 'serverMode').options);
-    assert.equal(field(pack, 'serverMode').default, ['nsh', 'tauri'].includes(pack) ? 'none' : 'create');
+    assert.equal(field(pack, 'serverMode').default, pack === 'nsh' ? 'none' : 'create');
     assert.deepEqual(field(pack, 'devBaseUrl').when, { answers: { serverMode: ['existing'] } });
     assert.deepEqual(field(pack, 'devBaseUrl').requiredWhen, [{ answers: { serverMode: ['existing'] } }]);
     for (const stage of ['testBaseUrl', 'betaBaseUrl', 'releaseBaseUrl']) {
@@ -1016,11 +1012,11 @@ test('NSH creation preview requires a platform for every selected target and def
   missing(/未知 NSH 初始化参数：brandSupportRoot/u);
 });
 
-test('selected desktop, web and server capabilities can create one combined project', t => {
+test('selected extension, web and server capabilities can create one combined project', t => {
   const scratch = temporary(t);
   const cache = ['--cache-dir', path.join(scratch, 'empty-cache')];
   const routes = harness('form', 'create', '--phase', 'capabilities', ...cache);
-  const adapters = ['tauri.adapter', 'react-web.adapter', 'go-server.adapter'];
+  const adapters = ['plasmo-extension.adapter', 'react-web.adapter', 'rust-server.adapter'];
   const options = routes.fields[0].options;
   const chosen = adapters.map(id => options.find(option => option.value === id));
   assert.ok(chosen.every(option => option && !Object.hasOwn(option, 'framework') && !Object.hasOwn(option, 'selection')));
@@ -1039,7 +1035,7 @@ test('selected desktop, web and server capabilities can create one combined proj
   const logo = createLogoFixture(scratch);
   const input = {
     projectId, nameZh: '组合验收', nameEn: 'Composition Fixture', owner: 'Tester',
-    targetPlatforms: ['macos', 'web', 'server'], ...logo,
+    targetPlatforms: ['chrome-mv3', 'web', 'server'], ...logo,
   };
   const args = ['create', '--root', root, '--request', request, ...selection];
   fs.writeFileSync(request, JSON.stringify({ ...input, frameworks: adapters }));
@@ -1049,13 +1045,13 @@ test('selected desktop, web and server capabilities can create one combined proj
   fs.writeFileSync(request, JSON.stringify({ ...input, targetPlatforms: ['web', 'server'] }));
   const incompletePlatforms = invoke(engine, args);
   assert.equal(incompletePlatforms.status, 1);
-  assert.match(incompletePlatforms.stderr, /tauri\.adapter.*目标平台|目标平台.*tauri\.adapter/u);
+  assert.match(incompletePlatforms.stderr, /plasmo-extension\.adapter 缺少适用的目标平台/u);
   fs.writeFileSync(request, JSON.stringify(input));
   const preview = harness(...args);
   assert.equal(preview.status, 'preview');
   assert.equal(preview.title, '创建项目');
   assert.equal(preview.root, root);
-  assert.deepEqual(preview.initializers.slice().sort(), [...adapters, 'tauri.rust-core'].sort());
+  assert.deepEqual(preview.initializers.slice().sort(), [...adapters].sort());
   assert.deepEqual(preview.identity.targetPlatforms, input.targetPlatforms);
   const candidates = Object.fromEntries(Object.entries(logo.logoCandidates).map(([id, file]) =>
     [id, createHash('sha256').update(fs.readFileSync(file)).digest('hex')]));
@@ -1066,14 +1062,14 @@ test('selected desktop, web and server capabilities can create one combined proj
   assert.equal(result.status, 'created');
   assert.equal(result.title, preview.title);
   assert.deepEqual(result.verified.map(entry => entry.capability).sort(), [...adapters].sort());
-  assert.deepEqual(result.verified.find(entry => entry.capability === 'tauri.adapter').platforms, ['macos']);
-  assert.match(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^target-platforms = \["macos"\]$/mu);
+  assert.deepEqual(result.verified.find(entry => entry.capability === 'plasmo-extension.adapter').targets, ['chrome-mv3']);
+  assert.deepEqual(result.verified.find(entry => entry.capability === 'rust-server.adapter').platforms, ['server']);
   assert.deepEqual(result.identityResources, preview.identityResources);
   const selectedIcons = generateIconSet(fs.readFileSync(logo.logoMaster));
   assert.deepEqual(fs.readFileSync(path.join(root, result.identityResources.logo.master)), selectedIcons.get('logo-master.png'));
-  const desktopLogo = fs.readFileSync(path.join(root, projectId + '_gui/public/app-identity/logo.png'));
+  const extensionIcon = fs.readFileSync(path.join(root, projectId + '_extension/assets/icon.png'));
   const webLogo = fs.readFileSync(path.join(root, projectId + '_web/public/logo.png'));
-  assert.deepEqual(desktopLogo, selectedIcons.get('logo.png'));
+  assert.deepEqual(extensionIcon, selectedIcons.get('icon.png'));
   assert.deepEqual(webLogo, selectedIcons.get('logo.png'));
   assert.equal(result.initialized.find(entry => entry.capability === 'react-web.adapter').serverMode, 'create');
 });
@@ -1111,62 +1107,29 @@ test('Git, version and release load from independent directories without an adap
   }
 });
 
-test('Mantine list skills load from their selected host pack', () => {
-  const cases = [['react-web', 'tauri'], ['tauri', 'react-web']];
-  for (const [host, other] of cases) {
-    const id = host + '.list-view';
-    const { steps } = harness('load', '--select', id);
-    const list = steps.find(step => step.id === id);
-    assert.equal(list.pack, host);
-    assert.ok(list.skill.startsWith(path.join(packRoot(host), '.agents', 'skills') + path.sep));
-    assert.ok(steps.some(step => step.id === 'ui.foundation'));
-    assert.ok(!steps.some(step => step.pack === other));
-  }
+test('the Mantine list guide loads only from the selected Web host', () => {
+  const { steps } = harness('load', '--select', 'react-web.list-view');
+  const list = steps.find(step => step.id === 'react-web.list-view');
+  assert.equal(list.pack, 'react-web');
+  assert.ok(list.skill.startsWith(path.join(packRoot('react-web'), '.agents', 'skills') + path.sep));
+  assert.ok(steps.some(step => step.id === 'ui.foundation'));
+  assert.ok(!steps.some(step => step.pack === 'plasmo-extension'));
 });
 
-test('Tauri expands its fixed baseline and leaves optional capabilities off', () => {
-  const plan = harness('plan', '--select', 'tauri.adapter');
-  const selected = ids(plan);
-  assert.deepEqual(plan.selected, ['tauri.adapter']);
-  for (const required of ['git.commits', 'git.release', 'ui.foundation', 'ui.identity', 'ui.brand-support',
-    'tauri.rust-core', 'tauri.dependency-review', 'tauri.system-locale', 'tauri.window-state',
-    'tauri.dialog', 'tauri.support-surfaces']) {
-    assert.ok(selected.includes(required));
-  }
-  for (const optional of ['tauri.single-instance', 'tauri.deep-link', 'tauri.system-tray', 'tauri.list-view']) {
-    assert.ok(!selected.includes(optional));
-  }
-});
-
-test('explicit opt-in and prerequisite order hold through Tauri configuration', t => {
-  const root = temporary(t);
-  const failed = invoke(engine, ['select', '--select', 'tauri.deep-link', '--out', path.join(root, 'missing.json')], root);
-  assert.notEqual(failed.status, 0);
-  assert.match(failed.stderr, /tauri\.deep-link 要求显式同选 tauri\.single-instance/u);
-  assert.ok(!fs.existsSync(path.join(root, 'missing.json')));
-
-  const requested = ['plan', '--select', 'tauri.verify', '--select', 'tauri.deep-link',
-    '--select', 'tauri.single-instance', '--select', 'tauri.global-shortcut'];
-  const plan = JSON.parse(output(engine, requested, root));
-  const steps = ids(plan);
-  assert.ok(steps.indexOf('tauri.single-instance') < steps.indexOf('tauri.deep-link'));
-  assert.ok(steps.indexOf('tauri.deep-link') < steps.indexOf('tauri.verify'));
-  assert.ok(steps.indexOf('tauri.verify') < steps.indexOf('git.release'));
-  const file = path.join(root, 'plan.json');
-  fs.writeFileSync(file, JSON.stringify(plan));
-  const profile = output(tauriProfile, ['--plan', file, '--sidebar-mode', 'compact']);
-  assert.match(profile, /^single_instance: enabled$/mu);
-  assert.match(profile, /^deep_link: enabled$/mu);
-  assert.match(profile, /^system_tray: disabled$/mu);
-  assert.match(profile, /^sidebar_mode: compact$/mu);
-  assert.match(profile, /gui-global-shortcut-contract\n\{\n {2}"schemaVersion": 1,\n {2}"actions": \[\]/u);
+test('NSH desktop expands its baseline and leaves optional capabilities off', () => {
+  const plan = harness('plan', '--select', 'nsh.desktop');
+  assert.deepEqual(plan.selected, ['nsh.desktop']);
+  const enabled = ids(plan);
+  for (const id of ['git.commits', 'git.release', 'ui.foundation', 'ui.identity', 'nsh.rust-core', 'nsh.dependency-review',
+    'nsh.app-update', 'nsh.package']) assert.ok(enabled.includes(id), id);
+  for (const id of ['nsh.single-instance', 'nsh.deep-link', 'nsh.tray', 'nsh.about']) assert.ok(!enabled.includes(id), id);
 });
 
 test('saved NSH selection works from a different cwd and focus preserves required opt-ins', t => {
   const root = temporary(t);
   const file = path.join(root, 'capabilities.json');
   const args = ['select', '--select', 'nsh.desktop', '--select', 'nsh.web',
-    '--select', 'nsh.single-instance', '--select', 'nsh.deep-link', '--out', file];
+    '--select', 'nsh.single-instance', '--select', 'nsh.deep-link', '--select', 'nsh.verify', '--out', file];
   const serialized = output(engine, args, root);
   assert.equal(fs.readFileSync(file, 'utf8'), serialized);
   const duplicate = invoke(engine, args, root);
@@ -1175,6 +1138,9 @@ test('saved NSH selection works from a different cwd and focus preserves require
   assert.equal(fs.readFileSync(file, 'utf8'), serialized);
   assert.deepEqual(fs.readdirSync(root), ['capabilities.json']);
 
+  const steps = ids(harness('plan', '--selection', file));
+  assert.ok(steps.indexOf('nsh.deep-link') < steps.indexOf('nsh.verify'));
+  assert.ok(steps.indexOf('nsh.verify') < steps.indexOf('git.release'));
   const web = harness('load', '--selection', file, '--focus', 'nsh.web');
   assert.ok(ids(web).includes('ui.foundation') && ids(web).includes('nsh.web'));
   assert.ok(!ids(web).includes('nsh.desktop') && !ids(web).includes('nsh.deep-link') && !ids(web).includes('git.release'));
@@ -1185,13 +1151,12 @@ test('saved NSH selection works from a different cwd and focus preserves require
   assert.ok(deepLink.indexOf('nsh.single-instance') < deepLink.indexOf('nsh.deep-link'));
 });
 
-test('invalid NSH combinations fail with no inferred host or opt-in', () => {
-  const incompatible = invoke(engine, ['plan', '--select', 'nsh.tui', '--select', 'tauri.adapter']);
-  assert.notEqual(incompatible.status, 0);
-  assert.match(incompatible.stderr, /nsh\.adapter 与 tauri\.adapter 互斥/u);
-  const twoInitializers = invoke(engine, ['plan', '--select', 'nsh.core-review', '--select', 'tauri.adapter']);
-  assert.notEqual(twoInitializers.status, 0);
-  assert.match(twoInitializers.stderr, /nsh\.rust-core 与 tauri\.rust-core 互斥/u);
+test('invalid NSH combinations fail with no inferred host or opt-in', t => {
+  const file = path.join(temporary(t), 'missing.json');
+  const missing = invoke(engine, ['select', '--select', 'nsh.desktop', '--select', 'nsh.deep-link', '--out', file]);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stderr, /nsh\.deep-link 要求显式同选 nsh\.single-instance/u);
+  assert.ok(!fs.existsSync(file));
   const lacksDesktop = invoke(engine, ['plan', '--select', 'nsh.single-instance']);
   assert.notEqual(lacksDesktop.status, 0);
   assert.match(lacksDesktop.stderr, /显式同选 nsh\.desktop/u);

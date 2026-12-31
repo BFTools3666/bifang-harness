@@ -101,42 +101,36 @@ test('the approved extraction moves sources and reuses one library per ecosystem
     node: { name: 'bifang-fixture-first', version: '1.0.0', type: 'module', dependencies: { '@bifang/fixture-rule': 'file:./libs/node' } },
     rust: '[package]\nname = "bifang_fixture_first"\nversion = "1.0.0"\nedition = "2021"\n' +
       '[dependencies]\nbifang_fixture_rule = { path = "./libs/rust" }\n',
-    go: 'module fixture.test/first\n\ngo 1.24.0\n\nrequire fixture.test/rule v0.0.0\nreplace fixture.test/rule => ./libs/go\n',
   };
   const rust = 'pub fn total() -> u32 { bifang_fixture_rule::total(20, 22) }\n' +
     '#[test]\nfn forwards_to_rule() { assert_eq!(total(), 42); }\n';
-  const go = 'package consumer\n\nimport "fixture.test/rule"\n\nfunc total() int { return rule.Total(20, 22) }\n';
-  const goTest = 'package consumer\n\nimport "testing"\n\nfunc TestTotal(t *testing.T) { if total() != 42 { t.Fatal(total()) } }\n';
   const node = "import { total } from '@bifang/fixture-rule';\nif (total(20, 22) !== 42) process.exit(1);\n";
   for (const [file, contents] of [
-    ['package.json', manifests.node], ['Cargo.toml', manifests.rust], ['go.mod', manifests.go],
-    ['index.mjs', node], ['src/lib.rs', rust], ['consumer.go', go], ['consumer_test.go', goTest],
+    ['package.json', manifests.node], ['Cargo.toml', manifests.rust],
+    ['index.mjs', node], ['src/lib.rs', rust],
     ['libs/node/package.json', { name: '@bifang/fixture-rule', version: '1.0.0', type: 'module', exports: './index.js' }],
     ['libs/node/index.js', 'export const total = (a, b) => a + b;\n'],
     ['libs/rust/Cargo.toml', '[package]\nname = "bifang_fixture_rule"\nversion = "1.0.0"\nedition = "2021"\n'],
     ['libs/rust/src/lib.rs', 'pub fn total(a: u32, b: u32) -> u32 { a + b }\n' +
       '#[test]\nfn adds_inputs() { assert_eq!(total(20, 22), 42); }\n'],
-    ['libs/go/go.mod', 'module fixture.test/rule\n\ngo 1.24.0\n'],
-    ['libs/go/rule.go', 'package rule\n\nfunc Total(a, b int) int { return a+b }\n'],
   ]) write(root, file, contents);
   const rewritten = {
     'package.json': JSON.stringify({ ...manifests.node, dependencies: { '@bifang/fixture-rule': 'file:../framework/node-rule' } }),
     'Cargo.toml': manifests.rust.replace('./libs/rust', '../framework/rust-rule'),
-    'go.mod': manifests.go.replace('./libs/go', '../framework/go-rule'),
   };
   const request = write(temporary, 'framework-plan.json', { schemaVersion: 1,
-    moves: ['node', 'rust', 'go'].map(kind => ({ from: 'libs/' + kind, name: kind + '-rule' })),
+    moves: ['node', 'rust'].map(kind => ({ from: 'libs/' + kind, name: kind + '-rule' })),
     edits: [...Object.entries(rewritten).map(([file, content]) => ({ path: file, content })),
       { path: 'libs/node/bridge.mjs', afterMove: true, content: "export { total } from '@bifang/fixture-rule';\n" }],
     tests: ['两份应用从不同绝对路径构建和使用同一库'],
   });
   const selection = ['--adopt', '--framework-plan', request];
   const plan = run(root, 'upgrade', ...selection);
-  assert.equal(plan.framework.moves.length, 3);
+  assert.equal(plan.framework.moves.length, 2);
   assert.ok(plan.framework.references.some(item => item.reference === '../framework/rust-rule'));
   assert.ok(!fs.existsSync(path.join(root, 'framework')));
   const applied = run(root, 'upgrade', ...selection, '--apply', plan.sha256);
-  assert.equal(applied.verification.framework.libraries.length, 3);
+  assert.equal(applied.verification.framework.libraries.length, 2);
   assert.equal(fs.existsSync(path.join(applied.root, 'libs/node/package.json')), false);
   assert.ok(fs.existsSync(path.join(applied.root, 'libs/node/bridge.mjs')));
   assert.ok(fs.existsSync(path.join(root, 'framework/node-rule/index.js')));
@@ -144,8 +138,7 @@ test('the approved extraction moves sources and reuses one library per ecosystem
   const second = path.join(root, 'second_app');
   write(second, 'package.json', rewritten['package.json'].replace('fixture-first', 'fixture-second'));
   write(second, 'Cargo.toml', rewritten['Cargo.toml'].replace('fixture_first', 'fixture_second'));
-  write(second, 'go.mod', rewritten['go.mod'].replace('fixture.test/first', 'fixture.test/second'));
-  for (const [file, contents] of [['index.mjs', node], ['src/lib.rs', rust], ['consumer.go', go], ['consumer_test.go', goTest]]) {
+  for (const [file, contents] of [['index.mjs', node], ['src/lib.rs', rust]]) {
     write(second, file, contents);
   }
   const secondPlan = run(second, 'upgrade', '--adopt');
@@ -155,7 +148,7 @@ test('the approved extraction moves sources and reuses one library per ecosystem
   const other = path.join(temporary, 'relocated', 'another-root');
   fs.cpSync(root, other, { recursive: true });
   const libraries = run(applied.root, 'verify').framework.libraries;
-  const tools = { ...process.env, CARGO_NET_OFFLINE: 'true', GOPROXY: 'off', GOSUMDB: 'off' };
+  const tools = { ...process.env, CARGO_NET_OFFLINE: 'true' };
   for (const name of ['first_app', 'second_app']) {
     const member = path.join(other, name);
     assert.deepEqual(run(member, 'verify').framework.libraries, libraries);
@@ -164,8 +157,6 @@ test('the approved extraction moves sources and reuses one library per ecosystem
     assert.equal(install.status, 0, install.error?.message ?? install.stderr);
     command(member, process.execPath, ['index.mjs']);
     assert.match(command(member, 'cargo', ['test', '--offline', '--lib'], tools), /1 passed/u);
-    assert.match(command(member, 'go', ['test', './...'], tools), /ok\s+fixture\.test/u);
-    command(member, 'go', ['build', './...'], tools);
     assert.deepEqual(run(member, 'verify').framework.libraries, libraries);
   }
   const rustLibrary = path.join(other, 'framework/rust-rule');
@@ -215,13 +206,12 @@ test('absolute references in ecosystem declarations, locks and aliases are repor
   write(root, 'package-lock.json', { packages: { 'node_modules/lib': { resolved: 'file:///Users/example/lib' } } });
   write(root, 'pnpm-lock.yaml', "lockfileVersion: '9.0'\nresolution: {directory: 'link:C:/Library/core'}\n");
   write(root, 'Cargo.toml', '[dependencies]\nlib = { path = "C:\\\\Work\\\\lib" }\n');
-  write(root, 'go.mod', 'module example.test/app\nreplace example.test/core => /tmp/core\n');
   write(root, 'tsconfig.json', { compilerOptions: { paths: { lib: ['/private/lib/*'] } } });
   const review = run(root, 'upgrade', '--adopt');
   assert.equal(review.status, 'needs-review');
   assert.equal(review.sha256, undefined);
   assert.deepEqual(review.framework.issues.map(issue => issue.file).sort(),
-    ['Cargo.toml', 'go.mod', 'package-lock.json', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json']);
+    ['Cargo.toml', 'package-lock.json', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json']);
   assert.ok(!fs.existsSync(path.join(root, 'workspace.json')));
 });
 

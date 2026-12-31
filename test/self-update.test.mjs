@@ -93,7 +93,7 @@ function createFixture(t, { realRustPack = false } = {}) {
   git('config', '--file', config, '--add', 'url.' + pathToFileURL(harnessRemote).href + '.insteadOf', harnessUpstreamUrl);
   git('clone', '--quiet', '--branch', 'main', harnessUpstreamUrl, harnessLocal);
 
-  function goHook(directory, version) {
+  function serverHook(directory, version) {
     write(directory, 'workspace.mjs',
       "import fs from 'node:fs';\n" +
       "import path from 'node:path';\n" +
@@ -101,7 +101,7 @@ function createFixture(t, { realRustPack = false } = {}) {
       "export function version() { return '0.1.0'; }\n" +
       "export function detect() { return null; }\n" +
       "export function check() { return { status: " + JSON.stringify(version) + ", member: '.', " +
-      "workspace: { technologies: ['Go'], development: [{ id: 'server', cwd: '.', command: 'node', args: ['-e', ''] }] }, " +
+      "workspace: { technologies: ['Rust'], development: [{ id: 'server', cwd: '.', command: 'node', args: ['-e', ''] }] }, " +
       "unit: { cwd: '.', command: 'node', args: ['--test'], reporter: 'tap' } }; }\n");
   }
 
@@ -122,7 +122,7 @@ function createFixture(t, { realRustPack = false } = {}) {
       initialPacks.set(id, commit(directory));
       continue;
     }
-    const entries = id === 'react' ? reactEntries : [id === 'go-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
+    const entries = id === 'react' ? reactEntries : [id === 'rust-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
     const capabilities = entries.map(name => {
       const slug = id + '-' + name;
       const skill = '.agents/skills/' + slug + '/SKILL.md';
@@ -132,7 +132,7 @@ function createFixture(t, { realRustPack = false } = {}) {
         title: slug,
         phase: id === 'rust' ? 'prepare' : 'implement',
         skill,
-        ...(id === 'go-server' ? {
+        ...(id === 'rust-server' ? {
           projectEntry: true,
           memberSuffix: 'server',
           workspaceLayout: 'flat',
@@ -142,7 +142,7 @@ function createFixture(t, { realRustPack = false } = {}) {
       };
     });
     write(directory, 'pack.json', JSON.stringify({ schemaVersion: 1, id, title: id, repository: { url, branch }, capabilities }));
-    if (id === 'go-server') goHook(directory, 'initial');
+    if (id === 'rust-server') serverHook(directory, 'initial');
     initialPacks.set(id, commit(directory));
   }
 
@@ -158,7 +158,7 @@ function createFixture(t, { realRustPack = false } = {}) {
   }
 
   return {
-    scratch, cache, env, git, commit, goHook, harnessRemote, harnessLocal, harnessInitial,
+    scratch, cache, env, git, commit, serverHook, harnessRemote, harnessLocal, harnessInitial,
     packRemotes, initialPacks, engineRun, harness,
   };
 }
@@ -215,7 +215,7 @@ test('self-update replaces upstream Harness and remote cache Skills, then checks
   }
 
   // 初始同步并创建一个 Workspace 成员。
-  const synced = f.harness('packs', 'sync', '--pack', 'go-server');
+  const synced = f.harness('packs', 'sync', '--pack', 'rust-server');
   const ws = path.join(f.scratch, 'demo-ws');
   const request = path.join(f.scratch, 'request.json');
   write(f.scratch, 'request.json', JSON.stringify({
@@ -223,11 +223,11 @@ test('self-update replaces upstream Harness and remote cache Skills, then checks
     nameZh: '自检演示',
     nameEn: 'Self Check Demo',
     owner: 'Tester',
-    adapterPlatforms: { 'go-server': ['server'] },
+    adapterPlatforms: { 'rust-server': ['server'] },
     ...createLogoFixture(f.scratch),
   }));
   f.harness('create', '--workspace-members', '--root', ws, '--request', request,
-    '--select', 'go-server.adapter', '--cache-dir', synced.cache, '--apply');
+    '--select', 'rust-server.adapter', '--cache-dir', synced.cache, '--apply');
 
   // 全部最新时，自检报告无更新且项目已是最新。
   const cleanPreview = f.harness('self-update', '--root', ws);
@@ -238,27 +238,27 @@ test('self-update replaces upstream Harness and remote cache Skills, then checks
   assert.equal(cleanPreview.targets[0].status, 'current');
   assert.equal(cleanPreview.targets[0].projects[0].status, 'current');
 
-  // 上游 Harness 与 go-server 能力包同时推送新提交。
+  // 上游 Harness 与 rust-server 能力包同时推送新提交。
   const upstreamWorkflow = fs.readFileSync(path.join(f.harnessRemote, 'WORKFLOWS.md'), 'utf8');
   write(f.harnessRemote, 'WORKFLOWS.md', upstreamWorkflow + '\n<!-- upstream-harness-v2 -->\n');
   const upstreamRunner = fs.readFileSync(path.join(f.harnessRemote, 'scripts/workspace-runner.mjs'), 'utf8');
   write(f.harnessRemote, 'scripts/workspace-runner.mjs', '// upstream-runner-v2\n' + upstreamRunner);
   const harnessV2 = f.commit(f.harnessRemote, 'Upstream harness v2');
 
-  const goRemote = f.packRemotes.get('go-server');
-  f.goHook(goRemote, 'v2-updated');
-  const goSkill = path.join(goRemote, '.agents/skills/go-server-adapter/SKILL.md');
-  fs.writeFileSync(goSkill, fs.readFileSync(goSkill, 'utf8') + '\nUpdated go-server guidance v2.\n');
-  const goV2 = f.commit(goRemote, 'Upstream go-server v2');
+  const serverRemote = f.packRemotes.get('rust-server');
+  f.serverHook(serverRemote, 'v2-updated');
+  const serverSkill = path.join(serverRemote, '.agents/skills/rust-server-adapter/SKILL.md');
+  fs.writeFileSync(serverSkill, fs.readFileSync(serverSkill, 'utf8') + '\nUpdated rust-server guidance v2.\n');
+  const serverV2 = f.commit(serverRemote, 'Upstream rust-server v2');
 
-  // 预览只读：发现 Harness、go-server 与现有项目均需更新，且不修改本地文件。
+  // 预览只读：发现 Harness、rust-server 与现有项目均需更新，且不修改本地文件。
   const preview = f.harness('self-update', '--root', ws);
   assert.equal(preview.hasUpdates, true);
   assert.deepEqual(preview.blockers, []);
   assert.equal(preview.harness.status, 'update-available');
   assert.equal(preview.harness.installed, f.harnessInitial);
   assert.equal(preview.harness.latest, harnessV2);
-  assert.equal(preview.packs.packs.find(pack => pack.id === 'go-server').status, 'update-available');
+  assert.equal(preview.packs.packs.find(pack => pack.id === 'rust-server').status, 'update-available');
   assert.equal(preview.targets[0].projects[0].status, 'update-available');
   assert.equal(f.git('-C', f.harnessLocal, 'rev-parse', 'HEAD'), f.harnessInitial);
 
@@ -288,13 +288,13 @@ test('self-update replaces upstream Harness and remote cache Skills, then checks
   assert.equal(memberResult.id, 'demo_server');
   assert.equal(memberResult.status, 'updated');
   assert.equal(memberResult.verification.evidence[0].status, 'v2-updated');
-  assert.deepEqual(memberResult.packUpdates.map(item => [item.id, item.after]), [['go-server', goV2]]);
+  assert.deepEqual(memberResult.packUpdates.map(item => [item.id, item.after]), [['rust-server', serverV2]]);
 
   // 确认上游 Harness 与上游 Skills 的内容均已落入下游受管层与 Workspace 运行脚本。
   const memberDir = path.join(ws, 'demo_server');
   assert.match(fs.readFileSync(path.join(memberDir, '.harness/bifang/WORKFLOWS.md'), 'utf8'), /upstream-harness-v2/u);
-  assert.match(fs.readFileSync(path.join(memberDir, '.harness/bifang/skills/go-server-adapter/SKILL.md'), 'utf8'),
-    /Updated go-server guidance v2/u);
+  assert.match(fs.readFileSync(path.join(memberDir, '.harness/bifang/skills/rust-server-adapter/SKILL.md'), 'utf8'),
+    /Updated rust-server guidance v2/u);
   assert.match(fs.readFileSync(path.join(ws, '.harness/run-workspace.mjs'), 'utf8'), /upstream-runner-v2/u);
 
   // 再次自检应全部为最新。
@@ -310,14 +310,10 @@ test('self-update with --packs-dir fast-forwards local pack repos, clones missin
   const localPacks = path.join(f.scratch, 'local-packs');
   fs.mkdirSync(localPacks, { recursive: true });
   for (const { id, url, branch } of fixtureRegistry) {
-    if (id === 'tauri') continue; // 模拟缺少一个已登记的本地能力包
-    const checkout = id === 'go-server' ? ['-c', 'core.autocrlf=true'] : [];
+    const checkout = id === 'rust-server' ? ['-c', 'core.autocrlf=true'] : [];
     f.git('clone', '--quiet', ...checkout, '--branch', branch, url, path.join(localPacks, 'bifang-skills-for-' + id));
   }
 
-  // 先补齐 tauri 以便创建 Workspace（创建完后再删除 tauri 测试缺失补齐）。
-  const tauriUrl = fixtureRegistry.find(item => item.id === 'tauri').url;
-  f.git('clone', '--quiet', '--branch', 'main', tauriUrl, path.join(localPacks, 'bifang-skills-for-tauri'));
   const ws = path.join(f.scratch, 'local-packs-ws');
   const request = path.join(f.scratch, 'request.json');
   write(f.scratch, 'request.json', JSON.stringify({
@@ -325,41 +321,41 @@ test('self-update with --packs-dir fast-forwards local pack repos, clones missin
     nameZh: '本地包演示',
     nameEn: 'Local Pack Demo',
     owner: 'Tester',
-    adapterPlatforms: { 'go-server': ['server'] },
+    adapterPlatforms: { 'rust-server': ['server'] },
     ...createLogoFixture(f.scratch),
   }));
   f.harness('create', '--workspace-members', '--root', ws, '--request', request,
-    '--select', 'go-server.adapter', '--packs-dir', localPacks, '--apply');
-  fs.rmSync(path.join(localPacks, 'bifang-skills-for-tauri'), { recursive: true, force: true });
+    '--select', 'rust-server.adapter', '--packs-dir', localPacks, '--apply');
+  fs.rmSync(path.join(localPacks, 'bifang-skills-for-cli'), { recursive: true, force: true });
 
-  // 推进上游 go-server。
-  const goRemote = f.packRemotes.get('go-server');
-  f.goHook(goRemote, 'local-packs-v2');
-  const goV2 = f.commit(goRemote, 'Local pack upstream v2');
-  const goHook = path.join(localPacks, 'bifang-skills-for-go-server', 'workspace.mjs');
-  assert.match(fs.readFileSync(goHook, 'utf8'), /\r\n/u);
-  fs.utimesSync(goHook, new Date(0), new Date(0));
+  // 推进上游 rust-server。
+  const serverRemote = f.packRemotes.get('rust-server');
+  f.serverHook(serverRemote, 'local-packs-v2');
+  const serverV2 = f.commit(serverRemote, 'Local pack upstream v2');
+  const serverHook = path.join(localPacks, 'bifang-skills-for-rust-server', 'workspace.mjs');
+  assert.match(fs.readFileSync(serverHook, 'utf8'), /\r\n/u);
+  fs.utimesSync(serverHook, new Date(0), new Date(0));
 
   const preview = f.harness('self-update', '--packs-dir', localPacks, '--root', ws);
   assert.equal(preview.hasUpdates, true);
   assert.equal(preview.packs.mode, 'packs-dir');
-  assert.equal(preview.packs.packs.find(pack => pack.id === 'go-server').status, 'update-available');
-  assert.equal(preview.packs.packs.find(pack => pack.id === 'tauri').status, 'missing');
+  assert.equal(preview.packs.packs.find(pack => pack.id === 'rust-server').status, 'update-available');
+  assert.equal(preview.packs.packs.find(pack => pack.id === 'cli').status, 'missing');
 
   const applied = f.harness('self-update', '--packs-dir', localPacks, '--root', ws, '--apply', preview.sha256);
   assert.equal(applied.status, 'applied');
   assert.equal(applied.packs.validated, true);
-  assert.equal(applied.packs.packs.find(pack => pack.id === 'go-server').status, 'updated');
-  assert.equal(applied.packs.packs.find(pack => pack.id === 'go-server').after, goV2);
-  assert.equal(applied.packs.packs.find(pack => pack.id === 'tauri').status, 'cloned');
-  assert.ok(fs.existsSync(path.join(localPacks, 'bifang-skills-for-tauri', 'pack.json')));
-  assert.match(fs.readFileSync(goHook, 'utf8'), /local-packs-v2[^\r\n]*\r\n/u);
+  assert.equal(applied.packs.packs.find(pack => pack.id === 'rust-server').status, 'updated');
+  assert.equal(applied.packs.packs.find(pack => pack.id === 'rust-server').after, serverV2);
+  assert.equal(applied.packs.packs.find(pack => pack.id === 'cli').status, 'cloned');
+  assert.ok(fs.existsSync(path.join(localPacks, 'bifang-skills-for-cli', 'pack.json')));
+  assert.match(fs.readFileSync(serverHook, 'utf8'), /local-packs-v2[^\r\n]*\r\n/u);
   assert.equal(applied.targets[0].projects[0].verification.evidence[0].status, 'local-packs-v2');
 });
 
 test('self-update refuses dirty, wrong-branch, or diverged repos and protects modified managed layers', t => {
   const f = createFixture(t);
-  const synced = f.harness('packs', 'sync', '--pack', 'go-server');
+  const synced = f.harness('packs', 'sync', '--pack', 'rust-server');
   const ws = path.join(f.scratch, 'guard-ws');
   const request = path.join(f.scratch, 'request.json');
   write(f.scratch, 'request.json', JSON.stringify({
@@ -367,11 +363,11 @@ test('self-update refuses dirty, wrong-branch, or diverged repos and protects mo
     nameZh: '安全守卫',
     nameEn: 'Guard Demo',
     owner: 'Tester',
-    adapterPlatforms: { 'go-server': ['server'] },
+    adapterPlatforms: { 'rust-server': ['server'] },
     ...createLogoFixture(f.scratch),
   }));
   f.harness('create', '--workspace-members', '--root', ws, '--request', request,
-    '--select', 'go-server.adapter', '--cache-dir', synced.cache, '--apply');
+    '--select', 'rust-server.adapter', '--cache-dir', synced.cache, '--apply');
 
   // 1. 离线不可达返回退出码 1 并报告 unreachable。
   const offline = f.engineRun(['self-update', '--root', ws], { env: { ...f.env, GIT_ALLOW_PROTOCOL: '' } });
@@ -456,7 +452,7 @@ test('self-update refreshes empty Workspace runtime files when Harness updates',
 
 test('self-update warns on Python and blocks completion on Rust target overrides and broken refs', t => {
   const f = createFixture(t);
-  const synced = f.harness('packs', 'sync', '--pack', 'go-server');
+  const synced = f.harness('packs', 'sync', '--pack', 'rust-server');
   const ws = path.join(f.scratch, 'compliance-ws');
   const request = path.join(f.scratch, 'request.json');
   write(f.scratch, 'request.json', JSON.stringify({
@@ -464,11 +460,11 @@ test('self-update warns on Python and blocks completion on Rust target overrides
     nameZh: '合规复检',
     nameEn: 'Compliance Recheck',
     owner: 'Tester',
-    adapterPlatforms: { 'go-server': ['server'] },
+    adapterPlatforms: { 'rust-server': ['server'] },
     ...createLogoFixture(f.scratch),
   }));
   f.harness('create', '--workspace-members', '--root', ws, '--request', request,
-    '--select', 'go-server.adapter', '--cache-dir', synced.cache, '--apply');
+    '--select', 'rust-server.adapter', '--cache-dir', synced.cache, '--apply');
 
   // 项目保留 Python 用法，并引入两种阻断合规的错误。
   const memberDir = path.join(ws, 'audit_server');
@@ -485,10 +481,10 @@ test('self-update warns on Python and blocks completion on Rust target overrides
   write(f.harnessRemote, skillRel, updatedSkill);
   write(f.harnessRemote, 'scripts/source-advisory.py', 'print("harness")\n');
   const harnessV2 = f.commit(f.harnessRemote, 'Update self-update skill v2');
-  const goRemote = f.packRemotes.get('go-server');
-  f.goHook(goRemote, 'v2-compliance');
-  write(goRemote, 'requirements.txt', '# Optional local integration tools\n');
-  f.commit(goRemote, 'Update go-server v2');
+  const serverRemote = f.packRemotes.get('rust-server');
+  f.serverHook(serverRemote, 'v2-compliance');
+  write(serverRemote, 'requirements.txt', '# Optional local integration tools\n');
+  f.commit(serverRemote, 'Update rust-server v2');
 
   // 从 Harness 外使用相对路径调用，验证切换子进程时相对 --root 和 --cache-dir 不丢失。
   const relWs = path.relative(f.scratch, ws);

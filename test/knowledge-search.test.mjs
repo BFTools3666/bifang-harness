@@ -43,7 +43,7 @@ test('a fixed knowledge batch isolates filters and roles, reads each term and re
   const probes = [
     ['discover', '--query', 'TSX'],
     ['discover', '--query', 'NSHM'],
-    ['discover', '--query', 'NSHM', '--pack', 'tauri'],
+    ['discover', '--query', 'NSHM', '--pack', 'react-web'],
     load('developer', 'TSX'), load('developer', 'OTA'), load('tester', 'OTA'), load('developer', 'TSX'),
   ];
   await withKnowledgeBatch(app, async query => {
@@ -100,7 +100,7 @@ test('mixed Chinese and technical names resolve before and after pack sync', t =
     assert.ok(search(query).includes('nsh.adapter'), query);
     assert.deepEqual(guides(query), [runtime], query);
   }
-  assert.deepEqual(search('NSHM开发', { pack: 'tauri' }), []);
+  assert.deepEqual(search('NSHM开发', { pack: 'react-web' }), []);
 });
 
 test('runner patch warnings lead to the runtime source checks before and after sync', t => {

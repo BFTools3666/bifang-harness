@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { hook } from '../scripts/lifecycle-io.mjs';
+import { adoptionScopeIssues } from '../scripts/project-adoption.mjs';
 import { loadProjectDetectors, scanProject } from '../scripts/project-scan.mjs';
 import { planSelection } from '../scripts/selection.mjs';
 import { planWorkspaceAgentRules } from '../scripts/workspace-agent-rules.mjs';
@@ -69,15 +70,15 @@ function web(root, member, { entry = true, scripts = {}, manager = 'pnpm' } = {}
 test('a mixed project is scanned before approval and evidence changes invalidate the same Plan', t => {
   const root = fixture(t, 'existing_product');
   const frontend = 'existing_product_web';
-  const backend = 'existing_product_server';
   const sentinel = path.join(root, 'executed-target-script');
   web(root, frontend, { scripts: { dev: 'node -e ' + JSON.stringify(
     'require("node:fs").writeFileSync(' + JSON.stringify(sentinel) + ', "")') } });
-  write(root, backend + '/go.mod', 'module example.invalid/service\n\nrequire github.com/gin-gonic/gin v1.12.0\n');
-  for (const file of ['cmd/server/main.go', 'configs/config.yaml', 'internal/api/router.go']) write(root, backend + '/' + file);
+  write(root, 'Cargo.toml', '[package]\nname = "service"\nversion = "1.0.0"\n' +
+    '[package.metadata.bifang-harness]\nadapter = "rust-server"\n[dependencies]\naxum = "0.8"\ntokio = "1"\n');
+  write(root, 'src/main.rs', 'fn main() {}\n');
   const projectRules = '# Existing project rules\n';
   const nestedRule = frontend + '/src/build/aGeNtS.md';
-  const duplicateRule = backend + '/internal/AGENTS.md';
+  const duplicateRule = 'src/AGENTS.md';
   const nestedRules = '# Existing frontend rules\n\nKeep the frontend route documentation current.\n';
   write(root, 'AGENTS.md', projectRules);
   write(root, nestedRule, nestedRules);
@@ -90,7 +91,7 @@ test('a mixed project is scanned before approval and evidence changes invalidate
   const initial = run('upgrade', root, '--adopt');
   assert.equal(initial.status, 'preview');
   assert.equal(initial.mode, 'adapter');
-  assert.deepEqual(initial.scan.projects.map(item => item.directory), [backend, frontend]);
+  assert.deepEqual(initial.scan.projects.map(item => item.directory), ['.', frontend]);
   assert.ok(initial.scan.projects.find(item => item.directory === frontend).technologies.includes('React'));
   assert.ok(initial.packSources?.some(item => item.id === 'react-web') || process.env.BIFANG_TEST_PACKS_DIR);
   assert.ok(initial.operations.some(item => item.path === 'inventory.json' && item.action === 'add'));
@@ -99,9 +100,11 @@ test('a mixed project is scanned before approval and evidence changes invalidate
   }
   assert.ok(!initial.framework.files.some(item => item.path === outputRule));
   assert.deepEqual(initial.decisions.map(item => [item.capability, item.status]), [
-    ['go-server.adapter', 'selected'], ['react-web.adapter', 'selected'],
+    ['rust-server.adapter', 'selected'], ['react-web.adapter', 'selected'],
   ]);
-  assert.equal(initial.lifecycle.find(item => item.capability === 'go-server.adapter').package.length, 0);
+  const service = initial.lifecycle.find(item => item.capability === 'rust-server.adapter');
+  assert.deepEqual(service.version, ['rust-server.adapter']);
+  assert.deepEqual(service.package, ['rust-server.package']);
   assert.equal(initial.lifecycle.find(item => item.capability === 'react-web.adapter').test, 'declared');
   const rendered = output('upgrade', root, '--adopt', '--format', 'markdown');
   assert.match(rendered, /既有项目接入 Plan/u);
@@ -142,36 +145,6 @@ test('a mixed project is scanned before approval and evidence changes invalidate
   assert.deepEqual(upgrade.selection, applied.selection);
   assert.ok(upgrade.scan.evidence.find(file => file.path === frontend + '/pnpm-lock.yaml').sha256);
   assert.match(output('upgrade', member, '--format', 'markdown'), /^# 下游项目升级 Plan/u);
-});
-
-test('Go adoption fingerprints the Node packaging entry without executing it', t => {
-  const root = fixture(t, 'existing_go_server');
-  write(root, 'go.mod', 'module example.invalid/service\n\nrequire github.com/gin-gonic/gin v1.12.0\n');
-  for (const file of ['cmd/server/main.go', 'configs/config.yaml', 'internal/api/router.go']) write(root, file);
-  const nodeEntry = 'scripts/harness-release.mjs';
-  const sentinel = path.join(root, 'executed-packaging-script');
-  const script = "import fs from 'node:fs';\nfs.writeFileSync(" + JSON.stringify(sentinel) + ", '');\n";
-  write(root, nodeEntry, script);
-
-  const preview = () => run('upgrade', root, '--adopt');
-  const fingerprint = (plan, file) => plan.scan.evidence.find(item => item.path === file)?.sha256;
-  const assertPackaging = plan => {
-    assert.equal(plan.status, 'preview');
-    const lifecycle = plan.lifecycle.find(item => item.capability === 'go-server.adapter');
-    assert.deepEqual(lifecycle.version, ['go-server.adapter']);
-    assert.deepEqual(lifecycle.package, ['go-server.package']);
-  };
-  const node = preview();
-  assertPackaging(node);
-  assert.match(fingerprint(node, nodeEntry), /^[a-f0-9]{64}$/u);
-
-  write(root, nodeEntry, script + '// updated packaging code\n');
-  const updated = preview();
-  assert.notEqual(fingerprint(updated, nodeEntry), fingerprint(node, nodeEntry));
-  assert.notEqual(updated.sha256, node.sha256);
-
-  assert.equal(fs.existsSync(sentinel), false);
-  assert.equal(fs.existsSync(path.join(root, '.harness')), false);
 });
 
 test('a standalone Cargo project gets structure review guidance during automatic adoption', t => {
@@ -240,18 +213,17 @@ test('the scan identifies desktop projects and incompatible package managers wit
   const root = fixture(t, 'legacy_suite');
   web(root, 'desktop', { manager: 'npm' });
   web(root, 'npm-website', { manager: 'npm' });
-  write(root, 'desktop/src-tauri/tauri.conf.json', { identifier: 'com.example.desktop' });
-  write(root, 'desktop/src-tauri/Cargo.toml', '[package]\nname = "desktop"\nversion = "0.1.0"\n');
-  write(root, 'nsh-app/Cargo.toml', '[package]\nname = "existing_nsh"\nversion = "0.1.0"\n[dependencies]\nnsh-core = "0.9"\n');
+  write(root, 'desktop/nsh.json', {});
+  write(root, 'desktop/Cargo.toml', '[package]\nname = "desktop"\nversion = "0.1.0"\n');
   write(root, 'service/pyproject.toml', '[project]\nname = "existing_service"\n');
   const preview = run('upgrade', root, '--adopt');
-  assert.equal(preview.status, 'needs-review');
-  assert.match(preview.issues.join('\n'), /互斥宿主 tauri\.adapter 与 nsh\.adapter/u);
-  assert.equal(preview.sha256, undefined);
-  assert.deepEqual(preview.scan.projects.map(project => project.directory), ['desktop', 'npm-website', 'nsh-app', 'service']);
+  assert.deepEqual(preview.scan.projects.map(project => project.directory), ['desktop', 'npm-website', 'service']);
   const desktop = preview.scan.projects[0];
-  assert.ok(desktop.technologies.includes('Tauri') && desktop.technologies.includes('React'));
-  assert.deepEqual(desktop.candidates.map(candidate => candidate.id), ['tauri.adapter']);
+  assert.ok(desktop.technologies.includes('NSH') && desktop.technologies.includes('React'));
+  assert.deepEqual(desktop.candidates.map(candidate => candidate.id), ['nsh.adapter']);
+  const catalog = testCatalog();
+  catalog.capabilities.get('nsh.adapter').conflicts = ['react-web.adapter'];
+  assert.match(adoptionScopeIssues(preview.scan, true, catalog).join('\n'), /互斥宿主 nsh\.adapter 与 react-web\.adapter/u);
   const standalone = run('upgrade', path.join(root, 'desktop'), '--adopt');
   assert.equal(standalone.mode, 'workflow');
   assert.ok(standalone.selection.includes('rust.best-practices'));
@@ -283,56 +255,52 @@ test('Plasmo preserves the configured browser target', t => {
   assert.match(ambiguous.decisions[0].reason, /缺少 extension-targets\.json.*浏览器目标/u);
 });
 
-test('automatic adoption reuses verified NSH and Tauri workspace selections', async t => {
+test('automatic adoption reuses verified NSH workspace selections', async t => {
   const catalog = testCatalog();
   const detectors = await loadProjectDetectors(catalog);
-  for (const item of [
-    { name: 'existing_nsh', hosts: ['nsh.desktop', 'nsh.single-instance', 'nsh.deep-link', 'nsh.tray'], adapter: 'nsh.adapter' },
-    { name: 'existing_tauri', hosts: ['tauri.adapter', 'tauri.single-instance', 'tauri.deep-link'], adapter: 'tauri.adapter' },
-  ]) {
-    const root = fixture(t, item.name);
-    const request = write(path.dirname(root), 'request.json', {
-      projectId: item.name, nameZh: '既有项目', nameEn: 'Existing project', owner: 'Test owner',
-      targetPlatforms: ['macos'], ...createLogoFixture(path.dirname(root)),
-    });
-    const args = item.hosts.flatMap(host => ['--select', host]);
-    const created = run('create', root, '--request', request, ...args, '--apply');
-    assert.equal(created.scan, undefined);
-    fs.rmSync(path.join(root, layer), { recursive: true });
-    assert.equal(detectors.has(item.adapter), Boolean(catalog.capabilities.get(item.adapter).hooks.detect));
-    const detected = scanProject(root, detectors);
-    assert.deepEqual(scanProject(root).projects.flatMap(project => project.candidates), []);
-    if (item.adapter === 'nsh.adapter') {
-      const policy = resource(item.adapter, 'scripts/nsh_runtime_policy.mjs');
-      const { NSH_STABLE_VERSION } = await import(pathToFileURL(policy));
-      const unsupportedReason = new RegExp(`Harness NSH 仅支持官方 v${NSH_STABLE_VERSION.replaceAll('.', '\\.')}`, 'u');
-      const manifest = path.join(root, 'Cargo.toml');
-      const supported = fs.readFileSync(manifest, 'utf8');
-      const unsupported = supported.replace(/^(nsh-core = \{ version = )"[^"]+"/mu, '$1"=0.0.0"');
-      assert.notEqual(unsupported, supported);
-      fs.writeFileSync(manifest, unsupported);
-      const rejected = run('upgrade', root, '--adopt');
-      assert.equal(rejected.mode, 'workflow');
-      assert.equal(rejected.verified.length, 0);
-      assert.equal(rejected.decisions[0].capability, item.adapter);
-      assert.equal(rejected.decisions[0].status, 'pending');
-      assert.match(rejected.decisions[0].reason, unsupportedReason);
-      fails('upgrade', root, unsupportedReason, '--adopt', ...args);
-      assert.equal(fs.existsSync(path.join(root, layer)), false);
-      fs.writeFileSync(manifest, supported);
-    }
-    const preview = run('upgrade', root, '--adopt');
-    assert.deepEqual(preview.scan, detected);
-    assert.equal(preview.mode, 'adapter', JSON.stringify(preview.decisions));
-    for (const choice of item.hosts) assert.ok(preview.selection.includes(choice), choice);
-    assert.ok(preview.verified.some(report => report.capability === item.adapter));
-    const applied = run('upgrade', root, '--adopt', '--apply', preview.sha256);
-    assert.ok(applied.verification.adapters.some(report => report.capability === item.adapter));
-    assert.equal(fs.existsSync(path.join(applied.root, 'Cargo.lock')), false);
-    assert.ok(fs.existsSync(path.join(root, 'framework', item.name + '_domain', 'Cargo.toml')));
-    const evidence = run('verify', applied.root).evidence.find(report => report.capability === item.adapter);
-    assert.equal(evidence.frameworkCore, '../framework/' + item.name + '_domain/Cargo.toml');
-  }
+  const name = 'existing_nsh';
+  const hosts = ['nsh.desktop', 'nsh.single-instance', 'nsh.deep-link', 'nsh.tray'];
+  const adapter = 'nsh.adapter';
+  const root = fixture(t, name);
+  const request = write(path.dirname(root), 'request.json', {
+    projectId: name, nameZh: '既有项目', nameEn: 'Existing project', owner: 'Test owner',
+    targetPlatforms: ['macos'], ...createLogoFixture(path.dirname(root)),
+  });
+  const args = hosts.flatMap(host => ['--select', host]);
+  const created = run('create', root, '--request', request, ...args, '--apply');
+  assert.equal(created.scan, undefined);
+  fs.rmSync(path.join(root, layer), { recursive: true });
+  assert.equal(detectors.has(adapter), Boolean(catalog.capabilities.get(adapter).hooks.detect));
+  const detected = scanProject(root, detectors);
+  assert.deepEqual(scanProject(root).projects.flatMap(project => project.candidates), []);
+  const policy = resource(adapter, 'scripts/nsh_runtime_policy.mjs');
+  const { NSH_STABLE_VERSION } = await import(pathToFileURL(policy));
+  const unsupportedReason = new RegExp(`Harness NSH 仅支持官方 v${NSH_STABLE_VERSION.replaceAll('.', '\\.')}`, 'u');
+  const manifest = path.join(root, 'Cargo.toml');
+  const supported = fs.readFileSync(manifest, 'utf8');
+  const unsupported = supported.replace(/^(nsh-core = \{ version = )"[^"]+"/mu, '$1"=0.0.0"');
+  assert.notEqual(unsupported, supported);
+  fs.writeFileSync(manifest, unsupported);
+  const rejected = run('upgrade', root, '--adopt');
+  assert.equal(rejected.mode, 'workflow');
+  assert.equal(rejected.verified.length, 0);
+  assert.equal(rejected.decisions[0].capability, adapter);
+  assert.equal(rejected.decisions[0].status, 'pending');
+  assert.match(rejected.decisions[0].reason, unsupportedReason);
+  fails('upgrade', root, unsupportedReason, '--adopt', ...args);
+  assert.equal(fs.existsSync(path.join(root, layer)), false);
+  fs.writeFileSync(manifest, supported);
+  const preview = run('upgrade', root, '--adopt');
+  assert.deepEqual(preview.scan, detected);
+  assert.equal(preview.mode, 'adapter', JSON.stringify(preview.decisions));
+  for (const choice of hosts) assert.ok(preview.selection.includes(choice), choice);
+  assert.ok(preview.verified.some(report => report.capability === adapter));
+  const applied = run('upgrade', root, '--adopt', '--apply', preview.sha256);
+  assert.ok(applied.verification.adapters.some(report => report.capability === adapter));
+  assert.equal(fs.existsSync(path.join(applied.root, 'Cargo.lock')), false);
+  assert.ok(fs.existsSync(path.join(root, 'framework', name + '_domain', 'Cargo.toml')));
+  const evidence = run('verify', applied.root).evidence.find(report => report.capability === adapter);
+  assert.equal(evidence.frameworkCore, '../framework/' + name + '_domain/Cargo.toml');
 });
 
 test('automatic adoption selects only the declared CLI and MCP binary crates', async t => {

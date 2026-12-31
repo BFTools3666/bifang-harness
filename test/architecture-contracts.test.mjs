@@ -18,14 +18,6 @@ function runRaw(args, cwd) {
 
 test('pre-sync discover searches built-in and external pack summaries without synced cache', async t => {
   const cache = path.join(temporary(t), 'cold-cache');
-  const go = runRaw(['discover', '--query', 'Go', '--cache-dir', cache]);
-  assert.equal(go.status, 0, go.stderr);
-  const goMatches = JSON.parse(go.stdout).matches;
-  const goPack = goMatches.find(item => item.pack === 'go-server');
-  assert.ok(goPack, 'should discover go-server before packs sync');
-  assert.equal(goPack.synced, false);
-  assert.equal(goPack.syncCommand, 'node scripts/harness.mjs packs sync --pack go-server');
-
   const nshRelease = JSON.parse(fs.readFileSync(new URL('../scripts/catalog.json', import.meta.url), 'utf8'))
     .externalPacks.nsh.keywords.find(word => /^NSH \d+\.\d+\.\d+$/u.test(word));
   assert.ok(nshRelease, 'NSH catalog must include the full release version');
@@ -64,10 +56,6 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.equal(rustRecovery.status, 0, rustRecovery.stderr);
   assert.ok(JSON.parse(rustRecovery.stdout).matches.some(item => item.pack === 'rust-server' && item.synced === false));
 
-  const tauri = runRaw(['discover', '--query', 'Tauri', '--cache-dir', cache]);
-  assert.equal(tauri.status, 0, tauri.stderr);
-  assert.ok(JSON.parse(tauri.stdout).matches.some(item => item.pack === 'tauri' && item.synced === false));
-
   const release = runRaw(['discover', '--pack', 'release', '--query', '修复 PR', '--cache-dir', cache]);
   assert.equal(release.status, 0, release.stderr);
   const [releasePack] = JSON.parse(release.stdout).matches;
@@ -76,13 +64,57 @@ test('pre-sync discover searches built-in and external pack summaries without sy
   assert.ok(!fs.existsSync(cache), 'pre-sync discover must not mutate cache');
 });
 
-test('capability graph fixes: symmetric conflicts, plasmo storage requires adapter, browser-storage decoupled from api-contract', () => {
-  const catalog = testCatalog();
-  assert.ok(catalog.capabilities.get('tauri.adapter').conflicts.includes('nsh.adapter'));
-  assert.ok(catalog.capabilities.get('nsh.adapter').conflicts.includes('tauri.adapter'));
-  assert.ok(catalog.capabilities.get('tauri.rust-core').conflicts.includes('nsh.rust-core'));
-  assert.ok(catalog.capabilities.get('nsh.rust-core').conflicts.includes('tauri.rust-core'));
+test('retired packs cannot be rediscovered, synced or loaded through saved selections', async t => {
+  const dir = temporary(t);
+  const cache = path.join(dir, 'empty-cache');
+  const selection = path.join(dir, 'selection.json');
+  for (const pack of ['go-server', 'tauri']) {
+    // An old or damaged checkout must never even have its manifest opened.
+    fs.mkdirSync(path.join(dir, 'bifang-skills-for-' + pack));
+    const id = pack + '.adapter';
+    fs.writeFileSync(selection, JSON.stringify({ schemaVersion: 1, selected: [id] }));
+    assert.match(runRaw(['plan', '--select', id, '--packs-dir', dir]).stderr, /未知能力 /u);
+    assert.match(runRaw(['load', '--selection', selection, '--packs-dir', dir]).stderr, /未知能力 /u);
+    assert.match(runRaw(['packs', 'sync', '--pack', pack, '--cache-dir', cache]).stderr, /未登记的能力包/u);
+    assert.match(runRaw(['discover', '--pack', pack, '--packs-dir', dir]).stderr, /未知能力包/u);
+  }
+  const map = runRaw(['map', '--packs-dir', dir]);
+  assert.equal(map.status, 0, map.stderr);
+  assert.doesNotMatch(map.stdout, /go-server|tauri/iu);
+  for (const query of ['Tauri', 'Go Server', 'Go', 'Gin']) {
+    assert.deepEqual((await queryKnowledge('discover', '--query', query, '--cache-dir', cache)).matches, []);
+    assert.deepEqual(harness('discover', '--query', query).matches, []);
+  }
+  assert.ok(!fs.existsSync(cache));
+});
 
+test('adding a client never opts into a retired backend recorded by an older workspace', t => {
+  const root = temporary(t);
+  const backend = { member: 'api', baseUrls: { dev: 'http://127.0.0.1:8080' } };
+  const member = { id: 'api', directory: 'api', name: 'API', purpose: 'Fixture', technologies: [], development: [] };
+  fs.mkdirSync(path.join(root, '.harness'));
+  fs.writeFileSync(path.join(root, '.harness/run-workspace.mjs'), '');
+  fs.writeFileSync(path.join(root, 'workspace.json'), JSON.stringify({
+    schemaVersion: 1, name: 'Example', repository: 'monorepo', backend, projects: [member],
+  }));
+  const state = path.join(root, 'api/.harness');
+  fs.mkdirSync(path.join(state, 'bifang'), { recursive: true });
+  const adapter = { capability: 'go-server.adapter' };
+  for (const verified of [[adapter], [adapter, { capability: 'qa.verify' }], null]) {
+    if (verified) fs.writeFileSync(path.join(state, 'creation.json'), JSON.stringify({ verified }));
+    else {
+      fs.unlinkSync(path.join(state, 'creation.json'));
+      fs.writeFileSync(path.join(state, 'bifang/capabilities.json'), JSON.stringify({ selected: [adapter.capability] }));
+    }
+    const form = harness('form', 'add', '--workspace-members', '--phase', 'details', '--select', 'react-web.adapter', '--root', root);
+    const mode = form.forms[0].fields.find(field => field.id === 'serverMode');
+    assert.equal(mode.default, 'none');
+    assert.deepEqual(mode.options.map(option => option.value), ['none', 'existing']);
+    assert.deepEqual(form.workspaceBackend.baseUrls, backend.baseUrls);
+  }
+});
+
+test('plasmo storage requires its adapter and browser storage is decoupled from the API contract', () => {
   const plasmoStorage = harness('plan', '--select', 'plasmo-extension.browser-storage');
   assert.ok(plasmoStorage.steps.some(step => step.id === 'plasmo-extension.adapter'));
   assert.ok(!plasmoStorage.steps.some(step => step.id === 'react.api-contract'));
@@ -113,6 +145,9 @@ test('validate warns about Python while retaining catalog validation errors', t 
   assert.match(asymmetric.stderr, /conflicts 声明不对称/u);
 
   makePack('beta', { conflicts: ['alpha.entry'] });
+  const conflict = runRaw(['plan', '--packs-dir', dir, '--select', 'alpha.entry', '--select', 'beta.entry']);
+  assert.equal(conflict.status, 1);
+  assert.match(conflict.stderr, /alpha\.entry 与 beta\.entry 互斥/u);
   const workflow = path.join(dir, 'bifang-skills-for-alpha', '.agents', 'skills', 'alpha-entry', 'workflow.yml');
   fs.writeFileSync(workflow, 'steps:\n  - uses: actions/' + 'setup-python@v5\n');
   const warned = runRaw(['validate', '--packs-dir', dir]);
@@ -185,7 +220,7 @@ test('validate blocks unauthorized Rust build target directory overrides in help
     ['assets/cargo-config.toml', '[build]\nbuild-dir = "local-build"\n'],
     ['assets/test/gen.sh', 'export CARGO_TARGET_DIR=./out\n'],
     ['assets/package.json.template', JSON.stringify({ scripts: { build: 'cargo build --target-dir out' } })],
-    ['assets/tauri.conf.json', JSON.stringify({ build: { beforeBuildCommand: 'CARGO_TARGET_DIR=out cargo build' } })],
+    ['assets/build.config.json', JSON.stringify({ build: { beforeBuildCommand: 'CARGO_TARGET_DIR=out cargo build' } })],
     ['.agents/skills/alpha-entry/references/build.md', '# Build\n\n~~~sh\ncargo build --target-dir out\n~~~\n'],
   ];
   for (const [relative, content] of violations) {
@@ -209,10 +244,11 @@ test('validate blocks unauthorized Rust build target directory overrides in help
   assert.equal(clean.status, 0, clean.stderr);
 });
 
-test('all five adapters expose hooks.detect and validateOptions catches invalid options at preview time', async t => {
+test('project adapters expose hooks.detect and validateOptions catches invalid options at preview time', async t => {
   const catalog = testCatalog();
   const detectors = await loadProjectDetectors(catalog);
-  for (const id of ['go-server.adapter', 'nsh.adapter', 'plasmo-extension.adapter', 'react-web.adapter', 'tauri.adapter']) {
+  for (const { id, projectEntry } of catalog.capabilities.values()) {
+    if (!projectEntry) continue;
     assert.ok(detectors.has(id), 'missing detector for ' + id);
   }
   const scratch = temporary(t);
@@ -235,7 +271,7 @@ test('all five adapters expose hooks.detect and validateOptions catches invalid 
   checkRejected('react-web.adapter', ['web'], { 'react-web': { primaryColor: 'blue' } }, /#RRGGBB/u);
   checkRejected('plasmo-extension.adapter', ['extension'], {}, /未提供目标平台：extension/u);
   // 后端参数由 Harness 统一校验，各端收到的只有规范化后的 { serverMode, baseUrls }。
-  for (const [id, platforms, pack] of [['react-web.adapter', ['web'], 'react-web'], ['tauri.adapter', ['macos'], 'tauri'],
+  for (const [id, platforms, pack] of [['react-web.adapter', ['web'], 'react-web'],
     ['nsh.web', ['web'], 'nsh'], ['plasmo-extension.adapter', ['chrome-mv3'], 'plasmo-extension']]) {
     checkRejected(id, platforms, { [pack]: { serverMode: 'existing', devBaseUrl: 'https://token@server.test' } }, /HTTP\(S\) 地址/u);
     checkRejected(id, platforms, { [pack]: { serverMode: 'existing', devBaseUrl: 'https://dev.example.test',
@@ -243,21 +279,18 @@ test('all five adapters expose hooks.detect and validateOptions catches invalid 
     checkRejected(id, platforms, { [pack]: { devBaseUrl: 'http://localhost:8080' } }, /serverMode=none 不能配置服务地址/u);
     checkRejected(id, platforms, { [pack]: { serverMode: 'create' } }, /serverMode=create 需要同批选择后端适配器/u);
   }
-  checkRejected('go-server.adapter', ['server'], { 'go-server': { serverMode: 'none' } }, /go-server 不接受后端参数/u);
+  checkRejected('rust-server.adapter', ['server'], { 'rust-server': { serverMode: 'none' } }, /rust-server 不接受后端参数/u);
   checkRejected('plasmo-extension.adapter', ['chrome-mv3'], {}, /最多 75 个字符/u, { nameEn: 'A'.repeat(76) });
-  checkRejected('go-server.adapter', ['server'], { 'go-server': { serverDatabase: 'oracle' } }, /serverDatabase/u);
   checkRejected('rust-server.adapter', ['server'], { 'rust-server': { serverDatabase: 'oracle' } }, /serverDatabase/u);
-  checkRejected('tauri.adapter', ['macos'], { tauri: { sidebarMode: 'invalid' } }, /sidebar-?mode/iu);
   checkRejected('nsh.web', ['web'], { nsh: { sidebarMode: 'compact' } }, /desktop|sidebarMode/u);
   checkRejected('react-web.adapter', ['web'], {}, /nameEn 应为英文名称/u, { nameEn: '纯中文名称' });
 
-  // Verify scanProject dispatches pack detectors for react-web, plasmo-extension, go-server.
-  const goDir = path.join(scratch, 'go-sample');
-  fs.mkdirSync(path.join(goDir, 'cmd/server'), { recursive: true });
-  fs.writeFileSync(path.join(goDir, 'go.mod'), 'module example.test/go\n\ngo 1.27.0\n\nrequire github.com/gin-gonic/gin v1.10.0\n');
-  fs.writeFileSync(path.join(goDir, 'cmd/server/main.go'), 'package main\nfunc main() {}\n');
-  const goScan = scanProject(goDir, detectors);
-  assert.deepEqual(goScan.projects[0].candidates.map(c => c.id), ['go-server.adapter']);
+  const serverDir = path.join(scratch, 'server-sample');
+  fs.mkdirSync(path.join(serverDir, 'src'), { recursive: true });
+  fs.writeFileSync(path.join(serverDir, 'Cargo.toml'), '[package.metadata.bifang-harness]\nadapter = "rust-server"\n');
+  fs.writeFileSync(path.join(serverDir, 'src/main.rs'), 'fn main() {}\n');
+  const scan = scanProject(serverDir, detectors);
+  assert.deepEqual(scan.projects[0].candidates.map(c => c.id), ['rust-server.adapter']);
 });
 
 test('form stability: release sub-schema, derived base fields, CLI guards, and upgrade --deselect', t => {
@@ -266,7 +299,7 @@ test('form stability: release sub-schema, derived base fields, CLI guards, and u
   assert.equal(base.fields.find(f => f.id === 'projectId').derived, true);
   assert.equal(base.fields.find(f => f.id === 'nameEn').derived, true);
 
-  assert.match(run(['form', 'create', '--phase', 'base', '--select', 'go-server.adapter']).stderr, /不接受 --select/u);
+  assert.match(run(['form', 'create', '--phase', 'base', '--select', 'rust-server.adapter']).stderr, /不接受 --select/u);
   assert.match(run(['form', 'create', '--root', path.join(scratch, '中文路径', 'app')]).stderr, /不能包含汉字/u);
 
   const release = harness('form', 'release', '--select', 'react-web.adapter');
@@ -344,10 +377,10 @@ test('packs status and packs sync support Monorepo --root --project and minimal 
   const request = path.join(scratch, 'request.json');
   fs.writeFileSync(request, JSON.stringify({
     projectId: 'mono', nameZh: '按需锁定', nameEn: 'Scoped Lock', owner: 'Tester',
-    adapterPlatforms: { 'go-server': ['server'] },
+    adapterPlatforms: { 'rust-server': ['server'] },
     ...createLogoFixture(scratch),
   }));
-  harness('create', '--workspace-members', '--root', ws, '--request', request, '--select', 'go-server.adapter', '--apply');
+  harness('create', '--workspace-members', '--root', ws, '--request', request, '--select', 'rust-server.adapter', '--apply');
 
   // Calling packs status on Workspace root without --project reports helpful error.
   const noProject = runRaw(['packs', 'status', '--root', ws]);
@@ -364,7 +397,7 @@ test('packs status and packs sync support Monorepo --root --project and minimal 
     const { packs } = JSON.parse(withProject.stdout);
     assert.equal(withProject.status, packs.some(pack => pack.status === 'unreachable') ? 1 : 0, withProject.stderr);
     const ids = packs.map(pack => pack.id);
-    assert.ok(ids.includes('go-server') && ids.includes('git'), ids.join(','));
-    assert.ok(!ids.includes('tauri') && !ids.includes('nsh'), ids.join(','));
+    assert.ok(ids.includes('rust-server') && ids.includes('git'), ids.join(','));
+    assert.ok(!ids.includes('react-web') && !ids.includes('nsh'), ids.join(','));
   }
 });

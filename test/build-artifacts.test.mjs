@@ -26,19 +26,19 @@ function fixture(t) {
   return { root, directory, write, collect };
 }
 
-test('collection paths resolve the registered member ID and keep both parts of a Go target', t => {
+test('collection paths resolve the registered member ID and keep both parts of a native target', t => {
   const { root, write } = fixture(t);
   const member = path.join(root, 'Legacy API');
   fs.mkdirSync(member);
-  const route = ['go-server.package', 'darwin/arm64', 'release', '1.0.0'];
+  const route = ['rust-server.package', 'macos/arm64', 'release', '1.0.0'];
   assert.equal(collectionDirectory(member, ...route),
-    path.join(member, 'release/artifacts/Legacy API/release/1.0.0/go-server.package/darwin/arm64'));
+    path.join(member, 'release/artifacts/Legacy API/release/1.0.0/rust-server.package/macos/arm64'));
   write('.harness/run-workspace.mjs', '');
   write('workspace.json', JSON.stringify({ schemaVersion: 1, name: 'Store', projects: [
-    { id: 'store_api', directory: 'Legacy API', name: 'Store API', purpose: 'Orders', technologies: ['Go'], development: [] },
+    { id: 'store_api', directory: 'Legacy API', name: 'Store API', purpose: 'Orders', technologies: ['Rust'], development: [] },
   ] }));
   assert.equal(collectionDirectory(member, ...route),
-    path.join(root, 'release/artifacts/store_api/release/1.0.0/go-server.package/darwin/arm64'));
+    path.join(root, 'release/artifacts/store_api/release/1.0.0/rust-server.package/macos/arm64'));
   for (const invalid of ['../outside', 'linux/../outside', '/absolute', 'linux//arm64']) {
     assert.throws(() => collectionDirectory(member, route[0], invalid, route[2], route[3]));
   }

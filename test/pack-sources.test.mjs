@@ -7,7 +7,7 @@ import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { readPackRegistry } from '../scripts/catalog.mjs';
 import { digest, fileRecords, readEntry, walk } from '../scripts/lifecycle-io.mjs';
-import { openCurrentRustCatalog } from '../scripts/pack-sources.mjs';
+import { openCurrentRustCatalog, openPackCatalog } from '../scripts/pack-sources.mjs';
 import { createLogoFixture } from './logo-fixture.mjs';
 
 const harnessRoot = fileURLToPath(new URL('../', import.meta.url));
@@ -67,7 +67,7 @@ function fixture(t) {
   function worktree({ id }) {
     return path.join(scratch, 'remotes', id);
   }
-  function goHook(directory, version) {
+  function serverHook(directory, version) {
     write(directory, 'workspace.mjs', "import fs from 'node:fs';\n" +
       "import path from 'node:path';\n" +
       "fs.writeFileSync(" + JSON.stringify(marker) + ", 'hook imported');\n" +
@@ -92,27 +92,27 @@ function fixture(t) {
       initial.set(id, commit(directory));
       continue;
     }
-    const entries = id === 'react' ? reactEntries : [id === 'go-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
+    const entries = id === 'react' ? reactEntries : [id === 'rust-server' ? 'adapter' : id === 'rust' ? 'core' : 'demo'];
     const capabilities = entries.map(name => {
       const slug = id + '-' + name;
       const skill = '.agents/skills/' + slug + '/SKILL.md';
       const rustUrl = fixtureRegistry.find(repo => repo.id === 'rust').url + '/blob/main/.agents/skills/rust-core/SKILL.md';
-      const reference = id === 'go-server' ? '\n[Shared Rust Core](' + rustUrl + ')\n' : '';
+      const reference = id === 'rust-server' ? '\n[Shared Rust Core](' + rustUrl + ')\n' : '';
       write(directory, skill, '---\nname: ' + slug + '\ndescription: Use ' + slug + ' for this fixture.\n---\n# Skill\n' + reference);
       return { id: id + '.' + name, title: slug, phase: id === 'rust' ? 'prepare' : 'implement', skill,
-        ...(id === 'go-server' ? { projectEntry: true, memberSuffix: 'server', workspaceLayout: 'flat', keywords: ['SQLite'],
+        ...(id === 'rust-server' ? { projectEntry: true, memberSuffix: 'server', workspaceLayout: 'flat', keywords: ['SQLite'],
           requires: ['rust.core'],
           hooks: { initialize: 'workspace.mjs', check: 'workspace.mjs', detect: 'workspace.mjs', version: 'workspace.mjs' } } : {}) };
     });
     write(directory, 'pack.json', JSON.stringify({ schemaVersion: 1, id, title: id, repository: { url, branch }, capabilities }));
-    if (id === 'go-server') goHook(directory, 'initial');
+    if (id === 'rust-server') serverHook(directory, 'initial');
     initial.set(id, commit(directory));
   }
-  return { scratch, cache, marker, initial, harness, engineRun, env, git, commit, goHook, go: worktree({ id: 'go-server' }) };
+  return { scratch, cache, marker, initial, harness, engineRun, env, git, commit, serverHook, server: worktree({ id: 'rust-server' }) };
 }
 
 test('the private knowledge cache reuses verified pins, repairs damage and never updates the project cache', t => {
-  const { scratch, cache, initial, env, go, commit } = fixture(t);
+  const { scratch, cache, initial, env, server, commit } = fixture(t);
   const cwd = path.join(scratch, 'harness');
   const packs = path.join(scratch, 'knowledge-cache/packs');
   const prepare = (damage = false) => {
@@ -124,7 +124,7 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
       import { prepareKnowledgePacks, knowledgeViews, openPackCatalog, verifyKnowledgePacks } from './scripts/pack-sources.mjs';
       const cache = process.argv[1];
       const registry = readPackRegistry();
-      const { reused, refreshed, catalog } = await prepareKnowledgePacks(cache, registry, JSON.parse(process.argv[2]), { 'go-server': process.argv[4] });
+      const { reused, refreshed, catalog } = await prepareKnowledgePacks(cache, registry, JSON.parse(process.argv[2]), { 'rust-server': process.argv[4] });
       const pins = catalog.packSources.filter(s => s.id === 'nsh');
       const { scoped, restored } = knowledgeViews(cache, registry, pins);
       const views = [openPackCatalog(scoped, registry), openPackCatalog(restored, registry, pins)];
@@ -135,7 +135,7 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
       }
       console.log(JSON.stringify({ reused, refreshed, views: views.map(v => v.packSources) }));
     `;
-    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code, packs, JSON.stringify(pins), damage ? 'damage' : 'clean', go],
+    const result = spawnSync(process.execPath, ['--input-type=module', '-e', code, packs, JSON.stringify(pins), damage ? 'damage' : 'clean', server],
       { cwd, env, encoding: 'utf8' });
     assert.equal(result.status, 0, result.stderr);
     const { reused, refreshed, views } = JSON.parse(result.stdout);
@@ -150,25 +150,25 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
   const first = fs.statSync(skill);
   assert.deepEqual(prepare(), []);
   assert.equal(fs.statSync(skill).ino, first.ino);
-  write(go, 'README.md', 'a new snapshot');
-  initial.set('go-server', commit(go));
-  write(go, 'README.md', 'unstaged');
-  assert.deepEqual(prepare(), ['go-server']);
-  const copy = path.join(root, 'bifang-skills-for-go-server/README.md');
+  write(server, 'README.md', 'a new snapshot');
+  initial.set('rust-server', commit(server));
+  write(server, 'README.md', 'unstaged');
+  assert.deepEqual(prepare(), ['rust-server']);
+  const copy = path.join(root, 'bifang-skills-for-rust-server/README.md');
   assert.equal(fs.readFileSync(copy, 'utf8'), 'a new snapshot');
-  assert.equal(fs.readFileSync(path.join(go, 'README.md'), 'utf8'), 'unstaged');
+  assert.equal(fs.readFileSync(path.join(server, 'README.md'), 'utf8'), 'unstaged');
   if (process.platform !== 'win32') {
     const stat = fs.statSync(copy);
     fs.writeFileSync(copy, 'a bad snapshot');
     fs.utimesSync(copy, stat.atime, stat.mtime);
     assert.equal(fs.statSync(copy).size, stat.size);
-    assert.deepEqual(prepare(), ['go-server']);
+    assert.deepEqual(prepare(), ['rust-server']);
     assert.equal(fs.readFileSync(copy, 'utf8'), 'a new snapshot');
     fs.chmodSync(copy, 0o755);
-    assert.deepEqual(prepare(), ['go-server']);
+    assert.deepEqual(prepare(), ['rust-server']);
     assert.equal(fs.statSync(copy).mode & 0o111, 0);
     fs.writeFileSync(path.join(path.dirname(copy), 'extra.md'), 'unknown');
-    assert.deepEqual(prepare(), ['go-server']);
+    assert.deepEqual(prepare(), ['rust-server']);
   }
   assert.equal(fs.statSync(skill).mtimeMs, first.mtimeMs);
   assert.deepEqual(prepare(true), []);
@@ -181,7 +181,7 @@ test('the private knowledge cache reuses verified pins, repairs damage and never
 });
 
 test('registered Git sources sync atomically and projects keep using their adopted revisions', t => {
-  const { scratch, cache, marker, initial, harness, engineRun, env, commit, goHook, go } = fixture(t);
+  const { scratch, cache, marker, initial, harness, engineRun, env, commit, serverHook, server } = fixture(t);
   const root = path.join(scratch, 'sample_project');
   const request = path.join(scratch, 'request.json');
   write(scratch, 'request.json', JSON.stringify({
@@ -193,38 +193,38 @@ test('registered Git sources sync atomically and projects keep using their adopt
   assert.equal(harness('packs', 'sync').sources.length, fixtureRegistry.length);
   assert.ok(!fs.existsSync(marker), 'catalog validation must not run pack hooks');
   assert.ok(harness('packs', 'status').packs.every(pack => pack.status === 'current'));
-  const matches = harness('discover', '--query', 'sqlite', '--pack', 'go-server').matches;
-  assert.deepEqual(matches.map(item => item.id), ['go-server.adapter']);
+  const matches = harness('discover', '--query', 'sqlite', '--pack', 'rust-server').matches;
+  assert.deepEqual(matches.map(item => item.id), ['rust-server.adapter']);
 
-  const created = harness('create', '--root', root, '--request', request, '--select', 'go-server.adapter', '--apply');
+  const created = harness('create', '--root', root, '--request', request, '--select', 'rust-server.adapter', '--apply');
   assert.equal(created.verified[0].status, 'initial');
   assert.ok(fs.existsSync(marker));
   const selection = path.join(root, '.harness/bifang/capabilities.json');
   const selectionArgs = ['load', '--selection', selection];
-  const loadAdapter = steps => steps.find(step => step.id === 'go-server.adapter');
+  const loadAdapter = steps => steps.find(step => step.id === 'rust-server.adapter');
   const first = loadAdapter(harness(...selectionArgs).steps);
-  assert.equal(first.source.commit, initial.get('go-server'));
+  assert.equal(first.source.commit, initial.get('rust-server'));
   assert.equal(first.source.url.includes('/blob/' + first.source.commit + '/'), true);
   assert.equal(first.resources[0].url.includes('/blob/' + initial.get('rust') + '/'), true);
   assert.ok(fs.existsSync(first.resources[0].file));
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(go, 'pack.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(server, 'pack.json'), 'utf8'));
   manifest.capabilities[0].requires = ['rust.missing'];
-  write(go, 'pack.json', JSON.stringify(manifest));
-  const invalid = commit(go);
-  let current = harness('packs', 'status').packs.find(pack => pack.id === 'go-server');
+  write(server, 'pack.json', JSON.stringify(manifest));
+  const invalid = commit(server);
+  let current = harness('packs', 'status').packs.find(pack => pack.id === 'rust-server');
   assert.equal(current.status, 'update-available');
   assert.equal(current.latest, invalid);
   assert.match(engineRun(['packs', 'sync']).stderr, /rust\.missing/u);
-  assert.equal(loadAdapter(harness('load', '--select', 'go-server.adapter').steps).source.commit, first.source.commit);
+  assert.equal(loadAdapter(harness('load', '--select', 'rust-server.adapter').steps).source.commit, first.source.commit);
   assert.deepEqual(fs.readdirSync(path.join(cache, 'snapshots')).filter(name => name.startsWith('.incoming-')), []);
 
   manifest.capabilities[0].requires = ['rust.core'];
-  write(go, 'pack.json', JSON.stringify(manifest));
-  goHook(go, 'updated');
-  const latest = commit(go);
-  assert.equal(harness('packs', 'sync').sources.find(pack => pack.id === 'go-server').commit, latest);
-  current = harness('packs', 'status', '--root', root).packs.find(pack => pack.id === 'go-server');
+  write(server, 'pack.json', JSON.stringify(manifest));
+  serverHook(server, 'updated');
+  const latest = commit(server);
+  assert.equal(harness('packs', 'sync').sources.find(pack => pack.id === 'rust-server').commit, latest);
+  current = harness('packs', 'status', '--root', root).packs.find(pack => pack.id === 'rust-server');
   assert.equal(current.status, 'update-available');
   assert.equal(current.installed, first.source.commit);
   assert.equal(loadAdapter(harness(...selectionArgs).steps).source.commit, first.source.commit);
@@ -237,11 +237,11 @@ test('registered Git sources sync atomically and projects keep using their adopt
   assert.match(engineRun(['map', ...freshCache]).stderr, /packs sync/u);
   const offline = { env: { ...env, GIT_ALLOW_PROTOCOL: '' } };
   assert.equal(engineRun(['packs', 'status'], offline).status, 1);
-  assert.equal(engineRun(['load', '--select', 'go-server.adapter'], offline).status, 0);
+  assert.equal(engineRun(['load', '--select', 'rust-server.adapter'], offline).status, 0);
 
   const upgrade = harness('upgrade', '--root', root);
   assert.deepEqual(upgrade.packUpdates.map(({ id, before, after }) => [id, before, after]),
-    [['go-server', first.source.commit, latest]]);
+    [['rust-server', first.source.commit, latest]]);
   const applied = harness('upgrade', '--root', root, '--apply', upgrade.sha256);
   assert.equal(applied.status, 'applied');
   assert.equal(applied.verification.adapters[0].status, 'updated');
@@ -250,19 +250,35 @@ test('registered Git sources sync atomically and projects keep using their adopt
   assert.equal(fs.readFileSync(path.join(applied.root, 'product.txt'), 'utf8'), 'product');
 });
 
+test('old full snapshots omit retired packs without relaxing project pins or rewriting the cache', t => {
+  const { cache, harness } = fixture(t);
+  const { sources } = harness('packs', 'sync');
+  const removed = ['go-server', 'tauri'].map(id => ({ id, branch: 'main', commit: 'a'.repeat(40),
+    url: 'https://github.com/BFTools3666/bifang-skills-for-' + id }));
+  const previous = [...sources, ...removed];
+  const snapshot = list => path.join(cache, 'snapshots', digest(list));
+  fs.renameSync(snapshot(sources), snapshot(previous));
+  write(cache, 'current.json', JSON.stringify({ schemaVersion: 1, sources: previous }));
+  const map = harness('map', '--format', 'json');
+  assert.ok(map.capabilities.some(item => item.id === 'rust-server.adapter'));
+  assert.ok(removed.every(source => !map.packs.some(pack => pack.id === source.id)));
+  assert.throws(() => openPackCatalog(cache, fixtureRegistry, previous), /能力包版本与 Harness 登记不符/u);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(cache, 'current.json'))).sources, previous);
+});
+
 test('sync and validate a Windows cache with long checkout paths', { skip: process.platform !== 'win32' }, t => {
-  const { scratch, go, commit, engineRun } = fixture(t);
+  const { scratch, server, commit, engineRun } = fixture(t);
   const leaf = 'fixture-'.repeat(12) + '.txt';
   const relative = path.join('assets', leaf);
-  write(go, relative, 'long checkout fixture\n');
-  commit(go);
+  write(server, relative, 'long checkout fixture\n');
+  commit(server);
 
   const cache = path.join(scratch, 'deep-cache-'.repeat(6));
   const synced = engineRun(['packs', 'sync', '--cache-dir', cache]);
   assert.equal(synced.status, 0, synced.stderr);
   const snapshots = path.join(cache, 'snapshots');
   const [snapshot] = fs.readdirSync(snapshots);
-  const file = path.join(snapshots, snapshot, 'bifang-skills-for-go-server', relative);
+  const file = path.join(snapshots, snapshot, 'bifang-skills-for-rust-server', relative);
   assert.ok(file.length > 260);
   assert.equal(fs.readFileSync(file, 'utf8'), 'long checkout fixture\n');
 
@@ -272,7 +288,7 @@ test('sync and validate a Windows cache with long checkout paths', { skip: proce
 });
 
 test('scoped sync resolves prerequisites without contacting unrelated remotes or changing the full cache', t => {
-  const { scratch, cache, env, initial, harness, engineRun, git, commit, go } = fixture(t);
+  const { scratch, cache, env, initial, harness, engineRun, git, commit, server } = fixture(t);
   harness('packs', 'sync');
   const fullLock = path.join(cache, 'current.json');
   const full = fs.readFileSync(fullLock, 'utf8');
@@ -280,10 +296,10 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   const unrelatedFile = path.join(snapshot, 'bifang-skills-for-plasmo-extension', 'untracked.txt');
   const requiredFile = path.join(snapshot, 'bifang-skills-for-rust', 'untracked.txt');
   fs.writeFileSync(unrelatedFile, 'unrelated host');
-  assert.equal(engineRun(['load', '--select', 'go-server.adapter']).status, 0);
+  assert.equal(engineRun(['load', '--select', 'rust-server.adapter']).status, 0);
   assert.match(engineRun(['validate']).stderr, /缓存发生改动.*plasmo-extension/u);
   fs.writeFileSync(requiredFile, 'required dependency');
-  assert.match(engineRun(['load', '--select', 'go-server.adapter']).stderr, /缓存发生改动.*for-rust/u);
+  assert.match(engineRun(['load', '--select', 'rust-server.adapter']).stderr, /缓存发生改动.*for-rust/u);
   fs.unlinkSync(requiredFile);
   fs.unlinkSync(unrelatedFile);
   const unrelated = path.join(scratch, 'remotes', 'plasmo-extension');
@@ -298,10 +314,10 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   assert.equal(harness(...branchSync).status, 'no-remote');
 
   assert.match(engineRun(['packs', 'sync', '--pack', 'not-registered']).stderr, /未登记的能力包/u);
-  const scoped = harness('packs', 'sync', '--pack', 'go-server');
+  const scoped = harness('packs', 'sync', '--pack', 'rust-server');
   assert.equal(scoped.status, 'synced');
   assert.notEqual(scoped.cache, cache);
-  const scopedIds = ['git', 'go-server', 'qa', 'release', 'rust', 'version'];
+  const scopedIds = ['git', 'qa', 'release', 'rust', 'rust-server', 'version'];
   assert.deepEqual(scoped.sources.map(source => [source.id, source.commit]), scopedIds.map(id => [id, initial.get(id)]));
   assert.equal(fs.readFileSync(fullLock, 'utf8'), full);
   const useScope = ['--cache-dir', scoped.cache];
@@ -312,7 +328,7 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
   const currentRust = harness('packs', 'sync', '--pack', 'rust');
   const hostCatalog = openCurrentRustCatalog(scoped.cache, fixtureRegistry);
   assert.deepEqual(hostCatalog.packSources, currentRust.sources);
-  const load = ['load', '--select', 'go-server.adapter', ...useScope];
+  const load = ['load', '--select', 'rust-server.adapter', ...useScope];
   const loaded = engineRun(load, offline);
   assert.equal(loaded.status, 0, loaded.stderr);
   assert.ok(JSON.parse(loaded.stdout).steps.some(step => step.id === 'rust.core'));
@@ -323,11 +339,11 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
     projectId: 'scoped_project', nameZh: '定向项目', nameEn: 'Scoped Project', owner: 'Tester', targetPlatforms: ['server'],
     ...createLogoFixture(scratch),
   }));
-  assert.equal(harness('create', '--root', root, '--request', request, '--select', 'go-server.adapter',
+  assert.equal(harness('create', '--root', root, '--request', request, '--select', 'rust-server.adapter',
     '--apply', ...useScope).status, 'created');
   const inventory = JSON.parse(fs.readFileSync(path.join(root, '.harness/bifang/inventory.json'), 'utf8'));
   assert.deepEqual(inventory.packSources, scoped.sources);
-  const skill = fs.readFileSync(path.join(root, '.harness/bifang/skills/go-server-adapter/SKILL.md'), 'utf8');
+  const skill = fs.readFileSync(path.join(root, '.harness/bifang/skills/rust-server-adapter/SKILL.md'), 'utf8');
   assert.match(skill, /\[Shared Rust Core\]\(\.\.\/rust-core\/SKILL\.md\)/u);
   const verified = engineRun(['verify', '--root', root], offline);
   assert.equal(verified.status, 0, verified.stderr);
@@ -352,12 +368,12 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
     return plan.steps.find(step => step.id === 'qa.verify').source.commit;
   }
   assert.equal(testerCommit(), latestQa);
-  assert.equal(testerCommit('--root', root, '--focus', 'go-server.adapter'), initial.get('qa'));
+  assert.equal(testerCommit('--root', root, '--focus', 'rust-server.adapter'), initial.get('qa'));
 
-  const manifest = JSON.parse(fs.readFileSync(path.join(go, 'pack.json'), 'utf8'));
+  const manifest = JSON.parse(fs.readFileSync(path.join(server, 'pack.json'), 'utf8'));
   manifest.capabilities[0].requires = ['rust.missing'];
-  write(go, 'pack.json', JSON.stringify(manifest));
-  commit(go);
+  write(server, 'pack.json', JSON.stringify(manifest));
+  commit(server);
   assert.match(engineRun(['packs', 'sync', ...useScope]).stderr, /rust\.missing/u);
   assert.equal(engineRun(load, offline).stdout, loaded.stdout);
   assert.equal(fs.readFileSync(fullLock, 'utf8'), full);
@@ -366,7 +382,7 @@ test('scoped sync resolves prerequisites without contacting unrelated remotes or
 
 test('a pre-extraction inventory requires upgrade to adopt all four governance pins', t => {
   const { scratch, env, harness, engineRun } = fixture(t);
-  const scoped = harness('packs', 'sync', '--pack', 'go-server');
+  const scoped = harness('packs', 'sync', '--pack', 'rust-server');
   const useScope = ['--cache-dir', scoped.cache];
   const root = path.join(scratch, 'legacy_project');
   const request = path.join(scratch, 'request.json');
@@ -374,7 +390,7 @@ test('a pre-extraction inventory requires upgrade to adopt all four governance p
     projectId: 'legacy_project', nameZh: '旧工程层', nameEn: 'Legacy Layer', owner: 'Tester', targetPlatforms: ['server'],
     ...createLogoFixture(scratch),
   }));
-  harness('create', '--root', root, '--request', request, '--select', 'go-server.adapter', '--apply', ...useScope);
+  harness('create', '--root', root, '--request', request, '--select', 'rust-server.adapter', '--apply', ...useScope);
 
   const layer = path.join(root, '.harness/bifang');
   const inventoryFile = path.join(layer, 'inventory.json');
@@ -405,7 +421,7 @@ test('a pre-extraction inventory requires upgrade to adopt all four governance p
   assert.equal(JSON.parse(fs.readFileSync(inventoryFile)).sha256, legacySha);
 
   const synced = harness('packs', 'sync', '--root', root, ...legacyCache);
-  assert.deepEqual(synced.sources.map(source => source.id), ['git', 'go-server', 'qa', 'release', 'rust', 'version']);
+  assert.deepEqual(synced.sources.map(source => source.id), ['git', 'qa', 'release', 'rust', 'rust-server', 'version']);
   const syncArgs = ['--cache-dir', synced.cache];
   const upgrade = harness('upgrade', '--root', root, ...syncArgs);
   assert.equal(JSON.parse(fs.readFileSync(inventoryFile)).sha256, legacySha);

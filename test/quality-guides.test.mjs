@@ -23,10 +23,10 @@ test('design symptoms select the relevant guides without business page or GUI as
     ['首屏太空、背景图抢内容', [4]], ['弹框关闭后焦点丢失', [5]],
     ['切换页面后旧数据又回来了', [5]], ['D010 T011', []],
   ]) assert.deepEqual(ui(web, symptom), expected.map(i => gui[i]), symptom);
-  for (const id of ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'react-web.adapter', 'tauri.adapter', 'plasmo-extension.adapter']) {
+  for (const id of ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'react-web.adapter', 'plasmo-extension.adapter']) {
     assert.deepEqual(ui(planSelection(catalog, [id]), topics), gui, id);
   }
-  for (const id of ['ui.identity', 'nsh.tui', 'go-server.adapter', 'rust-server.adapter',
+  for (const id of ['ui.identity', 'nsh.tui', 'rust-server.adapter',
     'cli.adapter', 'mcp.adapter', 'web-portal.adapter']) {
     assert.deepEqual(ui(planSelection(catalog, [id]), topics + ' 首屏 窄屏 弹框关闭后焦点丢失'), [], id);
   }
@@ -43,13 +43,12 @@ test('implementation knowledge follows the selected stack and leaves the selecti
     ['nsh.mobile', '大量数据导致内存上涨', ['host-performance', 'bounded-processing']],
     ['nsh.mobile', '原生模块事件订阅', ['tsx-and-nshm']],
     ['nsh.desktop', 'TSX 请求编排', ['tsx-and-nshm']],
-    ['tauri.adapter', 'T01', ['window-tasks', 'async-consistency', 'async-cancellation']],
+    ['nsh.desktop', 'T01', ['async-consistency', 'async-cancellation']],
     ['plasmo-extension.adapter', 'T01', ['popup-lifecycle', 'async-consistency']],
     ['cli.adapter', '写入文件时程序退出', ['file-recovery']],
     ['mcp.adapter', 'Emoji 被截断、图片文字缺字', ['text-rendering']],
     ['nsh.desktop', '升级框架后补丁失败', ['framework-patches']],
-    ...['rust-server.adapter', 'go-server.adapter'].map(id =>
-      [id, '数据库偶发参数类型错误，写入文件时程序退出，大量数据', ['bind-types', 'query-efficiency', 'file-recovery']]),
+    ['rust-server.adapter', '数据库偶发参数类型错误，写入文件时程序退出，大量数据', ['bind-types', 'query-efficiency', 'file-recovery']],
   ]) {
     const plan = planSelection(catalog, [id]);
     const found = loadTaskGuides(catalog, plan, task);
@@ -75,7 +74,7 @@ test('focused tasks exclude sibling skills in the very same pack but retain test
 test('topic search covers the local catalog and the offline registry', t => {
   const cache = temporaryDirectory(t);
   for (const [query, id] of [['T01', 'react.foundation'], ['T02', 'rust.best-practices'],
-    ['T03', 'rust.file-operations'], ['T04', 'go-server.persistence'], ['T05', 'rust.best-practices'],
+    ['T03', 'rust.file-operations'], ['T04', 'rust-server.persistence'], ['T05', 'rust.best-practices'],
     ['T06', 'nsh.package'], ['NSHM TSX 开发', 'nsh.adapter'], ['交互验收', 'qa.verify'], ...gui.map((_, i) => ['D0' + (i + 1), 'ui.foundation'])]) {
     const pack = catalog.capabilities.get(id).pack;
     assert.ok(discoverSkills(catalog, { query }).some(item => item.id === id), id);
@@ -176,9 +175,9 @@ test('technical questions resolve from the offline registry to the installed gui
 });
 
 test('generated skill entries resolve indexed references locally across adapters', () => {
-  const entries = ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'react-web.adapter', 'tauri.adapter',
-    'plasmo-extension.adapter', 'go-server.adapter', 'rust-server.adapter', 'web-portal.adapter',
-    'rust.file-operations', 'go-server.file-operations', 'cli.adapter', 'mcp.adapter'];
+  const entries = ['nsh.desktop', 'nsh.mobile', 'nsh.web', 'react-web.adapter',
+    'plasmo-extension.adapter', 'rust-server.adapter', 'web-portal.adapter',
+    'rust.file-operations', 'cli.adapter', 'mcp.adapter'];
   for (const id of entries) {
     const plan = planSelection(catalog, [id]);
     const { files } = buildLayer(plan, catalog, path.dirname(path.dirname(engineFile)));

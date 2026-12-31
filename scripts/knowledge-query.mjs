@@ -45,6 +45,9 @@ export function prepareSearch(entries) {
 function searchEntries(entries, query) {
   const words = discoveryWords(query);
   const terms = [...new Set(words)];
+  // 短英文名称按单词匹配，避免把 Cargo、Logo 或 logging 中的一段当成独立技术名。
+  const shortNames = new Map(terms.filter(term => /^[a-z]{2,3}$/u.test(term))
+    .map(term => [term, new RegExp('(?<![a-z])' + term + '(?![a-z])', 'u')]));
   const phrase = words.join(' ');
   const padded = ' ' + phrase + ' ';
   const coverage = new Map();
@@ -66,6 +69,10 @@ function searchEntries(entries, query) {
         exact = true;
         if (!coverage.has(item.pack)) coverage.set(item.pack, new Set());
         coverage.get(item.pack).add(term);
+      } else if (shortNames.has(term)) {
+        const word = shortNames.get(term);
+        if (word.test(text)) score++;
+        else if (!word.test(description)) complete = false;
       } else if (term.includes('\0') ? [...names].some(name => name.includes(term)) : text.includes(term)) score++;
       else if (!description.includes(term)) complete = false;
     }

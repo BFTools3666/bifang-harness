@@ -6,8 +6,8 @@ import { cargoTables } from './workspace-cargo.mjs';
 export const frameworkDirectory = 'framework';
 // Tool state and generated output; generated manifests may contain machine-specific dependency paths.
 const ignored = new Set(['.git', '.harness', '.nsh', '.plasmo', 'node_modules', 'vendor', 'target', 'dist', 'build', 'coverage']);
-const manifests = new Map([['package.json', 'node'], ['Cargo.toml', 'rust'], ['go.mod', 'go']]);
-const configNames = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-(?:workspace|lock)\.yaml|yarn\.lock|bun\.lock|Cargo\.(?:toml|lock)|go\.(?:mod|work)|(?:ts|js)config(?:\.[\w-]+)?\.json)$/u;
+const manifests = new Map([['package.json', 'node'], ['Cargo.toml', 'rust']]);
+const configNames = /^(?:package(?:-lock)?\.json|npm-shrinkwrap\.json|pnpm-(?:workspace|lock)\.yaml|yarn\.lock|bun\.lock|Cargo\.(?:toml|lock)|(?:ts|js)config(?:\.[\w-]+)?\.json)$/u;
 const localProtocol = /^(?:file|link|portal|(?:path|git)\+file):/iu;
 const onDisk = /^(?:\.{1,2}(?:[/\\]|$)|[/\\]|~(?:[/\\]|$)|[a-z]:)/iu;
 
@@ -97,22 +97,6 @@ function declarationReferences(name, source, out) {
       } else if (header === 'package') {
         const pointer = entries.find(entry => entry.path.length === 1 && entry.key === 'workspace')?.value;
         if (typeof pointer === 'string') out(pointer, 'package.workspace', { workspaceMember: true });
-      }
-    }
-  } else if (name === 'go.mod' || name === 'go.work') {
-    let use = false;
-    for (const line of source.split(/\r?\n/u).map(value => value.trim())) {
-      if (/^use\s*\(/u.test(line)) use = true;
-      else if (line.startsWith(')')) use = false;
-      else if (line && !line.startsWith('//')) {
-        const spec = /=>\s*("(?:\\.|[^"\\])*"|`[^`]*`|\S+)/u.exec(line)?.[1];
-        const location = spec && quoted(spec);
-        if (location && (onDisk.test(location) || localProtocol.test(location))) out(location, 'replace');
-        const useLine = use ? line : /^use\s+(.+)$/u.exec(line)?.[1];
-        if (useLine) {
-          const token = /^("(?:\\.|[^"\\])*"|`[^`]*`|\S+)/u.exec(useLine)?.[1];
-          if (token) out(quoted(token), 'use', { workspaceMember: true });
-        }
       }
     }
   } else {
@@ -215,7 +199,6 @@ function libraryIdentity(directory, workspace, versionEdits) {
       const { name, version } = JSON.parse(source);
       return [{ kind, name, version }];
     }
-    if (kind === 'go') return [{ kind, name: /^module\s+([^\r\n]+)/mu.exec(source)?.[1]?.trim() }];
     const pkg = cargoPackage.exec(source)?.[1] ?? '';
     const inherits = /^[ \t]*version(?:[ \t]*\.[ \t]*workspace[ \t]*=[ \t]*true|[ \t]*=[ \t]*\{[ \t]*workspace[ \t]*=[ \t]*true[ \t]*\})[ \t]*(?:#[^\r\n]*)?$/mu.test(pkg);
     return [{ kind, name: /^name\s*=\s*["']([^"']+)/mu.exec(pkg)?.[1],
@@ -352,7 +335,7 @@ export function inspectFramework(project, workspace, {
       if (selected.has(libraryPath)) continue;
       const identity = snapshot ? librarySnapshot(library, { pathDependency: true, workspace, versionEdits }) : { manifests: libraryIdentity(library, workspace) };
       if (!identity.manifests.length) {
-        fail('framework 库须声明 package.json、Cargo.toml 或 go.mod');
+        fail('framework 库须声明 package.json 或 Cargo.toml');
         continue;
       }
       selected.set(libraryPath, { path: libraryPath, ...identity });

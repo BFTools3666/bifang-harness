@@ -9,19 +9,17 @@
 | 项目 | 仓库 |
 | --- | --- |
 | Harness | [bifang-harness](https://github.com/BFTools3666/bifang-harness) |
-| Go Server | [bifang-skills-for-go-server](https://github.com/BFTools3666/bifang-skills-for-go-server) |
 | Rust Server | [bifang-skills-for-rust-server](https://github.com/BFTools3666/bifang-skills-for-rust-server) |
 | NSH | [bifang-skills-for-nsh](https://github.com/BFTools3666/bifang-skills-for-nsh) |
 | Plasmo Extension | [bifang-skills-for-plasmo-extension](https://github.com/BFTools3666/bifang-skills-for-plasmo-extension) |
 | React Web | [bifang-skills-for-react-web](https://github.com/BFTools3666/bifang-skills-for-react-web) |
 | 门户网站 | [bifang-skills-for-web-portal](https://github.com/BFTools3666/bifang-skills-for-web-portal) |
-| Tauri | [bifang-skills-for-tauri](https://github.com/BFTools3666/bifang-skills-for-tauri) |
 | Rust CLI | [bifang-skills-for-cli](https://github.com/BFTools3666/bifang-skills-for-cli) |
 | Rust stdio MCP | [bifang-skills-for-mcp](https://github.com/BFTools3666/bifang-skills-for-mcp) |
 | 共用 Rust | [bifang-skills-for-rust](https://github.com/BFTools3666/bifang-skills-for-rust) |
 | 共用 React | [bifang-skills-for-react](https://github.com/BFTools3666/bifang-skills-for-react) |
 
-Tauri 需要 Rust 与 React 两个共用包。NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。Mixed 项目优先用端内 TypeScript 实现当前宿主合同支持的客户端业务逻辑。Rust Server、Rust CLI 与 Rust stdio MCP 也复用共用 Rust 包。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
+NSH 的 Cargo 和 Core 使用 Rust 共用包，界面使用 NSH 自有 TSX。Mixed 项目优先用端内 TypeScript 实现当前宿主合同支持的客户端业务逻辑。Rust Server、Rust CLI 与 Rust stdio MCP 也复用共用 Rust 包。React Web 与 Plasmo Extension 需要 React 共用包。选择适配器后，Harness 自动加载所需标准，并在创建或升级时把适用的 Skill 装入下游工程层。
 
 ```sh
 node scripts/harness.mjs packs sync --pack cli --pack mcp
@@ -110,8 +108,8 @@ node scripts/harness.mjs test --root /path/to/workspace --project portal
 ## 共用 UI
 - 共用 UI 包括主题与控件规范、数据网格，以及关于页与赞助页可复用的双语文案和本地品牌素材。适配器按需加载 `ui.foundation` 和 `ui.brand-support`。
 - 设计人员用 `load --role designer --select ui.visual-design` 制定或复核 Web、桌面和移动 GUI 的视觉与交互，按项目规范选用 Taste Skill 的方法。Web 设计可结合随角色分发的 ECC `frontend-design-direction` 制定设计方向并核对渲染证据。 [ECC Skill 与版本来源](.agents/skills/bifang-role-designer/references/frontend-design-direction/README.md)
-- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。Tauri 与 NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](.agents/skills/bifang-ui-identity/SKILL.md)
-- Mantine 列表页模板、列表状态纯函数和契约测试统一由共用 React 包的 `react.list-page` 提供；React Web 和 Tauri 分别通过 `react-web.list-view` 和 `tauri.list-view` 加载它，并补充各端的路由、数据接线与设计约束。交付时由 Harness 调用所选端的原生打包命令。
+- Logo、应用身份及多格式图标统一从 `ui.identity` 进入。Harness 留存所选母版及摘要并派发生成的图标，各端负责配置引用、资源落点和显示验证。NSH 的支持页资料默认直接使用内置 `bifang` 预设（无需询问）；如需覆盖，可通过顶层 `brandSupportRoot` 指定已确认的资料目录。[Logo 与图标生成](.agents/skills/bifang-ui-identity/SKILL.md)
+- Mantine 列表页模板、列表状态纯函数和契约测试统一由共用 React 包的 `react.list-page` 提供；React Web 通过 `react-web.list-view` 加载它，并补充路由、数据接线与设计约束。交付时由 Harness 调用所选端的原生打包命令。
 
 ## 查看、选择和加载
 
@@ -121,7 +119,7 @@ node scripts/harness.mjs test --root /path/to/workspace --project portal
 node scripts/harness.mjs map
 node scripts/harness.mjs discover --query "浏览器存储" --pack react
 node scripts/harness.mjs plan --select react-web.adapter
-node scripts/harness.mjs load --select tauri.single-instance --select tauri.deep-link
+node scripts/harness.mjs load --select nsh.desktop --select nsh.single-instance
 ```
 
 `discover` 按能力 ID、Skill 名称、标题、描述和包登记的检索词搜索。支持中英文连写，如 `TSX开发`。用空格或顿号组合多个主题，如 `TSX NSHM 升级逻辑`。同一包内的多个能力可按精确关键词共同命中，完整命中优先。可用 `--pack` 和 `--phase` 筛选。未同步远端缓存前，`discover` 仍会检索内置能力与 `catalog.json` 中的外部包摘要，并返回对应的 `syncCommand`。执行该同步命令后，把返回的 `cache` 路径通过 `--cache-dir` 传给后续的 `plan` 或 `load`，并用结果中的能力 `id` 作为 `--select` 的值。计划会展开前置能力和固定随附项。
@@ -170,17 +168,17 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 新 Workspace 是一个 Monorepo，由根目录的 Git 仓库管理。`workspace.json` 登记每个子项目的 ID、目录、名称、用途、技术栈和开发入口。根 `package.json` 提供统一启动脚本，`framework/` 放业务库和业务测试。各成员有自己的子目录、依赖和版本，能力选择以成员状态目录中的 `bifang/capabilities.json` 为准。
 
-创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_tauri`、`_extension`、`_cli`、`_mcp` 或 `_portal`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `example-app`。
+创建表单的 `projectId` 是 `snake_case` 基础标识。Harness 为各端在标识后加 `_nsh`、`_server`、`_web`、`_extension`、`_cli`、`_mcp` 或 `_portal`，用作成员 ID 和目录名。各端的目录直接位于 Workspace 根下。Workspace 目录可根据英文名使用小写连字符形式，例如 `example-app`。
 
 用户说「创建项目」时从 `form create --workspace-members` 开始，新建包含所选成员的 Workspace。用户指定已有下游 Workspace，或继续之前已为同一请求创建 Workspace 的流程时，用 `form add --workspace-members` 并复用已确认的信息。仅在用户明确要求创建空 Workspace 时使用 `form workspace`。名称尚未确认就先问「您要创建的项目名称叫什么？」。保留用户提供的展示名，沿用已有英文名，只有中文名时由助手译成英文。再单独收集用户指定的保存位置。每轮只问一个适用且尚未确认的问题。
 
 三种创建表单的 `root` 都传给命令行的 `--root`。新建 Workspace 时，填写已有项目之外的最终目录。如果用户只给了上级目录，把建议的目录名接在该目录下。追加子项目时，填写用户指定的已有下游 Workspace 根目录。在最终汇总中展示 Workspace 和各端的实际目录。路径及解析后的实际路径各级目录均不得含中文。用户提供的目录含中文时，请其另选位置。路径支持 `~`，相对路径以运行命令时的工作目录为基准。
 
-创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示表单中的所有选项和用途，用户可以选择一项或多项。默认选项包括 Tauri 桌面应用、NSH 全端应用、React Web、Plasmo 浏览器扩展、Go 后端服务、Rust 后端服务、Rust CLI、Rust stdio MCP 与门户网站。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
+创建项目时，根据英文名拟定基础标识，沿用用户已提供的有效标识。位置确认后，继续询问尚未确认的负责人。收齐身份、位置和负责人后，用 `--phase capabilities` 一次展示表单中的所有选项和用途，用户可以选择一项或多项。默认选项包括 NSH 全端应用、React Web、Plasmo 浏览器扩展、Rust 后端服务、Rust CLI、Rust stdio MCP 与门户网站。表单为每项提供能力包和能力 ID，互斥约束按成员检查。
 
 本地联调时，运行 `node scripts/harness.mjs form create --workspace-members --phase capabilities --packs-dir ..`，追加成员时将 `create` 换成 `add`。表单只展示该目录中实际存在的项目适配器，包括尚未登记的本地适配器。将所需的依赖包也放在同一目录，跳过 `packs sync`，后续加载、填写表单和创建时沿用相同的 `--packs-dir`。
 
-选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，展示各端可用的起步能力并补齐适用配置。用途和需求只记录用户主动提供的内容，省略用途时用各端的开发能力名称登记。NSH 可选择桌面、移动端、Web 或终端界面中的一个或多个目标。Tauri 和 NSH 可在同一 Workspace 分别创建，并各自选择暂不接入后端、接入已有服务或接入同批新建的 Go Server 或 Rust Server。已有服务填写可访问的 HTTP(S) 开发地址。React Web 默认生成空白页面，可选身份认证接入指导和列表与表格能力，支付暂无创建预设。
+选择完成后分别加载各成员的 Skill，再用 `--workspace-members` 读取所选端的详细表单，展示各端可用的起步能力并补齐适用配置。用途和需求只记录用户主动提供的内容，省略用途时用各端的开发能力名称登记。NSH 可选择桌面、移动端、Web 或终端界面中的一个或多个目标。NSH 可以暂不接入后端、接入已有服务或接入同批新建的 Rust Server。已有服务填写可访问的 HTTP(S) 开发地址。React Web 默认生成空白页面，可选身份认证接入指导和列表与表格能力，支付暂无创建预设。
 
 门户网站适合企业官网、营销型网站、产品网站、博客站和营销单页。选择 `web-portal.adapter` 后，按 [门户表单](https://github.com/BFTools3666/bifang-skills-for-web-portal/blob/main/.agents/skills/website-initialize/references/creation-form.json) 设置 `adapterPlatforms` 中的 `"web-portal": ["web"]`，在 `adapterOptions` 中记录已确认的选项，例如 `"web-portal": {"siteType":"corporate","method":"hugo"}`。纯静态用 `plain-static`，未定的建站方式可省略。建站工具使用主 Harness 的 Node.js 环境和标准库。同选 React Web 会分别生成 `_portal` 和 `_web` 两个成员。
 
@@ -194,26 +192,26 @@ node scripts/harness.mjs upgrade --root /path/to/workspace --project portal
 
 确认后，首次运行时先执行 `node scripts/harness.mjs packs sync --pack git`，记下返回的 `cache` 路径。沿用预览参数，增加 `--cache-dir "<返回的 cache 路径>" --apply`。看到 `status: created` 后，在目标目录的 `workspace.json` 检查 `projects` 为空数组。命令行省略展示名时，默认取目录名。空 Workspace 会初始化空的根 Git 仓库，首个提交在追加实际成员并执行 `finalize` 后建立。
 
-### 创建一个服务
+### 创建 Rust Server
 
 ```sh
 node scripts/harness.mjs form add --workspace-members
 node scripts/harness.mjs form add --workspace-members --phase capabilities
-node scripts/harness.mjs packs sync --pack go-server
+node scripts/harness.mjs packs sync --pack rust-server
 ```
 
-把上一步的 `cache` 路径赋给 `pack_cache`，加载所选 Skill 和详细表单。收齐详细设置后进入 Logo 阶段（Tauri 与 NSH 的品牌资料默认直接使用内置毕方预设，无需询问）。
+把上一步的 `cache` 路径赋给 `pack_cache`，加载所选 Skill 和详细表单。收齐详细设置后进入 Logo 阶段。
 
 ```sh
-node scripts/harness.mjs load --select go-server.adapter --cache-dir "$pack_cache"
-node scripts/harness.mjs form add --workspace-members --phase details --select go-server.adapter --cache-dir "$pack_cache"
-node scripts/harness.mjs form add --workspace-members --phase logo --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs load --select rust-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --workspace-members --phase details --select rust-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --workspace-members --phase logo --select rust-server.adapter --cache-dir "$pack_cache"
 ```
 
 生成并展示三张候选，用户选定后读取汇总表单。
 
 ```sh
-node scripts/harness.mjs form add --workspace-members --phase review --select go-server.adapter --cache-dir "$pack_cache"
+node scripts/harness.mjs form add --workspace-members --phase review --select rust-server.adapter --cache-dir "$pack_cache"
 ```
 
 按汇总表单生成创建请求。例如，用户选了第二张时，将以下内容保存到项目目标目录之外的 `/path/to/billing_api.json`。平台和适配参数沿用已确认的详细表单答案。
@@ -224,15 +222,13 @@ node scripts/harness.mjs form add --workspace-members --phase review --select go
   "nameZh": "账单服务",
   "nameEn": "Billing API",
   "owner": "Sample Team",
-  "adapterPlatforms": { "go-server": ["server"] },
+  "adapterPlatforms": { "rust-server": ["server"] },
   "adapterOptions": {
-    "go-server": {
+    "rust-server": {
       "serverDatabase": "sqlite",
       "serverCache": "memory",
-      "serverPush": "none",
-      "serverMq": "none",
-      "serverLog": "console",
-      "serverStorage": "none"
+      "serverProtocols": [],
+      "serverStorage": "local"
     }
   },
   "logoCandidates": {
@@ -244,27 +240,25 @@ node scripts/harness.mjs form add --workspace-members --phase review --select go
 }
 ```
 
-运行 `add --workspace-members` 核对请求。以「创建项目」为标题向用户展示完整信息和实际创建路径，包括 `quick_start_billing_server/`。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。执行后核对成员目录、Go 入口和 `workspace.json` 的成员登记。
+运行 `add --workspace-members` 核对请求。以「创建项目」为标题向用户展示完整信息和实际创建路径，包括 `quick_start_billing_server/`。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其余参数并加 `--apply`。执行后核对成员目录、`server/Cargo.toml`、`server/src/main.rs` 和 `workspace.json` 的成员登记。
 
 ```sh
 node scripts/harness.mjs add --workspace-members --root /path/to/quick-start --request /path/to/billing_api.json \
-  --select go-server.adapter --cache-dir "$pack_cache"
+  --select rust-server.adapter --cache-dir "$pack_cache"
 ```
 
-### 创建 Rust Server
-
-在开发能力表单中选择 Rust 后端服务，沿用上一节的命令顺序，将能力包换成 `rust-server`、能力 ID 换成 `rust-server.adapter`。Go Server 与 Rust Server 共用 `_server` 成员后缀，同一批创建时选择其中一个。Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
+Workspace 统一接线使用 `workspace.json` 中 `backend.member` 指定的服务成员。
 
 数据库、推送、缓存、存储和高级选项的填写顺序、默认值、启动与检查方式由能力包维护。 [Rust Server 创建与配置](https://github.com/BFTools3666/bifang-skills-for-rust-server#创建服务) · [共用 Rust 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/references/technology-standards.md)
 
 ### 同时创建 NSH、Web 和后端
 
-从基础表单确认名称、位置和负责人。接着在开发能力表单中一次选中 NSH 全端应用、React Web 和 Go 后端服务。用同一组能力选择读取详情，展示三张 Logo 候选，由用户选定三端共用的一张母版，再汇总为一份创建请求。
+从基础表单确认名称、位置和负责人。接着在开发能力表单中一次选中 NSH 全端应用、React Web 和 Rust 后端服务。用同一组能力选择读取详情，展示三张 Logo 候选，由用户选定三端共用的一张母版，再汇总为一份创建请求。
 
 ```sh
 node scripts/harness.mjs form create --workspace-members
 node scripts/harness.mjs form create --workspace-members --phase capabilities
-node scripts/harness.mjs packs sync --pack nsh --pack react-web --pack go-server
+node scripts/harness.mjs packs sync --pack nsh --pack react-web --pack rust-server
 ```
 
 将返回的 `cache` 路径赋给 `pack_cache`。按成员分别加载 Skill，使用完整选择读取详细表单。选定 NSH 目标后，将相应能力补进后续调用。例如，下面的创建命令选择了 NSH 桌面目标。
@@ -272,22 +266,22 @@ node scripts/harness.mjs packs sync --pack nsh --pack react-web --pack go-server
 ```sh
 node scripts/harness.mjs load --cache-dir "$pack_cache" --select nsh.adapter
 node scripts/harness.mjs load --cache-dir "$pack_cache" --select react-web.adapter
-node scripts/harness.mjs load --cache-dir "$pack_cache" --select go-server.adapter
+node scripts/harness.mjs load --cache-dir "$pack_cache" --select rust-server.adapter
 node scripts/harness.mjs form create --workspace-members --phase details --cache-dir "$pack_cache" \
-  --select nsh.adapter --select react-web.adapter --select go-server.adapter
+  --select nsh.adapter --select react-web.adapter --select rust-server.adapter
 ```
 
-`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `example_app`，所选适配器由 `--select` 决定，无需在请求中重复填写。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"go-server":["server"]}`。在 `adapterOptions` 中按包 ID 分别记录各端设置，例如 `{"nsh":{"serverMode":"none"},"react-web":{"serverMode":"create"}}`。这组设置让 NSH 先离线起步，Web 连接同批创建的 Go 服务。
+`--phase logo` 和 `--phase review` 沿用确认后的能力和缓存。最终请求的 `projectId` 填写 `example_app`，所选适配器由 `--select` 决定，无需在请求中重复填写。用 `adapterPlatforms` 按包 ID 记录各端已确认的平台，例如 `{"nsh":["macos"],"react-web":["web"],"rust-server":["server"]}`。在 `adapterOptions` 中按包 ID 分别记录各端设置，例如 `{"nsh":{"serverMode":"none"},"react-web":{"serverMode":"create"}}`。这组设置让 NSH 先离线起步，Web 连接同批创建的 Rust 服务。
 
 将创建请求存到目标目录之外，用以下命令核对请求和实际目录。用户确认后，用返回的 Workspace 绝对路径作为 `--root`，沿用其他参数并加 `--apply`。
 
 ```sh
 node scripts/harness.mjs create --workspace-members --root /path/to/example-app \
   --request /path/to/example_app.json --cache-dir "$pack_cache" \
-  --select nsh.adapter --select nsh.desktop --select react-web.adapter --select go-server.adapter
+  --select nsh.adapter --select nsh.desktop --select react-web.adapter --select rust-server.adapter
 ```
 
-创建后，NSH、Go 和 React Web 各自作为根级成员登记。Go 的 `go.mod` 和 React Web 的 `package.json` 位于各自的成员目录根。升级与打包从所选成员进入。
+创建后，NSH、Rust Server 和 React Web 各自作为根级成员登记。Rust 服务的清单位于 `example_app_server/server/Cargo.toml`，Web 的清单位于 `example_app_web/package.json`。升级与打包从所选成员进入。
 
 ```text
 example-app/
@@ -303,7 +297,7 @@ example-app/
 
 ### 统一 Cargo 工作区
 
-Workspace 初始化时在根目录生成唯一的 `Cargo.toml` 工作区，根 `.gitignore` 忽略 `/target/` 与 `/Cargo.lock`。追加 Tauri、NSH 等 Rust 子项目时，Harness 把适配器生成的项目工作区并入根清单，成员目录不再保留自己的 `[workspace]`：
+Workspace 初始化时在根目录生成唯一的 `Cargo.toml` 工作区，根 `.gitignore` 忽略 `/target/` 与 `/Cargo.lock`。追加 NSH、Rust Server 等 Rust 子项目时，Harness 把适配器生成的项目工作区并入根清单，成员目录不再保留自己的 `[workspace]`：
 
 - 成员 crate 与 `framework/` 下的 Rust 库登记到根 `members`。
 - 第三方 crate、`framework/` 库和成员之间的 crate 都在根 `[workspace.dependencies]` 只登记一次，`edition` 与 `rust-version` 统一在根 `[workspace.package]`。
@@ -344,12 +338,12 @@ node scripts/harness.mjs test --root /path/to/quick-start \
 ```sh
 pnpm run projects
 pnpm run dev quick_start_billing_server
-pnpm run debug quick_start_nsh_desktop
-pnpm run dev quick_start_tauri_desktop
+pnpm run debug quick_start_nsh
+pnpm run dev quick_start_web
 pnpm run test quick_start_billing_server
 ```
 
-单个子项目有多个开发入口时，通过 `pnpm run projects` 查看入口 ID，再传入 `pnpm run dev <项目 ID> <入口 ID>`。`debug` 沿用该端开发命令并提供 Rust 和 Go 的调试栈输出。各子项目按自身清单准备依赖。并行启动使用各项目的开发端口，例如在支持 POSIX 环境变量赋值的终端运行 `APP_SERVER_PORT=8081 pnpm run dev quick_start_go_server_infra`。
+单个子项目有多个开发入口时，通过 `pnpm run projects` 查看入口 ID，再传入 `pnpm run dev <项目 ID> <入口 ID>`。`debug` 沿用该端开发命令并提供 Rust 调试栈输出。各子项目按自身清单准备依赖。并行启动使用各项目的开发端口，例如在支持 POSIX 环境变量赋值的终端运行 `BIFANG_LISTEN_ADDR=127.0.0.1:8081 pnpm run dev quick_start_billing_server server`。
 
 ### framework 业务库
 
@@ -361,9 +355,8 @@ pnpm run test quick_start_billing_server
 | --- | --- |
 | `package.json` | `"@product/quick-start-node-rules": "file:../framework/quick-start-node-rules"` |
 | `Cargo.toml` | Workspace 根 `[workspace.dependencies]` 登记 `quick-start-rust-rules = { path = "framework/quick-start-rust-rules" }`，成员写 `quick-start-rust-rules.workspace = true` |
-| `go.mod` | `require example.test/quick-start-go-rules v0.0.0` 与 `replace example.test/quick-start-go-rules => ../framework/quick-start-go-rules` |
 
-Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将 Core 实现和对应单元测试放入根 `framework/`，NSH 与 Tauri 成员内的 Core 通过根工作区登记的依赖重新导出这些接口。
+Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将 Core 实现和对应单元测试放入根 `framework/`，NSH 成员内的 Core 通过根工作区登记的依赖重新导出这些接口。
 
 ## 下游生命周期
 
@@ -419,7 +412,7 @@ Rust 库移到根 `framework/` 后仍可属于原产品的 Cargo workspace。例
 
 ### 按需安装与升级
 
-对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Go/Gin、Rust Server、Tauri、NSH、Rust CLI 与 Rust stdio MCP，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原 Git 仓库、项目源码和本地改动移入同名子目录，Agent 规则迁入 Workspace 根文件。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](#workspace-创建与追加)，Harness 源码维护走本仓 [入口](AGENTS.md)。
+对既有项目改造或下游升级，先指定实际项目根。Harness 只读扫描项目清单、锁文件、工作区和宿主配置，列出技术栈、成员目录、开发与阶段入口及其依据。当前识别 React/Vite、Plasmo、Rust Server、NSH、Rust CLI 与 Rust stdio MCP，以及 React 和 Rust 共用能力。独立项目的原路径成为 Workspace 入口，原 Git 仓库、项目源码和本地改动移入同名子目录，Agent 规则迁入 Workspace 根文件。已位于 Workspace 内的项目在原成员目录登记或升级。新建项目走 [Workspace 创建与追加](#workspace-创建与追加)，Harness 源码维护走本仓 [入口](AGENTS.md)。
 
 接入、升级和自更新会检查所选成员源码目录中的 `AGENTS.md` 及大小写变体，并把变更列入 Plan。应用时保留现有 Workspace 规则，将相同的成员规则合写一份并记录全部适用路径，将不同的规则按来源保留。按原文件所在目录理解规则内的相对路径，随库迁移的文件按 Plan 中的实际新位置读取。根文件保存并核对后才移除原文件，应用失败会回退本轮规则变更。扫描范围避开依赖、构建产物、缓存和嵌套独立 Git 仓库。独立项目接入或升级成为成员时，原规则也按此方式归入新 Workspace。
 
@@ -440,15 +433,13 @@ node scripts/harness.mjs upgrade --root /path/to/web_portal --select react-web.l
 | Cargo `interfaces` 包含 `cli`，且对应的 `<projectId>_cli` 二进制成员通过检查 | `upgrade --adopt` 自动选择 `cli.adapter` |
 | Cargo `interfaces` 包含 `mcp`，且使用 `rmcp` 的 `<projectId>_mcp` 成员通过检查 | `upgrade --adopt` 自动选择 `mcp.adapter` |
 | 既有 Cargo 项目有唯一的 Clap 二进制或通过源码和依赖识别出唯一的 `rmcp` stdio 二进制 | 接入 Plan 分别建议 `cli.adapter` 或 `mcp.adapter`，保留实际包名、二进制名和清单路径 |
-| Cargo `interfaces` 包含 `gui`，框架为 Tauri 或未声明 | `tauri.adapter`，加已启用的桌面选项 |
 | Cargo `interfaces` 为顶层 `nsh` | 按 `nsh-targets` 选 `nsh.desktop`、`nsh.mobile`、`nsh.web`、`nsh.tui` |
 | 桌面 profile 中的 `single_instance`、`deep_link` | 选择对应宿主的 `.single-instance`、`.deep-link` |
 | Vite React Web 成员 | `react-web.adapter` |
 | Plasmo Extension 成员 | `plasmo-extension.adapter` |
-| Go/Gin 服务成员 | `go-server.adapter` |
 | Axum/Tokio 成员在项目根或 `server/` 的 Cargo 包中声明 `[package.metadata.bifang-harness]` 下的 `adapter = "rust-server"`，且唯一二进制通过检查 | `upgrade --adopt` 自动选择 `rust-server.adapter` |
 
-Tauri 的固定基线随适配器展开。NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 工作区级元数据在独立项目中使用项目根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`，在 Monorepo Workspace 中使用 Workspace 根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness.projects.<目录>]`。成员需要新版能力包时先 `packs sync` 再预览 `upgrade`。
+NSH 的多窗口随 desktop 使用，自启、通知和全局快捷键默认关闭。Harness 写入的 Cargo 工作区级元数据在独立项目中使用项目根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness]`，在 Monorepo Workspace 中使用 Workspace 根 `Cargo.toml` 的 `[workspace.metadata.bifang-harness.projects.<目录>]`。成员需要新版能力包时先 `packs sync` 再预览 `upgrade`。
 
 `--adopt` 自动建议符合接线条件的适配器。仅识别出技术栈时，Plan 可以建议安装通用工作流和适用 Skill，并列出待补条件。发现多个同类成员或互斥宿主时，用实际成员目录或显式宿主选择确认范围。`--select` 可重复使用，也可用 `--selection <能力.json>` 提供确定的选择。下游升级把新增能力与已有选择合并。基础接入后可用 `verify` 核对清单，具备适配器条件后用 `upgrade --select` 提交启用 Plan。
 
@@ -490,18 +481,18 @@ Markdown 与默认 JSON 使用同一个 Plan 摘要。摘要绑定迁移路径�
 
 `from` 和 `edits[].path` 相对于原项目根，`name` 是目标库目录名。文件写入使用完整内容，`null` 表示删除该文件。用 `afterMove: true` 在库移出后向原目录写入薄接口文件。按实际依赖清单填写并同步锁文件。Plan 绑定修改前后的内容摘要和待回归用例。应用后从 `verification` 查看工程接线和引用的共享库。从 Workspace 根运行已登记的开发和测试入口。产品单元测试、运行验收和 E2E 由 [阶段与门禁](#阶段与门禁) 执行。
 
-### React Web、Plasmo Extension 与 Go Server
+### React Web、Plasmo Extension 与 Rust Server
 
-可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`go-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。前端使用 Node.js 24 LTS（`^24.22.3 || >=26.0.0`）与 TypeScript 6.0.3，各自持有 `package.json` 和锁文件。服务使用 Go 1.27 或更新版本。
+可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`rust-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。前端使用 Node.js 24 LTS（`^24.22.3 || >=26.0.0`）与 TypeScript 6.0.3，各自持有 `package.json` 和锁文件。服务使用 Rust Server 能力包声明的工具链。
 
-例如，向已有 Workspace 追加 Web 和 Go 时，用 `packs sync --pack react-web --pack go-server` 同步对应能力包，把返回的 `cache` 路径赋给 `pack_cache`。读取详情后按 Logo 阶段生成并展示三张候选，取得选择后再提交创建请求。
+例如，向已有 Workspace 追加 Web 和 Rust Server 时，用 `packs sync --pack react-web --pack rust-server` 同步对应能力包，把返回的 `cache` 路径赋给 `pack_cache`。读取详情后按 Logo 阶段生成并展示三张候选，取得选择后再提交创建请求。
 
 ```sh
 node scripts/harness.mjs form add --workspace-members --phase details --cache-dir "$pack_cache" \
-  --select react-web.adapter --select go-server.adapter
+  --select react-web.adapter --select rust-server.adapter
 node scripts/harness.mjs add --workspace-members --root /path/to/product_workspace \
   --request /path/to/sample_app.json --cache-dir "$pack_cache" \
-  --select react-web.adapter --select go-server.adapter
+  --select react-web.adapter --select rust-server.adapter
 ```
 
 Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `adapterPlatforms` 的 `plasmo-extension` 数组中填写 `chrome-mv3`、`firefox-mv2` 或两者（双目标）。核对请求和实际路径后，沿用 `add` 参数并加 `--apply` 创建。
@@ -515,11 +506,11 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
   "purpose": "提供由本地服务支持的 Web 应用",
   "adapterPlatforms": {
     "react-web": ["web"],
-    "go-server": ["server"]
+    "rust-server": ["server"]
   },
   "adapterOptions": {
     "react-web": { "serverMode": "create" },
-    "go-server": { "serverDatabase": "sqlite" }
+    "rust-server": { "serverDatabase": "sqlite" }
   },
   "logoCandidates": {
     "candidate-1": "/path/to/sample-app-logos/candidate-1.png",
@@ -530,13 +521,11 @@ Harness 依据请求中的基础项目 ID 生成各成员目录。扩展在 `ada
 }
 ```
 
-前端服务模式为 `none`、`existing` 或 `create`。同一 Workspace 接入同一服务端时，无论 `dev`、`test`、`beta`、`release`，服务地址在 NSH、Tauri、Web、Extension 等各端只需配置一次，记录在 `workspace.json` 的 `backend.baseUrls`。同批其他端、后续新增端以及发布和打包流程默认沿用已有地址。同选或 Workspace 已有后端成员（`workspaceRole: "backend"`）且接入该后端时，开发地址默认沿用已有配置或 `http://127.0.0.1:8080`，仍可显式覆盖。独立前端默认纯本地。可在创建请求中通过顶层 `serviceUrls` 或 `testBaseUrl`、`betaBaseUrl`、`releaseBaseUrl` 预设阶段地址。后续需要新增或更换时，在工作分支用 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 同步到所有接入端，提交后经 PR 合入。发布检查发现需变更地址时，按修复 PR 流程处理。首次接入已有服务的创建请求须提供 `devBaseUrl`。Harness 统一校验地址，HTTP(S) 地址须省略凭据、查询参数或片段，`beta` 和 `release` 的远端须为 HTTPS。 [能力地图](CAPABILITIES.md)
+前端服务模式为 `none`、`existing` 或 `create`。同一 Workspace 接入同一服务端时，无论 `dev`、`test`、`beta`、`release`，服务地址在 NSH、Web、Extension 等各端只需配置一次，记录在 `workspace.json` 的 `backend.baseUrls`。同批其他端、后续新增端以及发布和打包流程默认沿用已有地址。同选或 Workspace 已有后端成员（`workspaceRole: "backend"`）且接入该后端时，开发地址默认沿用已有配置或 `http://127.0.0.1:8080`，仍可显式覆盖。独立前端默认纯本地。可在创建请求中通过顶层 `serviceUrls` 或 `testBaseUrl`、`betaBaseUrl`、`releaseBaseUrl` 预设阶段地址。后续需要新增或更换时，在工作分支用 `node scripts/harness.mjs backend --root <Workspace> --stage <阶段> --url <地址> --apply` 同步到所有接入端，提交后经 PR 合入。发布检查发现需变更地址时，按修复 PR 流程处理。首次接入已有服务的创建请求须提供 `devBaseUrl`。Harness 统一校验地址，HTTP(S) 地址须省略凭据、查询参数或片段，`beta` 和 `release` 的远端须为 HTTPS。 [能力地图](CAPABILITIES.md)
 
-React Web 选择「接入同一 Workspace 的后端」时，Harness 将实际后端适配器传给 Web。Go Server 使用 Go HTTP 适配，Rust Server 使用通用 HTTP 客户端。两者均自动生成 Vite 开发代理，以 Web 成员 `.env.dev` 中的 `VITE_API_BASE_URL` 为转发目标。浏览器访问开发站点的同源 API，发布站点读取所选阶段的 API 地址。产品页面继续按实际接口合同实现。
+React Web 选择「接入同一 Workspace 的后端」时，Web 使用通用 HTTP 客户端连接 Rust Server，并自动生成 Vite 开发代理，以 Web 成员 `.env.dev` 中的 `VITE_API_BASE_URL` 为转发目标。浏览器访问开发站点的同源 API，发布站点读取所选阶段的 API 地址。产品页面继续按实际接口合同实现。
 
-Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Go 使用对应发布阶段合并配置的 `app.version`。同级成员各自维护版本和发布记录。本节涉及的交付能力为 `react-web.build`、`plasmo-extension.package` 和 `go-server.package`。
-
-Go 能力包通过新建成员的 `node scripts/harness-release.mjs` 读取配置和版本。Harness `build` 调用该脚本或已有成员的原打包入口构建 ZIP，并归档本轮结果。
+Harness 的 `version`、`release` 和 `ship` 都按所选成员读取版本。Web 和扩展使用成员 `package.json.version`，Rust Server 使用服务 crate 的 `package.version`。同级成员各自维护版本和发布记录。本节涉及的交付能力为 `react-web.build`、`plasmo-extension.package` 和 `rust-server.package`。
 
 ### 阶段与门禁
 
@@ -551,7 +540,7 @@ Go 能力包通过新建成员的 `node scripts/harness-release.mjs` 读取配�
 
 Harness 用 `BIFANG_STAGE` 把阶段传给开发、测试、发布和打包进程。先将要发布的工作通过 PR 合入远端 `main` 或 `master`。`release --apply` 从干净的工作区同步本地主分支，检查同一远端提交。检查通过后打标签，更新用户指定的本地及远端渠道分支，并复核分支和标签。产品版本、配置和工程记录随日常工作合入主分支。
 
-Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置（含 `$CARGO_HOME/config.toml`、`target-dir`、`build-dir`、`rustc-wrapper`、`profile`、`RUSTFLAGS` 等），并在脚本指定的 `manifestPath` 与 `buildDirectory` 下核对解析出的共享输出路径，不猜测或硬编码默认目录。直接调用 Cargo 的阶段命令、NSH 和 Tauri 的受管构建都适用。通过其他封装命令编译 Rust 时，须在阶段或开发入口登记 `"cargo": { "manifestPath": "path/to/Cargo.toml", "buildDirectory": "path/to/cargo-cwd" }`，路径相对于项目根。即使在临时源码目录或隔离环境中构建，子进程也须先完整继承宿主的 Cargo、Rustup 与 `sccache` 配置。严禁任何辅助脚本、项目 `.cargo/config(.toml)`、环境变量或命令行 `--target-dir` 私自修改 Rust 构建目录；缺少宿主全局共享目录或构建配置冲突时，门禁会在编译前立即停止。
+Rust 构建门禁在 Cargo 编译前严格读取宿主全局 Cargo、Rustup 与 `sccache` 配置（含 `$CARGO_HOME/config.toml`、`target-dir`、`build-dir`、`rustc-wrapper`、`profile`、`RUSTFLAGS` 等），并在脚本指定的 `manifestPath` 与 `buildDirectory` 下核对解析出的共享输出路径，不猜测或硬编码默认目录。直接调用 Cargo 的阶段命令和 NSH 受管构建都适用。通过其他封装命令编译 Rust 时，须在阶段或开发入口登记 `"cargo": { "manifestPath": "path/to/Cargo.toml", "buildDirectory": "path/to/cargo-cwd" }`，路径相对于项目根。即使在临时源码目录或隔离环境中构建，子进程也须先完整继承宿主的 Cargo、Rustup 与 `sccache` 配置。严禁任何辅助脚本、项目 `.cargo/config(.toml)`、环境变量或命令行 `--target-dir` 私自修改 Rust 构建目录；缺少宿主全局共享目录或构建配置冲突时，门禁会在编译前立即停止。
 
 开发人员在下游开始工作时，按用户请求创建分支。日期取本地日历日，分支中的日期为 `YYYYMMDD`。
 
@@ -597,7 +586,7 @@ GitHub 使用已登录的 `gh` 创建 PR，HTTPS Gitea 使用 Git 已保存的 H
 
 渠道分支通常按快进更新。若渠道包含远端主分支尚未合入的代码改动，先通过保留提交历史的 PR 处理，再重新预览发布。
 
-阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`go-json`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，QA 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
+阶段配置位于成员状态目录的 `stages.json`。其中 `test.unit` 登记 `capability`、相对子项目根的 `cwd`、`command`、`args` 和 `reporter`。内置报告格式包括 `cargo`、`vitest-json` 和 `tap`。Vitest 命令应启用 JSON reporter。Node 的 TAP 命令应显式列出测试文件，QA 会扣除仅按文件计为通过的空用例。已有子项目可通过 Harness 命令使用已识别适配器的默认测试入口，也可登记自己的阶段配置。
 
 在 `test.e2e`、`beta.e2e` 与 `release.e2e` 分别登记所需命令，每条填写 `cwd`、`command` 和 `args`。选择 E2E 后必须有对应命令。源码发布只执行源码 E2E，`BIFANG_ARTIFACTS` 为 JSON 空数组。依赖制品的检查通过独立的 `build --e2e` 执行。源码检查通过后才更新渠道和标签。若检查发现需修改源码，从最新远端主分支建立 `fixed` 分支（同时对齐本地主分支），修复、复测并提交，再直接运行 `push` 拉取主分支、推送、创建 PR 并尝试自动合并，随后切回主分支并清理业务分支。PR 已自动合并时可直接重新运行发布；未自动合并时本次发布结束，用户合并后重新运行发布。网络、凭据或环境问题按其实际原因处理。
 
@@ -653,9 +642,7 @@ node scripts/harness.mjs build --root /path/to/workspace --project portal \
 | --- | --- |
 | `react-web.build` | `web` 的完整 Vite 静态站点目录 |
 | `plasmo-extension.package` | `chrome-mv3`、`firefox-mv2` 对应的扩展 ZIP |
-| `go-server.package` | `darwin`、`linux`、`windows` 分别搭配 `amd64` 或 `arm64` 的服务 ZIP |
 | `rust-server.package` | 当前宿主对应的 `macos`、`linux` 或 `windows` 搭配 `arm64` 或 `x64`，交付服务 ZIP 并启动归档副本验证健康探针 |
-| `tauri.package` | `macos` 的 DMG、`windows` 的 NSIS 安装器、`linux` 的本地试装 deb 与 AppImage |
 | `nsh.package` | `macos`、`windows`、`linux`、`android`、`ios-simulator`、`ios`、`web`。具体原生包或静态目录由选定目标、SDK 和签名配置决定 |
 | `cli.package` | `cli-macos`、`cli-windows`、`cli-linux` 对应原生 CLI 可执行文件 |
 | `mcp.package` | `mcp-macos`、`mcp-windows`、`mcp-linux` 对应原生 stdio MCP 可执行文件 |
@@ -676,14 +663,14 @@ node scripts/harness.mjs build --root /path/to/workspace --project portal \
   --commit "$source_sha" --stage release --local react-web.build --target web
 ```
 
-Workspace 有多项构建时，用 `--request /path/to/build.json` 批量提供成员、能力及目标。每个不同的 `(project, capability, target)` 组合填写一项，因此同一成员的不同目标可分别列入。所有目标沿用命令指定的同一提交、阶段和 `--e2e` 选择。此处示例使用本机 Apple Silicon 对应的 Go 目标，其他宿主按打包表单选择。
+Workspace 有多项构建时，用 `--request /path/to/build.json` 批量提供成员、能力及目标。每个不同的 `(project, capability, target)` 组合填写一项，因此同一成员的不同目标可分别列入。所有目标沿用命令指定的同一提交、阶段和 `--e2e` 选择。此处示例使用本机 Apple Silicon 对应的 Rust Server 目标，其他宿主按打包表单选择。
 
 ```json
 {
   "schemaVersion": 1,
   "projects": [
     { "project": "portal", "capability": "react-web.build", "target": "web" },
-    { "project": "api", "capability": "go-server.package", "target": "darwin/arm64" }
+    { "project": "api", "capability": "rust-server.package", "target": "macos/arm64" }
   ]
 }
 ```
@@ -695,15 +682,15 @@ node scripts/harness.mjs build --root /path/to/workspace \
 
 在相同命令加 `--apply <sha256>` 执行预览。依赖依据提交中的锁文件准备，单元测试通过后打包。选择 `--e2e` 时，在归档副本上执行成员登记的制品 E2E。用 `projects[].manifest` 读取每项构建的清单。已完成构建的制品会保留，后续目标失败时错误会列出已完成的清单。源码的发布渠道和标签由 `release` 管理。
 
-React Web 能力核对归档站点实际使用的阶段 API 配置。Go 能力校验归档中的目标平台二进制和生产 `config.yaml`，并在 `verification.artifacts.startup` 记录实际运行命令。NSH 能力在编译前校验 `workspace.json` 等根级输入，自定义二次暂存入口应调用受管的复制和核对脚本。
+React Web 能力核对归档站点实际使用的阶段 API 配置。Rust Server 会启动归档副本并检查健康探针。NSH 能力在编译前校验 `workspace.json` 等根级输入，自定义二次暂存入口应调用受管的复制和核对脚本。
 
 ### 构建本机服务开发制品
 
-用户要求当前工作树的本机开发制品时，先确认成员，再从该成员表单的 `localBuilds` 读取已启用的 `go-server.local-build` 或 `rust-server.local-build` 能力。用 `--local` 预览和构建当前源码，无需发布记录或产品版本。归档目录中阶段为 `dev`、版本位置为 `working-tree`，开发制品清单省略 `tag` 和 `releaseHead`。该命令跳过发布门禁。
+用户要求当前工作树的本机开发制品时，先确认成员，再从该成员表单的 `localBuilds` 读取已启用的 `rust-server.local-build` 能力。用 `--local` 预览和构建当前源码，无需发布记录或产品版本。归档目录中阶段为 `dev`、版本位置为 `working-tree`，开发制品清单省略 `tag` 和 `releaseHead`。该命令跳过发布门禁。
 
 ```sh
-node scripts/harness.mjs build --local go-server.local-build --root /path/to/workspace --project api
-node scripts/harness.mjs build --local go-server.local-build --root /path/to/workspace --project api --apply '上一步返回的 sha256'
+node scripts/harness.mjs build --local rust-server.local-build --root /path/to/workspace --project api
+node scripts/harness.mjs build --local rust-server.local-build --root /path/to/workspace --project api --apply '上一步返回的 sha256'
 
 node scripts/harness.mjs build --local rust-server.local-build --root /path/to/workspace --project billing_api_server
 node scripts/harness.mjs build --local rust-server.local-build --root /path/to/workspace --project billing_api_server --apply '上一步返回的 sha256'
@@ -756,7 +743,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 | `requiresSelection` | 需要显式选择的前置能力，排在本能力之前 |
 | `conflicts` | 组合在同一次计划中会被拒绝的能力 ID。目标包已安装时校验其 ID |
 
-适配器声明 `projectEntry: true`，并必须同时声明 `memberSuffix`（成员目录后缀）、`workspaceLayout`（`flat` 或 `nested`）、`hooks.initialize`、`hooks.check`、`hooks.detect`；可选 `workspaceRole: "backend"`（后端成员）、`memberProjectId: true`（初始化时以成员 ID 作为项目 ID）、`supersedes`（接入扫描时本宿主命中后不再检测的适配器，例如桌面宿主覆盖其内置的 Web 前端）和相对 Skill 的 `creationForm`，提供该框架的平台选项、专属字段和适用条件；互斥能力须在两端 `pack.json` 中对称声明 `conflicts`（`validate` 会自动校验）。包级可选 `scanProbes` 声明已选成员接入扫描需要的线索（`node`、`rust`、`go`、`tauri`、`nsh`、`axum`、`plasmo`），所用能力包都未声明时读取全部线索；`developmentEnv` 用 `env` 和 `debug` 声明开发入口的环境变量，Harness 登记入口时写入 `workspace.json` 的 `env` 与 `debugEnv`，`debug` 的值可由宿主环境覆盖。能力可用 `addWhenDetected` 声明接入扫描发现哪些技术时自动纳入该能力，仅在成员已使用其能力包或首次自动接入时生效。可按 Cargo 二进制接入的适配器用 `cargoBinary` 声明 Cargo 依赖名、所需 `features`、源码特征 `source`（配合 `sourceRequiredWith` 时仅在存在这些依赖时检查）和 `priority`，打包能力用 `cargoBinaryOf` 指向同包适配器以复用其映射。成员后缀、布局、角色与互斥只以 `pack.json` 为准，Harness 的 `catalog.json` 仅登记同步前展示用的 `order`、`adapter`、`label` 和 `description`。Harness 在 `form create` 或 `form add` 的详情中按成员合成共用字段，按包 ID 把答案放入 `adapterOptions`。包可用 `sharedFields` 声明下列能力。
+适配器声明 `projectEntry: true`，并必须同时声明 `memberSuffix`（成员目录后缀）、`workspaceLayout`（`flat` 或 `nested`）、`hooks.initialize`、`hooks.check`、`hooks.detect`；可选 `workspaceRole: "backend"`（后端成员）、`memberProjectId: true`（初始化时以成员 ID 作为项目 ID）、`supersedes`（接入扫描时本宿主命中后不再检测的适配器，例如桌面宿主覆盖其内置的 Web 前端）和相对 Skill 的 `creationForm`，提供该框架的平台选项、专属字段和适用条件；互斥能力须在两端 `pack.json` 中对称声明 `conflicts`（`validate` 会自动校验）。包级可选 `scanProbes` 声明已选成员接入扫描需要的线索（`node`、`rust`、`nsh`、`axum`、`plasmo`），所用能力包都未声明时读取全部线索；`developmentEnv` 用 `env` 和 `debug` 声明开发入口的环境变量，Harness 登记入口时写入 `workspace.json` 的 `env` 与 `debugEnv`，`debug` 的值可由宿主环境覆盖。能力可用 `addWhenDetected` 声明接入扫描发现哪些技术时自动纳入该能力，仅在成员已使用其能力包或首次自动接入时生效。可按 Cargo 二进制接入的适配器用 `cargoBinary` 声明 Cargo 依赖名、所需 `features`、源码特征 `source`（配合 `sourceRequiredWith` 时仅在存在这些依赖时检查）和 `priority`，打包能力用 `cargoBinaryOf` 指向同包适配器以复用其映射。成员后缀、布局、角色与互斥只以 `pack.json` 为准，Harness 的 `catalog.json` 仅登记同步前展示用的 `order`、`adapter`、`label` 和 `description`。Harness 在 `form create` 或 `form add` 的详情中按成员合成共用字段，按包 ID 把答案放入 `adapterOptions`。包可用 `sharedFields` 声明下列能力。
 
 | 声明 | Harness 合成的字段 |
 | --- | --- |
@@ -766,7 +753,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 包内 `fields` 只保留端侧字段并显式声明 `required`，共用字段只由 Harness 生成。初始化模块可导出只读的 `validateOptions({ options, backend, plan, identity, skillResource })`，在创建预览阶段校验端侧参数、身份与平台约束；`options` 只含端侧参数，声明 `backend` 的端另收到 Harness 规范化后的 `backend: { serverMode, baseUrls }`，端内不再解析或校验服务地址。后端适配器的 `initialize` 收到 `backendClients`。
 
-`check` 核对实际接线，必须返回 `workspace`（技术栈与开发入口）和 `unit`（单元测试入口），由 Harness 登记启动与测试入口；可选返回 `rustCore`（宿主依赖的核心 crate 目录，迁入 `framework/` 后改用共享库）、`packageManager`（需要由该包管理器管理的项目，例如 `pnpm`）和 `ready: { version, package }`（版本读取或打包入口尚未就绪时为 `false`）。`hooks.detect` 收到扫描证据（`technologies`、`configPaths`、`cargoFacts`、`manifest`、`dependencies`、`goMod`、`files`），不适用时返回 `null`。
+`check` 核对实际接线，必须返回 `workspace`（技术栈与开发入口）和 `unit`（单元测试入口），由 Harness 登记启动与测试入口；可选返回 `rustCore`（宿主依赖的核心 crate 目录，迁入 `framework/` 后改用共享库）、`packageManager`（需要由该包管理器管理的项目，例如 `pnpm`）和 `ready: { version, package }`（版本读取或打包入口尚未就绪时为 `false`）。`hooks.detect` 收到扫描证据（`technologies`、`configPaths`、`cargoFacts`、`manifest`、`dependencies`、`files`），不适用时返回 `null`。
 
 `hooks.inspectBackend({ root, plan })` 返回成员已配置的原始地址 `{ connected, baseUrls, sources }`（`sources` 为成员内相对路径），`hooks.renderBackend({ root, plan, baseUrls })` 按完整地址表返回需写入的 `[{ path, content }]`。`backend --apply` 由 Harness 统一校验地址、比对内容并原子写入，端负责自己的文件布局（例如 `.env.*`、`backend.config.json`、CSP 或网络权限）。
 
@@ -782,13 +769,13 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 初始化等 Hook 可通过 `skillResource(id, path)` 从同一计划取得前置能力的文件 URL。`omitFromDownstream` 可标记创建专用资源，组装下游工程层时跳过，用 `downstreamSkill` 指定终端项目的本地入口。
 
-适配器可以在 `check` 返回 `workspace`，提供 `technologies` 和 `development`。开发入口声明 `id`、相对子项目根的 `cwd`、可执行文件名 `command` 和参数数组 `args`。Harness 的 Workspace 启动器使用这些入口。已登记的 NSH、Tauri、Go、React Web 和 Plasmo 适配器也可从其生成的开发脚本解析入口。
+适配器可以在 `check` 返回 `workspace`，提供 `technologies` 和 `development`。开发入口声明 `id`、相对子项目根的 `cwd`、可执行文件名 `command` 和参数数组 `args`。Harness 的 Workspace 启动器使用这些入口。已登记的 NSH、Rust Server、React Web 和 Plasmo 适配器也可从其生成的开发脚本解析入口。
 
 打包数据放在 Skill 的 `references/`，与打包指南一起安装到下游。Harness 校验 `schemaVersion: 1`、`title`、`targetPrompt`、`targets` 和 `confirmations`。每个目标提供唯一的 `value`、`label`、`workflow` 和 `guidance`。可交付制品的目标使用 `workflow: "ship"`。表单也可显示 `workflow: "project"` 的项目验收项，例如 NSH 的 TUI 交互验证。可用目标的 `requires` 声明计划中必须启用的能力，Harness 用于打包表单筛选和构建验证。`hooks.ship` 的模块可选导出 `packageTargets({ root })`，只读项目配置并返回该项目已启用的目标值数组，供受管项目的打包表单筛选。执行者按 `confirmations` 核对项目配置。创建和发布请求采用各自 Harness 表单给出的字段。
 
 开发联调可用 `--packs-dir` 指向（`packs sync` 除外，它只从远端同步）包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档：发现任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir`）时直接阻断并报错；发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库（Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析）。
 
-`map --packs-dir ..` 展示全部本地能力。发布 Markdown 地图时用 `--published` 只收录内置包和已登记的能力包。`validate --check-map` 按发布版比对 `CAPABILITIES.md`，仍检查未登记的本地包。登记有变化时生成地图后复核。
+`map --packs-dir ..` 展示可加载的本地能力。已撤下的能力包即使仍有同级检出或旧缓存也不会加载。发布 Markdown 地图时用 `--published` 只收录内置包和已登记的能力包。`validate --check-map` 按发布版比对 `CAPABILITIES.md`，仍检查未登记的本地包。登记有变化时生成地图后复核。
 
 ```sh
 node scripts/harness.mjs map --packs-dir .. --published --format markdown > CAPABILITIES.md

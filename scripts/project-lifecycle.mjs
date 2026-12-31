@@ -364,7 +364,7 @@ function summarizeCandidates(scan, core, changes) {
   const planned = new Set([...changes.libraries.map(library => library.from), core?.from]);
   const candidates = scan.projects.filter(project => project.directory !== '.' &&
     !planned.has(project.directory) && !project.candidates.length && !project.scripts.some(script => /^dev(?:$|:)/u.test(script.name)))
-    .filter(project => project.evidence.some(file => /(?:Cargo\.toml|package\.json|go\.mod)$/u.test(file)));
+    .filter(project => project.evidence.some(file => /(?:Cargo\.toml|package\.json)$/u.test(file)));
   return candidates.map(project => ({
     directory: project.directory,
     suggested: 'framework/' + path.basename(project.directory),

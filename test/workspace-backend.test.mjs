@@ -34,16 +34,16 @@ function fixture(t) {
   return { scratch, root, run, harness, writeRequest };
 }
 
-test('workspace backend URLs configured once for dev/test/beta/release are inherited by newly added NSH, Tauri, Web and Extension members', t => {
+test('workspace backend URLs configured once for dev/test/beta/release are inherited by newly added NSH, Web and Extension members', t => {
   const { root, run, harness, writeRequest } = fixture(t);
 
-  // 1. Create Workspace with Go Server + React Web (dev defaults to http://127.0.0.1:8080).
+  // 1. Create Workspace with Rust Server + React Web (dev defaults to http://127.0.0.1:8080).
   const initialRequest = writeRequest({
-    adapterPlatforms: { 'go-server': ['server'], 'react-web': ['web'] },
+    adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] },
     adapterOptions: { 'react-web': { serverMode: 'create' } },
   });
   const created = harness('create', '--workspace-members', '--root', root, '--request', initialRequest,
-    '--select', 'go-server.adapter', '--select', 'react-web.adapter', '--apply');
+    '--select', 'rust-server.adapter', '--select', 'react-web.adapter', '--apply');
   assert.equal(created.status, 'created');
 
   const manifest = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
@@ -79,7 +79,7 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
 
   // 4. Form add inspects existing workspace backend and does not require re-entering URLs.
   const addForm = harness('form', 'add', '--workspace-members', '--root', root, '--phase', 'details',
-    '--select', 'nsh.desktop', '--select', 'tauri.adapter', '--select', 'plasmo-extension.adapter');
+    '--select', 'nsh.desktop', '--select', 'plasmo-extension.adapter');
   assert.deepEqual(addForm.workspaceBackend.member, 'suite_server');
   assert.deepEqual(addForm.workspaceBackend.baseUrls, {
     dev: 'http://127.0.0.1:8080',
@@ -87,7 +87,7 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
     beta: 'https://beta.api.example.test/v1',
     release: 'https://api.example.test/v1',
   });
-  for (const pack of ['nsh', 'tauri', 'plasmo-extension']) {
+  for (const pack of ['nsh', 'plasmo-extension']) {
     const fields = addForm.forms.find(form => form.pack === pack).fields;
     const mode = fields.find(field => field.id === 'serverMode');
     assert.ok(mode.options.some(option => option.value === 'create' && option.label.includes('suite_server')));
@@ -97,13 +97,13 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
     assert.equal(devField.requiredWhen, undefined);
   }
 
-  // 5. Add NSH, Tauri, and Plasmo Extension without passing any URLs at all.
+  // 5. Add NSH and Plasmo Extension without passing any URLs at all.
   const addRequest = writeRequest({
-    adapterPlatforms: { nsh: ['macos'], tauri: ['macos'], 'plasmo-extension': ['chrome-mv3'] },
-    adapterOptions: { nsh: { serverMode: 'create' }, tauri: { serverMode: 'create' } },
+    adapterPlatforms: { nsh: ['macos'], 'plasmo-extension': ['chrome-mv3'] },
+    adapterOptions: { nsh: { serverMode: 'create' } },
   });
   const added = harness('add', '--workspace-members', '--root', root, '--request', addRequest,
-    '--select', 'nsh.desktop', '--select', 'tauri.adapter', '--select', 'plasmo-extension.adapter', '--apply');
+    '--select', 'nsh.desktop', '--select', 'plasmo-extension.adapter', '--apply');
   assert.equal(added.status, 'added');
 
   const expectedUrls = {
@@ -118,15 +118,6 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   const nshConf = JSON.parse(fs.readFileSync(path.join(root, 'suite_nsh/suite_nsh/nsh.json'), 'utf8'));
   assert.equal(nshConf.capabilities.network.http.length, 4);
 
-  // Verify Tauri inherited all 4 stage URLs & CSP.
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/backend.config.json'), 'utf8')), expectedUrls);
-  const tauriConf = JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/src-tauri/tauri.conf.json'), 'utf8'));
-  assert.match(tauriConf.app.security.csp, /https:\/\/beta\.api\.example\.test/u);
-  assert.match(tauriConf.app.security.csp, /https:\/\/api\.example\.test/u);
-  assert.doesNotMatch(tauriConf.app.security.csp, /127\.0\.0\.1:8080/u);
-  assert.match(tauriConf.app.security.devCsp, /http:\/\/127\.0\.0\.1:8080/u);
-  assert.match(tauriConf.app.security.devCsp, /http:\/\/127\.0\.0\.1:18080/u);
-
   // Verify Extension inherited all 4 stage URLs automatically (preferWorkspaceBackend).
   assert.match(fs.readFileSync(path.join(root, 'suite_extension/.env.dev'), 'utf8'), /^PLASMO_PUBLIC_API_BASE_URL=http:\/\/127\.0\.0\.1:8080$/mu);
   assert.match(fs.readFileSync(path.join(root, 'suite_extension/.env.test'), 'utf8'), /^PLASMO_PUBLIC_API_BASE_URL=http:\/\/127\.0\.0\.1:18080$/mu);
@@ -134,7 +125,7 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   assert.match(fs.readFileSync(path.join(root, 'suite_extension/.env.release'), 'utf8'), /^PLASMO_PUBLIC_API_BASE_URL=https:\/\/api\.example\.test\/v1$/mu);
 
   // 6. Release and package forms surface workspaceBackend so release/package never re-ask configured stages.
-  const releaseForm = harness('form', 'release', '--root', root, '--project', 'suite_tauri');
+  const releaseForm = harness('form', 'release', '--root', root, '--project', 'suite_extension');
   assert.deepEqual(releaseForm.workspaceBackend.baseUrls, expectedUrls);
   const packageForm = harness('form', 'package', '--root', root, '--project', 'suite_nsh');
   assert.deepEqual(packageForm.workspaceBackend.baseUrls, expectedUrls);
@@ -142,13 +133,11 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   assert.deepEqual(scopedBackend.members.map(item => item.id), ['suite_web']);
   assert.deepEqual(scopedBackend.baseUrls, expectedUrls);
 
-  // 7. Changing beta URL once syncs across ALL connected clients (Web, NSH, Tauri, Extension).
+  // 7. Changing beta URL once syncs across ALL connected clients (Web, NSH, Extension).
   const synced = harness('backend', '--root', root, '--stage', 'beta', '--url', 'https://beta2.api.example.test', '--apply');
   assert.equal(synced.status, 'applied');
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.beta'), 'utf8'), /^VITE_API_BASE_URL=https:\/\/beta2\.api\.example\.test$/mu);
   assert.match(fs.readFileSync(path.join(root, 'suite_extension/.env.beta'), 'utf8'), /^PLASMO_PUBLIC_API_BASE_URL=https:\/\/beta2\.api\.example\.test$/mu);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/backend.config.json'), 'utf8')).beta, 'https://beta2.api.example.test');
-  assert.match(JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/src-tauri/tauri.conf.json'), 'utf8')).app.security.csp, /https:\/\/beta2\.api\.example\.test/u);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'suite_nsh/suite_nsh/backend.config.json'), 'utf8')).beta, 'https://beta2.api.example.test');
   assert.match(fs.readFileSync(path.join(root, 'suite_nsh/suite_nsh/backend.ts'), 'utf8'), /https:\/\/beta2\.api\.example\.test/u);
   assert.ok(JSON.parse(fs.readFileSync(path.join(root, 'suite_nsh/suite_nsh/nsh.json'), 'utf8')).capabilities.network.http
@@ -159,10 +148,10 @@ test('workspace backend URLs configured once for dev/test/beta/release are inher
   assert.equal(memberOverride.scope, 'members');
   assert.match(fs.readFileSync(path.join(root, 'suite_web/.env.dev'), 'utf8'), /^VITE_API_BASE_URL=http:\/\/127\.0\.0\.1:9090$/mu);
   assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8')).backend.baseUrls.dev, 'http://127.0.0.1:8080');
-  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/backend.config.json'), 'utf8')).dev, 'http://127.0.0.1:8080');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(root, 'suite_nsh/suite_nsh/backend.config.json'), 'utf8')).dev, 'http://127.0.0.1:8080');
 });
 
-test('React Web uses the selected Rust backend even when an additional Go backend is created later', async t => {
+test('React Web uses the selected Rust backend even when an additional Rust backend is created later', async t => {
   const { root, harness, writeRequest } = fixture(t);
   const created = writeRequest({
     adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] },
@@ -180,12 +169,12 @@ test('React Web uses the selected Rust backend even when an additional Go backen
   assert.doesNotMatch(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'), /^(?:sea-orm|krafka|rdkafka|rocketmq-|opendal|mongodb|redis)\b/mu);
   assert.equal(fs.existsSync(path.join(root, 'suite_server/server/src/sqlite.rs')), false);
 
-  const selection = ['--select', 'go-server.adapter', '--select', 'react-web.adapter'];
+  const selection = ['--select', 'rust-server.adapter', '--select', 'react-web.adapter'];
   const details = harness('form', 'add', '--workspace-members', '--root', root, '--phase', 'details', ...selection);
   const modes = details.forms.find(form => form.pack === 'react-web').fields.find(field => field.id === 'serverMode');
   assert.match(modes.options.find(mode => mode.value === 'create').label, /suite_server/u);
 
-  const added = writeRequest({ projectId: 'extra', adapterPlatforms: { 'go-server': ['server'], 'react-web': ['web'] } });
+  const added = writeRequest({ projectId: 'extra', adapterPlatforms: { 'rust-server': ['server'], 'react-web': ['web'] } });
   harness('add', '--workspace-members', '--root', root, '--request', added, ...selection, '--apply');
   const saved = JSON.parse(fs.readFileSync(path.join(root, 'workspace.json'), 'utf8'));
   assert.equal(saved.backend.member, 'suite_server');
@@ -216,12 +205,12 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
   assert.equal(created.status, 'created');
 
   const read = file => fs.readFileSync(path.join(root, file), 'utf8');
-  const unrelated = /\bGo\b|go-server|go-json|GOTRACEBACK/u;
+  const unrelated = /\bPlasmo\b|plasmo-extension|PLASMO_PUBLIC/u;
   for (const file of ['AGENTS.md', 'suite_web/docs/DATA_ACCESS.md', 'workspace.json']) {
     assert.doesNotMatch(read(file), unrelated, file);
   }
   const members = ['--root', root, '--project', 'suite_web', '--project', 'suite_server'];
-  const knowledge = harness('load', ...members, '--role', 'developer', '--task', '团队权限 数据库迁移 验收用例 Go Server');
+  const knowledge = harness('load', ...members, '--role', 'developer', '--task', '团队权限 数据库迁移 验收用例 Plasmo Extension');
   assert.equal(knowledge.projects.length, 2);
   for (const { id, result } of knowledge.projects) {
     const own = id === 'suite_web' ? 'react-web' : 'rust-server';
@@ -235,7 +224,7 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
   }
   assert.ok(knowledge.projects[1].result.taskGuides.some(g => path.basename(g.file) === 'account-and-team.md'));
   assert.doesNotMatch(JSON.stringify(harness('form', 'package', ...members)), unrelated);
-  assert.deepEqual(harness('discover', ...members, '--query', 'go-server').projects.map(p => p.result.matches), [[], []]);
+  assert.deepEqual(harness('discover', ...members, '--query', 'plasmo-extension').projects.map(p => p.result.matches), [[], []]);
   const cargo = read('Cargo.toml');
   assert.match(cargo, /^sea-orm-migration = /mu);
   const serverCargo = read('suite_server/server/Cargo.toml');
@@ -326,14 +315,14 @@ test('default Rust Server SQLite keeps React Web blank and connects its developm
 test('Rust Server and native members share the Cargo versions shipped in the Rust catalog', t => {
   const { root, harness, writeRequest } = fixture(t);
   const request = writeRequest({
-    adapterPlatforms: { 'rust-server': ['server'], nsh: ['macos'], tauri: ['macos'], cli: ['macos'], mcp: ['macos'] },
+    adapterPlatforms: { 'rust-server': ['server'], nsh: ['macos'], cli: ['macos'], mcp: ['macos'] },
     adapterOptions: {
       'rust-server': { serverDatabase: 'mongo', serverCache: 'redis', serverAdvanced: true, serverGrpc: true },
-      nsh: { serverMode: 'create' }, tauri: { serverMode: 'create' },
+      nsh: { serverMode: 'create' },
     },
   });
   harness('create', '--workspace-members', '--root', root, '--request', request,
-    '--select', 'rust-server.adapter', '--select', 'nsh.desktop', '--select', 'tauri.adapter',
+    '--select', 'rust-server.adapter', '--select', 'nsh.desktop',
     '--select', 'cli.adapter', '--select', 'mcp.adapter', '--apply');
 
   const registry = workspaceRegistry(fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8'));
@@ -438,21 +427,16 @@ test('same-batch existing backend shares URL across clients while respecting exp
 
   // 1. Configuring dev + release once on one client propagates to sibling clients without re-entering URLs.
   const req = writeRequest({
-    adapterPlatforms: { 'react-web': ['web'], tauri: ['macos'], nsh: ['macos'], 'plasmo-extension': ['chrome-mv3'] },
+    adapterPlatforms: { 'react-web': ['web'], nsh: ['macos'], 'plasmo-extension': ['chrome-mv3'] },
     adapterOptions: {
       'react-web': { serverMode: 'existing', devBaseUrl: 'https://dev.api.example.test', releaseBaseUrl: 'https://api.example.test' },
-      tauri: { serverMode: 'existing' },
       nsh: { serverMode: 'existing' },
       'plasmo-extension': { serverMode: 'none' },
     },
   });
   harness('create', '--workspace-members', '--root', root, '--request', req,
-    '--select', 'react-web.adapter', '--select', 'tauri.adapter', '--select', 'nsh.desktop', '--select', 'plasmo-extension.adapter', '--apply');
+    '--select', 'react-web.adapter', '--select', 'nsh.desktop', '--select', 'plasmo-extension.adapter', '--apply');
 
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'suite_tauri/suite_tauri_gui/backend.config.json'), 'utf8')), {
-    dev: 'https://dev.api.example.test',
-    release: 'https://api.example.test',
-  });
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'suite_nsh/suite_nsh/backend.config.json'), 'utf8')), {
     dev: 'https://dev.api.example.test',
     release: 'https://api.example.test',
@@ -468,20 +452,17 @@ test('same-batch existing backend shares URL across clients while respecting exp
   // 2. Top-level serviceUrls sets the shared default while allowing an explicit per-member override.
   const overrideRoot = path.join(scratch, 'override-workspace');
   const overrideReq = writeRequest({
-    adapterPlatforms: { 'react-web': ['web'], tauri: ['macos'], nsh: ['macos'] },
+    adapterPlatforms: { 'react-web': ['web'], nsh: ['macos'] },
     serviceUrls: { dev: 'https://dev.api.example.test', release: 'https://api.example.test' },
     adapterOptions: {
       'react-web': { serverMode: 'existing' },
-      tauri: { serverMode: 'existing' },
       nsh: { serverMode: 'existing', devBaseUrl: 'https://custom-nsh.example.test' },
     },
   });
   harness('create', '--workspace-members', '--root', overrideRoot, '--request', overrideReq,
-    '--select', 'react-web.adapter', '--select', 'tauri.adapter', '--select', 'nsh.desktop', '--apply');
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(overrideRoot, 'suite_tauri/suite_tauri_gui/backend.config.json'), 'utf8')), {
-    dev: 'https://dev.api.example.test',
-    release: 'https://api.example.test',
-  });
+    '--select', 'react-web.adapter', '--select', 'nsh.desktop', '--apply');
+  assert.match(fs.readFileSync(path.join(overrideRoot, 'suite_web/.env.dev'), 'utf8'), /^VITE_API_BASE_URL=https:\/\/dev\.api\.example\.test$/mu);
+  assert.match(fs.readFileSync(path.join(overrideRoot, 'suite_web/.env.release'), 'utf8'), /^VITE_API_BASE_URL=https:\/\/api\.example\.test$/mu);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(overrideRoot, 'suite_nsh/suite_nsh/backend.config.json'), 'utf8')), {
     dev: 'https://custom-nsh.example.test',
     release: 'https://api.example.test',
@@ -500,11 +481,11 @@ test('finalize allows additive workspace backend metadata when adding server and
   harness('finalize', '--root', root, '--project', 'suite_web', '--fallback-username', 'tester', '--apply', firstPreview.sha256);
 
   const nextReq = writeRequest({
-    adapterPlatforms: { 'go-server': ['server'], nsh: ['macos'] },
+    adapterPlatforms: { 'rust-server': ['server'], nsh: ['macos'] },
     adapterOptions: { nsh: { serverMode: 'create' } },
   });
   harness('add', '--workspace-members', '--root', root, '--request', nextReq,
-    '--select', 'go-server.adapter', '--select', 'nsh.desktop', '--apply');
+    '--select', 'rust-server.adapter', '--select', 'nsh.desktop', '--apply');
 
   const secondPreview = harness('finalize', '--root', root, '--project', 'suite_server', '--project', 'suite_nsh', '--fallback-username', 'tester');
   const finalized = harness('finalize', '--root', root, '--project', 'suite_server', '--project', 'suite_nsh',
@@ -512,26 +493,24 @@ test('finalize allows additive workspace backend metadata when adding server and
   assert.equal(finalized.status, 'finalized');
 });
 
-test('Plasmo Extension with Rust Server skips Go transport, dual Tauri members merge cleanly, and backend sync preserves custom policies', t => {
+test('Plasmo Extension connects to Rust Server and backend sync preserves custom policies', t => {
   const { root, harness, writeRequest } = fixture(t);
 
-  // 1. Create Workspace with Rust Server + Plasmo Extension (firefox first) + Tauri (without deep-link) + NSH.
+  // 1. Create Workspace with Rust Server + Plasmo Extension (firefox first) + NSH.
   const firstReq = writeRequest({
     adapterPlatforms: {
       'rust-server': ['server'],
       'plasmo-extension': ['firefox-mv2', 'chrome-mv3'],
-      tauri: ['macos'],
       nsh: ['macos', 'web'],
     },
     adapterOptions: {
       'plasmo-extension': { serverMode: 'create' },
-      tauri: { serverMode: 'create' },
       nsh: { serverMode: 'create' },
     },
   });
   const created = harness('create', '--workspace-members', '--root', root, '--request', firstReq,
     '--select', 'rust-server.adapter', '--select', 'plasmo-extension.adapter',
-    '--select', 'tauri.adapter', '--select', 'nsh.desktop', '--select', 'nsh.web', '--apply');
+    '--select', 'nsh.desktop', '--select', 'nsh.web', '--apply');
   assert.equal(created.status, 'created');
 
   // Plasmo Extension connected to Rust Server uses the shared Bearer / X-Lang service transport.
@@ -551,33 +530,15 @@ test('Plasmo Extension with Rust Server skips Go transport, dual Tauri members m
   const reorderedVerify = harness('verify', '--root', root, '--project', 'suite_extension');
   const checkedExt = reorderedVerify.evidence.find(item => item.workspace?.development);
   assert.deepEqual(checkedExt.workspace.development.map(d => d.id), ['firefox-mv2', 'chrome-mv3']);
-  // Rust Server should include Tauri & NSH Web dev CORS origins and only enable used integrations.
+  // Rust Server should include NSH Web dev CORS origins and only enable used integrations.
   const rustHttp = fs.readFileSync(path.join(root, 'suite_server/server/src/http_baseline.rs'), 'utf8');
-  assert.match(rustHttp, /http:\/\/localhost:1420/u);
   assert.match(rustHttp, /http:\/\/127\.0\.0\.1:8790/u);
   const rootCargo = fs.readFileSync(path.join(root, 'Cargo.toml'), 'utf8');
   assert.doesNotMatch(rootCargo, /^(?:krafka|rdkafka|rocketmq-|mongodb|redis)\b/mu);
   const serverCargo = fs.readFileSync(path.join(root, 'suite_server/server/Cargo.toml'), 'utf8');
   assert.doesNotMatch(serverCargo, /opendal\/services-(?:s3|oss|cos)\b/u);
 
-  // 2. Append a second Tauri member WITH single-instance + deep-link in the same Workspace (no Cargo conflict).
-  const secondReq = writeRequest({
-    projectId: 'suite_deep',
-    adapterPlatforms: { tauri: ['macos'] },
-    adapterOptions: { tauri: { serverMode: 'create' } },
-  });
-  const added = harness('add', '--workspace-members', '--root', root, '--request', secondReq,
-    '--select', 'tauri.adapter', '--select', 'tauri.single-instance', '--select', 'tauri.deep-link', '--apply');
-  assert.equal(added.status, 'added');
-  const deepCargo = fs.readFileSync(path.join(root, 'suite_deep_tauri/suite_deep_tauri_gui/src-tauri/Cargo.toml'), 'utf8');
-  assert.match(deepCargo, /^tauri-plugin-single-instance = \{ workspace = true, features = \["deep-link"\] \}$/mu);
-
-  // 3. Custom Tauri CSP img-src, NSH custom HTTP grant, and duplicate .env keys are preserved/cleaned on backend sync.
-  const tauriConfPath = path.join(root, 'suite_tauri/suite_tauri_gui/src-tauri/tauri.conf.json');
-  const tauriConf = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
-  tauriConf.app.security.csp += '; img-src \'self\' https://cdn.images.test';
-  fs.writeFileSync(tauriConfPath, JSON.stringify(tauriConf, null, 2) + '\n');
-
+  // 2. Preserve a custom NSH HTTP grant and deduplicate .env keys on sync.
   const nshConfPath = path.join(root, 'suite_nsh/suite_nsh/nsh.json');
   const nshConf = JSON.parse(fs.readFileSync(nshConfPath, 'utf8'));
   const customGrant = { host: 'cdn.images.test', schemes: ['https'], port: 443, pathPrefix: '/' };
@@ -588,10 +549,6 @@ test('Plasmo Extension with Rust Server skips Go transport, dual Tauri members m
   fs.writeFileSync(extBetaPath, 'PLASMO_PUBLIC_API_BASE_URL=https://stale.example.test\nPLASMO_PUBLIC_API_BASE_URL=https://old.example.test\n');
 
   harness('backend', '--root', root, '--stage', 'beta', '--url', 'https://beta.new.test', '--apply');
-
-  const updatedTauri = JSON.parse(fs.readFileSync(tauriConfPath, 'utf8'));
-  assert.match(updatedTauri.app.security.csp, /img-src 'self' https:\/\/cdn\.images\.test/u);
-  assert.match(updatedTauri.app.security.csp, /https:\/\/beta\.new\.test/u);
 
   const updatedNsh = JSON.parse(fs.readFileSync(nshConfPath, 'utf8'));
   assert.ok(updatedNsh.capabilities.network.http.some(g => g.host === 'cdn.images.test'));

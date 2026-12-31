@@ -13,9 +13,7 @@ test('each selected host loads only its own adapter, shared dependencies and app
   const hosts = {
     'react-web': /\bReact Web\b|react-web/u,
     'plasmo-extension': /\bPlasmo\b|plasmo-extension/u,
-    tauri: /\bTauri\b|tauri\.adapter/u,
     nsh: /\bNSH\b|nsh\.adapter/u,
-    'go-server': /\bGo\b|go-server|go-json|GOTRACEBACK/u,
     'rust-server': /Rust Server|rust-server|Rust 服务/u,
     cli: /Rust CLI|cli\.adapter/u,
     mcp: /\bMCP\b|mcp\.adapter/u,
@@ -31,7 +29,6 @@ test('each selected host loads only its own adapter, shared dependencies and app
       assert.doesNotMatch(content, pattern, id + ' should not teach ' + other);
       assert.ok(!plan.taskGuides.some(g => g.capability.startsWith(other + '.')));
     }
-    if (id === 'go-server') assert.ok(plan.steps.some(s => s.id === 'go-server.package'));
   }
 });
 
@@ -62,23 +59,46 @@ test('a focused task does not search another selected host for matching guides',
   assert.ok(!web.taskGuides.some(g => g.capability.startsWith('rust-server.')));
 });
 
+test('full project scans ignore retired server and desktop markers', async t => {
+  const root = temporary(t);
+  fs.mkdirSync(path.join(root, 'src-tauri'));
+  fs.writeFileSync(path.join(root, 'src-tauri/tauri.conf.json'), '{}');
+  fs.writeFileSync(path.join(root, 'go.mod'), 'module example.invalid/service\n');
+  const scan = scanProject(root, await loadProjectDetectors(testCatalog()));
+  assert.equal(scan.existing, true);
+  assert.deepEqual(scan.projects, []);
+  assert.deepEqual(scan.evidence, []);
+  const manifest = { dependencies: { react: '19', vite: '8' }, packageManager: 'pnpm@10.0.0',
+    scripts: { dev: 'tauri dev', 'dev:api': 'go run ./cmd', 'dev:web': 'vite' } };
+  const file = path.join(root, 'package.json');
+  fs.writeFileSync(file, JSON.stringify(manifest));
+  const legacy = new Map([['react-web.adapter', { detect: () => assert.fail('embedded page reached a legacy detector') }]]);
+  assert.deepEqual(scanProject(root, legacy).projects, []);
+  fs.unlinkSync(path.join(root, 'src-tauri/tauri.conf.json'));
+  fs.writeFileSync(file, JSON.stringify({ ...manifest, optionalDependencies: { '@tauri-apps/api': '2' } }));
+  assert.deepEqual(scanProject(root, legacy).projects, []);
+  fs.writeFileSync(file, JSON.stringify(manifest));
+  const [web] = scanProject(root, await loadProjectDetectors(testCatalog())).projects;
+  assert.deepEqual(web.scripts.map(script => script.name), ['dev:web']);
+  assert.deepEqual(web.candidates.map(item => item.id), ['react-web.adapter']);
+});
+
 test('member scans skip unselected detector imports even with the full self-update catalog', async t => {
   const catalog = testCatalog();
   const root = temporary(t);
-  fs.writeFileSync(path.join(root, 'go.mod'), 'module example.test/app\nrequire github.com/gin-gonic/gin v1.10.0\n');
-  fs.writeFileSync(path.join(root, 'Cargo.toml'), '[package]\nname = "example"\n[dependencies]\naxum = "0.8"\ntauri = "2"\n');
+  fs.writeFileSync(path.join(root, 'Cargo.toml'), '[package]\nname = "example"\n[dependencies]\naxum = "0.8"\n');
   fs.writeFileSync(path.join(root, 'package.json'), '{"dependencies":{"react":"19","vite":"8","plasmo":"1"}}');
-  for (const file of ['nsh.json', 'tauri.conf.json']) fs.writeFileSync(path.join(root, file), '{}');
+  fs.writeFileSync(path.join(root, 'nsh.json'), '{}');
   const scan = async (...ids) => {
     const active = new Set(planSelection(catalog, ids).steps.map(step => step.id));
     const detectors = await loadProjectDetectors(catalog, active);
     assert.deepEqual([...detectors.keys()].sort(), ids);
     return scanProject(root, detectors, scanProbesFor(catalog, active));
   };
-  const go = await scan('go-server.adapter');
-  assert.deepEqual(go.projects[0].technologies, ['Go', 'Gin']);
-  assert.deepEqual(go.evidence.map(item => item.path), ['go.mod']);
-  catalog.capabilities.get('go-server.adapter').hooks.detect = path.join(root, 'missing.mjs');
+  const extension = await scan('plasmo-extension.adapter');
+  assert.deepEqual(extension.projects[0].technologies, ['Node.js', 'React', 'Vite', 'Plasmo']);
+  assert.deepEqual(extension.evidence.map(item => item.path), ['package.json']);
+  catalog.capabilities.get('plasmo-extension.adapter').hooks.detect = path.join(root, 'missing.mjs');
   const webRust = await scan('react-web.adapter', 'rust-server.adapter');
   assert.deepEqual(webRust.projects[0].technologies, ['Node.js', 'React', 'Vite', 'Rust', 'Axum']);
   assert.deepEqual(webRust.evidence.map(item => item.path), ['Cargo.toml', 'package.json']);
@@ -86,6 +106,6 @@ test('member scans skip unselected detector imports even with the full self-upda
   assert.deepEqual((await scan('rust-server.adapter')).evidence.map(item => item.path), ['Cargo.toml']);
   await assert.rejects(loadProjectDetectors(catalog), /missing\.mjs/u);
   // 线索由能力包声明，未知线索直接报错。
-  catalog.packs.find(pack => pack.id === 'go-server').scanProbes = ['cobol'];
-  assert.throws(() => scanProbesFor(catalog, new Set(['go-server.adapter'])), /未知扫描线索 cobol/u);
+  catalog.packs.find(pack => pack.id === 'plasmo-extension').scanProbes = ['cobol'];
+  assert.throws(() => scanProbesFor(catalog, new Set(['plasmo-extension.adapter'])), /未知扫描线索 cobol/u);
 });

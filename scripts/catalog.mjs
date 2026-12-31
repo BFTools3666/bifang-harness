@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { byCodeUnit } from './lifecycle-io.mjs';
 import { backendFieldIds } from './shared-creation-fields.mjs';
 import { prepareSearch } from './knowledge-query.mjs';
-import { dependencyPacks, packOf } from './pack-dependencies.mjs';
+import { dependencyPacks, isRetiredCapability, isRetiredPack, packOf } from './pack-dependencies.mjs';
 
 export const phases = ['prepare', 'implement', 'verify', 'deliver'];
 const packName = /^(?:bifang-skills-for-)([a-z0-9]+(?:-[a-z0-9]+)*)$/u;
@@ -320,7 +320,7 @@ export function readPackRegistry() {
   const entries = Object.entries(externalPacks);
   const creationOrders = new Map();
   for (const [id, entry] of entries) {
-    if (!packName.test('bifang-skills-for-' + id) || reserved.has(id)) {
+    if (!packName.test('bifang-skills-for-' + id) || reserved.has(id) || isRetiredPack(id)) {
       throw new Error('无效的远端能力包 ID：' + id);
     }
     assertFields(entry, ['url', 'branch', 'title', 'summary', 'keywords', 'creation'], id);
@@ -399,7 +399,7 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
     .filter(entry => entry.isDirectory()).map(entry => packName.exec(entry.name)?.[1])
     .filter(id => id && !managedIds.has(id)) : []));
   function enqueue(id) {
-    if (!available.delete(id)) return;
+    if (isRetiredPack(id) || !available.delete(id)) return;
     const revision = revisions.get(id);
     if (revision) verifySource?.(revision);
     if (verifiedCatalog) {
@@ -492,7 +492,7 @@ export function readCatalog(directory, packSources, { requestedPacks, verifySour
         const values = item[field] === undefined ? [] : item[field];
         assertIds(values, `${item.id} ${field}`);
         if (values.includes(item.id)) throw new Error(`${item.id} 的 ${field} 不能引用自身`);
-        relations[field] = values;
+        relations[field] = field === 'conflicts' ? values.filter(other => !isRetiredCapability(other)) : values;
       }
       const skill = skillFile(packRoot, item.skill, item.id);
       const hooks = item.hooks ?? {};

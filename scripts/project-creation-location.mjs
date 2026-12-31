@@ -3,10 +3,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { projectRoot, relativeInside } from './lifecycle-io.mjs';
 import { layerPath } from './managed-layer.mjs';
-import { projectRootMarkers } from './project-scan.mjs';
+import { projectRootMarkers, retiredDesktopMarkers } from './project-scan.mjs';
 import { workspaceManifest } from './workspace-runner.mjs';
 
-const projectMarkers = ['.git', workspaceManifest, ...projectRootMarkers, layerPath + '/capabilities.json'];
+// 即使没有对应的适配器，也不能在已有工程内部新建项目。
+const projectMarkers = ['.git', workspaceManifest, ...projectRootMarkers, layerPath + '/capabilities.json',
+  'go.mod', 'go.work', ...retiredDesktopMarkers];
 
 function assertNoHanInPath(directory) {
   if (/\p{Script=Han}/u.test(directory)) {
