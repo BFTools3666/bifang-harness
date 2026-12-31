@@ -77,7 +77,7 @@ test('Rust pre-commit checks the index once, blocks a new diagnostic, and keeps 
   git('commit', '-m', 'docs: 仅文档');
   assert.equal(calls().length, 3);
 
-  const manifest = 'framework/probe_cli_domain/Cargo.toml';
+  const manifest = 'probe_cli/Cargo.toml';
   fs.appendFileSync(path.join(root, manifest), '\n# manifest only\n');
   git('commit', '-m', 'chore: 仅清单', '--only', '--', manifest);
   assert.equal(calls().length, 4);

@@ -372,13 +372,18 @@ export function liftProjectWorkspace({ root, directory, rootText, frameworkCrate
   const projectRoot = path.join(root, directory);
   const manifest = path.join(projectRoot, cargoManifest);
   if (!fs.lstatSync(manifest, { throwIfNoEntry: false })?.isFile()) return null;
-  const sections = splitSections(fs.readFileSync(manifest, 'utf8'));
+  const originalText = fs.readFileSync(manifest, 'utf8');
+  const sections = splitSections(originalText);
   if (!sections.some(section => section.header === 'workspace')) return null;
   const workspace = new CargoWorkspace(rootText);
-  const allowed = new Set(['workspace', 'workspace.package', 'workspace.dependencies', 'workspace.metadata.bifang-harness']);
-  const unknown = sections.find(section => section.header && !allowed.has(section.header));
-  if (unknown) throw new Error(directory + '/Cargo.toml 含无法并入 Workspace 的 [' + unknown.header + ']，请手动迁移');
   const members = declaredMembers(sections);
+  const singlePackage = sections.some(section => section.header === 'package') && members.length === 1 && members[0] === '.';
+  const workspaceTables = new Set(['workspace', 'workspace.package', 'workspace.dependencies', 'workspace.metadata.bifang-harness']);
+  const singlePackageTables = /^(?:package|lib|features|package\.metadata(?:\..+)?|\[\s*(?:bin|example|test|bench)\s*\])$/u;
+  const allowedHeader = header => workspaceTables.has(header) ||
+    (singlePackage && (singlePackageTables.test(header) || dependencyTable.test(header)));
+  const unknown = sections.find(section => section.header && !allowedHeader(section.header));
+  if (unknown) throw new Error(directory + '/Cargo.toml 含无法并入 Workspace 的 [' + unknown.header + ']，请手动迁移');
   const projectVersion = packageField(sections, 'version');
   for (const field of ['edition', 'rust-version']) {
     const value = packageField(sections, field);
@@ -389,8 +394,14 @@ export function liftProjectWorkspace({ root, directory, rootText, frameworkCrate
     if (item.path.length !== 1) throw new Error(directory + ' 的 [workspace.dependencies] 不支持写法：' + item.path.join('.'));
     workspace.register(item.key, registrySpec(item.value, projectRoot, root), directory + '/Cargo.toml', { reuseFeatures: true });
   }
-  const crates = [...members.map(member => path.join(projectRoot, member, cargoManifest)),
-    ...frameworkCrates.map(crate => path.join(root, crate, cargoManifest))];
+  if (singlePackage) {
+    const retained = sections.filter(section => section.header === null || !workspaceTables.has(section.header));
+    fs.writeFileSync(manifest, renderSections(retained, originalText));
+  }
+  const crates = [
+    ...members.map(member => member === '.' ? manifest : path.join(projectRoot, member, cargoManifest)),
+    ...frameworkCrates.map(crate => path.join(root, crate, cargoManifest)),
+  ];
   // framework 库先登记自身，再改写引用它们的成员。
   for (const crate of frameworkCrates) {
     const text = fs.readFileSync(path.join(root, crate, cargoManifest), 'utf8');
@@ -407,9 +418,12 @@ export function liftProjectWorkspace({ root, directory, rootText, frameworkCrate
   if (metadata) workspace.addProjectMetadata(directory, metadata.lines.slice(1).filter((line, index, all) =>
     line.trim() || index < all.length - 1).filter(line => line.trim()));
   const known = new Set(declaredMembers(workspace.sections));
-  const added = [...frameworkCrates, ...members.map(member => directory + '/' + member)].filter(member => !known.has(member));
+  const added = [
+    ...frameworkCrates,
+    ...members.map(member => member === '.' ? directory : directory + '/' + member),
+  ].filter(member => !known.has(member));
   workspace.setMembers([...known, ...added]);
-  fs.rmSync(manifest);
+  if (!singlePackage) fs.rmSync(manifest);
   fs.rmSync(path.join(projectRoot, 'Cargo.lock'), { force: true });
   return workspace.text();
 }

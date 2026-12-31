@@ -104,7 +104,7 @@ test('adopts existing CLI and stdio MCP binary names without renaming Cargo crat
   assert.match(byPath.get('Cargo.lock'), /name = "unrelated-domain"\nversion = "0\.4\.7"/u);
 });
 
-test('CLI and MCP generation and upgrade preserve adapter tests and register domain tests', t => {
+test('CLI and MCP generation and upgrade preserve adapter tests without requiring a domain crate', t => {
   const { root, scratch, harness } = fixture(t);
   const platform = { darwin: 'macos', win32: 'windows', linux: 'linux' }[process.platform];
   const request = path.join(scratch, 'request.json');
@@ -113,6 +113,8 @@ test('CLI and MCP generation and upgrade preserve adapter tests and register dom
   const created = harness('create', '--workspace-members', '--root', root, '--request', request,
     '--select', 'cli.adapter', '--select', 'mcp.adapter', '--apply');
   assert.equal(created.status, 'created');
+  assert.equal(fs.existsSync(path.join(root, 'framework/entry_fixture_cli_domain')), false);
+  assert.equal(fs.existsSync(path.join(root, 'framework/entry_fixture_mcp_domain')), false);
   const workspace = path.join(root, 'workspace.json');
   const config = readJson(workspace);
   for (const [index, type] of ['cli', 'mcp'].entries()) {
@@ -120,11 +122,11 @@ test('CLI and MCP generation and upgrade preserve adapter tests and register dom
     const member = path.join(root, id);
     const file = projectStatePath(member, 'stages.json');
     const stages = readJson(file);
-    const manifest = '../framework/' + id + '_domain/Cargo.toml';
-    const [adapter, domain] = stages.test.unit;
+    assert.equal(stages.test.unit.length, 1);
+    const [adapter] = stages.test.unit;
     assert.equal(adapter.capability, type + '.adapter');
     assert.ok(adapter.args.includes('-p'), JSON.stringify(adapter));
-    assert.deepEqual(domain.args, ['test', '--manifest-path', manifest]);
+    assert.deepEqual(adapter.args.slice(0, 4), ['test', '--manifest-path', 'Cargo.toml', '-p']);
     const main = development.find(route => route.default);
     const run = development.find(route => route.id === (type === 'cli' ? 'cli-run' : 'mcp-stdio'));
     assert.ok(main && run, JSON.stringify(development));
@@ -150,7 +152,7 @@ test('CLI and MCP generation and upgrade preserve adapter tests and register dom
     assert.equal(preview.status, 'preview');
     harness('upgrade', '--root', member, '--apply', preview.sha256);
     assert.deepEqual(readJson(workspace).projects[index].development, development);
-    assert.deepEqual(readJson(file).test.unit, [{ ...adapter, args: [...adapter.args, '--quiet'] }, domain]);
+    assert.deepEqual(readJson(file).test.unit, [{ ...adapter, args: [...adapter.args, '--quiet'] }]);
     assert.ok(!harness('upgrade', '--root', member).framework.files.some(item => item.path === '.harness/stages.json'));
   }
 });

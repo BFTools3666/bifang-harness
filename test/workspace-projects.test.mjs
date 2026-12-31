@@ -379,12 +379,11 @@ test('Workspace member creation reviews and creates NSH, Rust Server and React W
     assert.doesNotMatch(fs.readFileSync(path.join(member, 'docs/AGENT_POLICY.md'), 'utf8'), /deslop-please/u);
   }
   assert.ok(!fs.existsSync(path.join(nshRoot, 'member_suite_nsh/backend.ts')));
-  const core = fs.readFileSync(path.join(root, 'framework/member_suite_domain/src/lib.rs'), 'utf8');
-  assert.match(core, /pub async fn scaffold_status/u);
-  assert.match(core, /#\[tokio::test\]/u);
-  assert.match(fs.readFileSync(path.join(nshRoot, 'member_suite_core/src/lib.rs'), 'utf8'), /pub use member_suite_domain::\*/u);
+  assert.equal(fs.existsSync(path.join(root, 'framework/member_suite_domain')), false);
+  assert.equal(fs.existsSync(path.join(nshRoot, 'member_suite_core')), false);
+  assert.match(fs.readFileSync(path.join(nshRoot, 'member_suite_nsh/src/lib.rs'), 'utf8'), /pub async fn status\(\) -> bool/u);
   const stages = JSON.parse(fs.readFileSync(path.join(nshRoot, '.harness/stages.json'), 'utf8'));
-  assert.deepEqual(stages.test.unit[0].args, ['test', '--manifest-path', '../framework/member_suite_domain/Cargo.toml', '--lib']);
+  assert.deepEqual(stages.test.unit[0].args, ['test', '-p', 'member_suite_nsh', '--lib']);
 
   assert.equal(server.development[0].cwd, 'server');
   assert.equal(web.development[0].cwd, '.');
@@ -760,10 +759,9 @@ test('Workspace starts empty and accepts many separate projects of different and
   const metadata = JSON.parse(spawnSync('cargo', ['metadata', '--offline', '--no-deps', '--format-version', '1'],
     { cwd: root, encoding: 'utf8', maxBuffer: 32 * 1024 * 1024 }).stdout);
   const crates = metadata.packages.map(pkg => path.relative(root, path.dirname(pkg.manifest_path)).split(path.sep).join('/')).sort();
-  assert.deepEqual(crates, ['billing_server/server', 'framework/ledger_domain', 'framework/ops_domain', 'infra_server/server',
-    'ledger_nsh/ledger_core', 'ledger_nsh/ledger_nsh', 'ops_nsh/ops_core', 'ops_nsh/ops_nsh']);
+  assert.deepEqual(crates, ['billing_server/server', 'infra_server/server', 'ledger_nsh/ledger_nsh', 'ops_nsh/ops_nsh']);
   assert.deepEqual(Object.keys(metadata.metadata['bifang-harness'].projects).sort(), ['ledger_nsh', 'ops_nsh']);
-  for (const name of ['tokio', 'axum', 'nsh-core', 'ops_domain', 'ledger_domain']) {
+  for (const name of ['tokio', 'axum', 'nsh-core']) {
     assert.equal(cargo.match(new RegExp('^' + name + ' = ', 'gmu'))?.length, 1, name);
   }
   for (const crate of crates) {
@@ -795,12 +793,10 @@ test('Workspace starts empty and accepts many separate projects of different and
   assert.match(cli('scope', '--root', root, '--project', 'portal_web', '--project', 'portal_web').stderr, /不同的 --project/u);
   assert.equal(manifest().framework, 'framework');
   for (const [id, crate] of [['ops_nsh', 'ops'], ['ledger_nsh', 'ledger']]) {
-    const facade = fs.readFileSync(path.join(root, id, crate + '_core/src/lib.rs'), 'utf8');
-    assert.match(facade, new RegExp('pub use ' + crate + '_domain', 'u'));
-    const core = path.join(root, 'framework', crate + '_domain', 'Cargo.toml');
-    assert.ok(fs.lstatSync(core).isFile());
+    assert.equal(fs.existsSync(path.join(root, id, crate + '_core')), false);
+    assert.equal(fs.existsSync(path.join(root, 'framework', crate + '_domain')), false);
     const stages = JSON.parse(fs.readFileSync(path.join(root, id, '.harness/stages.json'), 'utf8'));
-    assert.ok(stages.test.unit[0].args.includes('../framework/' + crate + '_domain/Cargo.toml'));
+    assert.deepEqual(stages.test.unit[0].args, ['test', '-p', id, '--lib']);
   }
   assert.equal(harness('verify', '--root', path.join(root, 'ops_nsh')).evidence[0].capability, 'nsh.adapter');
   assert.deepEqual(manifest().projects.find(item => item.id === 'shortcut_extension').development.map(entry => entry.id),

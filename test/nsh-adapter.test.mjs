@@ -136,3 +136,52 @@ test('a Web-only plan leaves desktop profile, code and protocol absent', t => {
     assert.ok(!fs.existsSync(path.join(root, file)), file);
   }
 });
+
+test('direct initialization works without a pre-created _core crate and passes architecture check', t => {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-nocore-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const root = path.join(scratch, 'application');
+  fs.mkdirSync(root);
+  const options = path.join(scratch, 'options.json');
+  const plan = path.join(scratch, 'plan.json');
+  fs.writeFileSync(options, JSON.stringify({ ...identity, targetPlatforms: ['web'] }));
+  fs.writeFileSync(plan, execute(process.execPath, [engine, ...engineArgs(['plan', '--select', 'nsh.web'])], root));
+  const result = JSON.parse(execute(process.execPath, [adapter, '--root', root, '--options', options, '--plan', plan], root));
+  assert.equal(result.corePreserved, false);
+  assert.equal(fs.existsSync(path.join(root, 'example_tool_core')), false);
+  assert.doesNotMatch(read(root, 'example_tool_nsh/Cargo.toml'), /example_tool_core/u);
+  assert.equal(JSON.parse(execute(process.execPath, [coreAudit, '--workspace-root', root, '--json'], root)).ok, true);
+});
+
+test('NSH desktop embedded CLI and MCP pass Rust checks, core boundary audit, and verify', t => {
+  const scratch = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'bifang-nsh-cli-mcp-'));
+  t.after(() => fs.rmSync(scratch, { recursive: true, force: true }));
+  const root = path.join(scratch, 'application');
+  fs.mkdirSync(root);
+  const options = path.join(scratch, 'options.json');
+  const plan = path.join(scratch, 'plan.json');
+  fs.writeFileSync(options, JSON.stringify({ ...identity, targetPlatforms: ['macos'] }));
+  const chosen = ['nsh.desktop', 'nsh.cli', 'nsh.mcp'];
+  fs.writeFileSync(plan, execute(process.execPath, [engine, ...engineArgs(['plan', ...chosen.flatMap(id => ['--select', id])])], root));
+  execute(process.execPath, [adapter, '--root', root, '--options', options, '--plan', plan], root);
+
+  assert.ok(fs.existsSync(path.join(root, 'example_tool_nsh/src/cli.rs')));
+  assert.ok(fs.existsSync(path.join(root, 'example_tool_nsh/src/mcp.rs')));
+  assert.equal(JSON.parse(execute(process.execPath, [coreAudit, '--workspace-root', root, '--json'], root)).ok, true);
+  execute('cargo', ['fmt', '--all', '--check'], root);
+  execute('cargo', ['clippy', '--offline', '--workspace', '--all-targets', '--', '-D', 'warnings'], root);
+  execute('cargo', ['test', '--offline', '-p', 'example_tool_nsh', '--lib'], root);
+
+  const checkHookResult = spawnSync(process.execPath, ['-e', `
+    import(${JSON.stringify(pathToFileURL(resource('nsh.adapter', 'scripts/workspace.mjs')).href)})
+      .then(mod => mod.check({ root: ${JSON.stringify(root)}, plan: JSON.parse(${JSON.stringify(read(scratch, 'plan.json'))}) }))
+      .then(report => { console.log(JSON.stringify(report)); });
+  `], { cwd: root, encoding: 'utf8' });
+  assert.equal(checkHookResult.status, 0, checkHookResult.stderr);
+  assert.equal(JSON.parse(checkHookResult.stdout).status, 'structure-verified');
+
+  const upgrade = JSON.parse(execute(process.execPath, [engine, ...engineArgs(['upgrade', '--adopt', '--root', root])], root));
+  assert.equal(upgrade.status, 'preview', JSON.stringify(upgrade));
+  assert.ok(upgrade.selection.includes('nsh.cli'));
+  assert.ok(upgrade.selection.includes('nsh.mcp'));
+});

@@ -33,7 +33,7 @@ function fixture(t, ...capabilities) {
 }
 
 test('NSH updates inherited and explicit Cargo versions, declared JSON mirrors and a tracked lock', async t => {
-  const { root, planEdits, actual, read, write, apply } = fixture(t, 'nsh.rust-core');
+  const { root, planEdits, actual, read, write, apply } = fixture(t, 'nsh.adapter');
   const mirrors = ['desktop/package.json', 'desktop/nsh.json'];
   const paths = ['ledger_core', 'ledger_gui', 'utility'];
   write('Cargo.toml', ['[workspace]', 'resolver = "2"', 'members = ' + JSON.stringify(paths), '',
@@ -64,7 +64,7 @@ test('NSH updates inherited and explicit Cargo versions, declared JSON mirrors a
 });
 
 test('a registered Rust member updates its packages in the tracked Workspace root Cargo.lock', async t => {
-  const { scratch, planEdits, actual, read, write, apply } = fixture(t, 'nsh.rust-core');
+  const { scratch, planEdits, actual, read, write, apply } = fixture(t, 'nsh.adapter');
   const project = { id: 'ledger', directory: 'ledger', name: 'Ledger', purpose: 'Testing', technologies: ['Rust'], development: [] };
   const register = projects => write('../workspace.json', JSON.stringify({ schemaVersion: 1, name: 'Workspace', repository: 'monorepo', projects }));
   register([project]);

@@ -199,11 +199,24 @@ test('failed CLI or invalid resolution restores the lock, registration and edite
   assert.deepEqual(f.snapshot(),start);
 });
 
+function addSharedFrameworkCrate(f, name = 'sample_shared') {
+  const domainDir = path.join(f.workspace, 'framework', name);
+  fs.mkdirSync(path.join(domainDir, 'src'), { recursive: true });
+  const domainManifest = path.join(domainDir, 'Cargo.toml');
+  fs.writeFileSync(domainManifest, `[package]\nname = "${name}"\nversion = "0.1.0"\nedition.workspace = true\nrust-version.workspace = true\n`);
+  fs.writeFileSync(path.join(domainDir, 'src/lib.rs'), 'pub fn ready() -> bool { true }\n');
+  const rootCargo = read(f.root)
+    .replace(/^members = \[/mu, `members = [\n  "framework/${name}",`)
+    .replace(/^\[workspace\.dependencies\]$/mu, `[workspace.dependencies]\n${name} = { path = "framework/${name}" }`);
+  fs.writeFileSync(f.root, rootCargo);
+  return domainManifest;
+}
+
 test('only removes owned declarations and counts target-specific users outside the application', async t => {
   const f = await fixture(t);
+  const domain = addSharedFrameworkCrate(f);
   const existing = read(f.root).replace(/^nsh-core = .*$/mu, line => line + '\n' + line.replace('nsh-core', 'nsh-updater'));
   fs.writeFileSync(f.root, existing);
-  const domain = path.join(f.workspace, 'framework/sample_app_domain/Cargo.toml');
   const previous = read(domain);
   await createModule(f, 'bridge-a', 'nsh-updater', 'nsh-engine');
   fs.appendFileSync(domain, "\n[target.'cfg(windows)'.build-dependencies]\nnsh-engine.workspace = true\n");
@@ -286,12 +299,13 @@ test('empty NSHM only consumes nsh-core and is registered without a Rust consume
 
 test('real Rust dependencies are opt-in and survive subsequent checks and CLI rewrites', async t => {
   const f = await fixture(t);
+  addSharedFrameworkCrate(f, 'sample_shared');
   const host = read(f.host);
   const root = read(f.root);
   const file = await createModule(f, 'nsh-local');
   const original = read(file);
-  await f.change('update', ['nsh-local', '--dependency', 'sample_app_core'], () => ({ status: 0 }));
-  assert.match(read(file), /^sample_app_core\.workspace = true$/mu);
+  await f.change('update', ['nsh-local', '--dependency', 'sample_shared'], () => ({ status: 0 }));
+  assert.match(read(file), /^sample_shared\.workspace = true$/mu);
   assert.equal(read(f.host), host);
   await f.add(['--path', 'ext/nsh-local', '--host-dependency']);
   assert.match(read(f.host), /^nsh-local\.workspace = true$/mu);
@@ -299,7 +313,7 @@ test('real Rust dependencies are opt-in and survive subsequent checks and CLI re
   fs.writeFileSync(f.host, read(f.host).replace('[dependencies]', '[dependencies]\nnsh-local = { path = "ext/nsh-local" }'));
   await f.add(undefined);
   assert.deepEqual(f.snapshot(), linked);
-  await f.change('update', ['nsh-local', '--remove-dependency', 'sample_app_core'], () => ({status: 0}));
+  await f.change('update', ['nsh-local', '--remove-dependency', 'sample_shared'], () => ({status: 0}));
   assert.equal(read(file), original);
   await f.change('remove', ['nsh-local'], () => detach(f,'nsh-local'));
   assert.equal(read(f.root), root);
@@ -320,6 +334,7 @@ test('a preexisting Rust consumer is retained without adopting its declaration',
 
 test('Rust consumers alone control a local dependency key while its NSHM stays installed', async t => {
   const f = await fixture(t);
+  const domain = addSharedFrameworkCrate(f, 'sample_shared');
   await createModule(f, 'bridge-a');
   await createModule(f, 'bridge-b', 'bridge-a');
   assert.match(read(f.root), /^bridge-a = /mu);
@@ -333,7 +348,6 @@ test('Rust consumers alone control a local dependency key while its NSHM stays i
   await f.change('update', ['bridge-b', '--remove-dependency', 'bridge-a'], run);
   assert.doesNotMatch(read(f.root), /^bridge-a = /mu);
   await assert.rejects(f.change('update', ['bridge-b','--remove-dependency','nsh-core'], run), /nsh-core/u);
-  const domain = path.join(f.workspace, 'framework/sample_app_domain/Cargo.toml');
   const original = read(domain);
   fs.appendFileSync(domain, "\n[target.'cfg(windows)'.build-dependencies]\nbridge-a.workspace = true\n");
   await f.add(undefined);
@@ -343,14 +357,15 @@ test('Rust consumers alone control a local dependency key while its NSHM stays i
   assert.doesNotMatch(read(f.root), /^bridge-a = /mu);
 });
 
-test('init opts in to project Core only when requested, without confusing normal and development uses', async t => {
+test('init opts in to shared framework library only when requested, without confusing normal and development uses', async t => {
   const f = await fixture(t);
+  addSharedFrameworkCrate(f, 'sample_shared');
   const rel = 'ext/bridge';
-  const args = ['--init','--path',rel,'--dependency','sample_app_core'];
+  const args = ['--init','--path',rel,'--dependency','sample_shared'];
   await f.add(args, f.cli('bridge',rel));
   const file = path.join(f.member,rel,'Cargo.toml');
-  assert.match(read(file), /^sample_app_core\.workspace = true$/mu);
+  assert.match(read(file), /^sample_shared\.workspace = true$/mu);
   assert.doesNotMatch(read(f.host), /^bridge\.workspace = true$/mu);
   await f.add(args);
-  await assert.rejects(f.add(['--init','--path',rel,'--dev-dependency','sample_app_core']), /不覆盖/u);
+  await assert.rejects(f.add(['--init','--path',rel,'--dev-dependency','sample_shared']), /不覆盖/u);
 });

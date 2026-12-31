@@ -378,7 +378,7 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   fs.renameSync(packSkill, skillBackup);
   const preview = engine(root, 'create', ...packs, ...createArgs);
   assert.equal(preview.status, 'preview');
-  assert.deepEqual(preview.initializers, ['nsh.rust-core', 'nsh.adapter']);
+  assert.deepEqual(preview.initializers, ['nsh.adapter']);
   for (const capability of ['git.release', 'ui.foundation', 'rust.best-practices', 'rust.core', 'rust.dependency-review']) {
     assert.ok(preview.retainedSkills.includes(capability));
   }
@@ -388,7 +388,7 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   assert.equal(engine(root, 'verify', ...packs).inventorySha256, preview.inventorySha256);
   failed(root, 'create', /目标必须为空/u, ...packs, ...createArgs, '--apply');
   assert.equal(created.status, 'created');
-  assert.deepEqual(created.initialized.map(item => item.capability), ['nsh.rust-core', 'nsh.adapter']);
+  assert.deepEqual(created.initialized.map(item => item.capability), ['nsh.adapter']);
   assertRustAgents(root, 'docs/AGENT_POLICY.md');
   const agents = path.join(root, 'AGENTS.md');
   const localRules = '# Local NSH review rules\n';
@@ -450,11 +450,9 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   assert.match(updateMap, /`nsh\.app-update`[^\n]+skills\/bifang-nsh-app-update\/SKILL\.md/u);
   assert.ok(fs.existsSync(path.join(member, managed, appUpdateSkill, 'references/task-guides.json')));
   assert.equal(engine(member, 'verify', ...packs).inventorySha256, upgrade.after);
-  // 迁入 framework 的共享库登记在工作区依赖表，core 门面只以 `.workspace = true` 引用。
-  const migratedProduct = original.toString().replace('[workspace.dependencies]\n',
-    '[workspace.dependencies]\nsample_nsh_domain = { path = "../framework/sample_nsh_domain" }\n');
-  assert.equal(fs.readFileSync(product, 'utf8'), migratedProduct);
-  assert.match(fs.readFileSync(path.join(member, 'sample_nsh_core/Cargo.toml'), 'utf8'), /^sample_nsh_domain\.workspace = true$/mu);
+  assert.equal(fs.existsSync(path.join(member, 'sample_nsh_core')), false);
+  assert.equal(fs.existsSync(path.join(scratch, 'framework/sample_nsh_domain')), false);
+  assert.equal(fs.readFileSync(product, 'utf8'), original.toString());
 
   const runtime = 'skills/desktop-add-nsh-adapter/assets/runtime/check_nsh_toolchain.mjs';
   const sourceRuntime = path.join(packs[1], 'bifang-skills-for-nsh', '.agents', runtime);
@@ -466,7 +464,7 @@ test('NSH upgrades preserve prior choices and verify the adapters and installed 
   assert.equal(engine(member, 'verify', ...packs).inventorySha256, upgrade.after);
   assert.equal(fs.existsSync(path.join(member, '.harness/bifang', runtime)), true);
   assert.ok(!fs.existsSync(path.join(member, '.harness/.bifang-write-lock')));
-  assert.equal(fs.readFileSync(product, 'utf8'), migratedProduct);
+  assert.equal(fs.readFileSync(product, 'utf8'), original.toString());
   fs.renameSync(backup, sourceRuntime);
 
   const edited = path.join(member, managed, 'SKILLS.md');
