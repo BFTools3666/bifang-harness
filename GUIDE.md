@@ -27,7 +27,7 @@ node scripts/harness.mjs packs sync --pack cli --pack mcp
 
 将返回的 `cache` 路径传给后续命令的 `--cache-dir`，用 `--select cli.adapter` 或 `--select mcp.adapter` 加载或创建项目。也可同时选择两项，在同一 Workspace 中创建两个成员。已有的全量缓存可用 `packs sync` 刷新。
 
-Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run "--" scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。PowerShell 调用 `pnpm.ps1` 时请保留 `"--"` 的引号。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 阶段测试保留各自的进程集成测试，并运行已迁入 `framework/` 的领域库测试。若两端属于同一产品，按 [CLI 与 MCP 共用领域库](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/desktop-add-cli-adapter/references/cli-mcp-shared-core.md) 连接到同一个业务库。
+Workspace 根可用 `pnpm --silent run dev <CLI成员ID> cli-run "--" scaffold status --json` 执行 CLI 子命令，stdout 可直接交给 JSON 解析器。PowerShell 调用 `pnpm.ps1` 时请保留 `"--"` 的引号。用 `pnpm run dev <MCP成员ID> mcp-stdio` 可启动本地 stdio 服务，接入客户端时按 MCP Skill 从 Cargo 构建报告取得实际二进制路径。CLI 与 MCP 默认均采用单 Crate 扁平结构并保留各自的进程集成测试；仅当两端属于同一产品、需要 Rust 实现且需共享领域逻辑时，再按 [CLI 与 MCP 按需共用领域库](https://github.com/BFTools3666/bifang-skills-for-cli/blob/main/.agents/skills/desktop-add-cli-adapter/references/cli-mcp-shared-core.md) 将共享库提取到 `framework/` 并一同测试。
 
 Rust 服务端与客户端（含本地 SQLite）统一按 SeaORM Entity 模式访问关系型数据库，用 SeaQuery 构造查询。仅当复杂查询难以表达或实测需要性能优化时，才考虑直接使用 SQLx。TLS 统一用 Rustls。用 `node scripts/harness.mjs load --root <Workspace> --project <ID> --task "数据库查询 Rustls"` 加载所选成员的[共用 Rust 技术标准](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-dependency-review/references/technology-standards.md)。
 
@@ -347,7 +347,7 @@ pnpm run test quick_start_billing_server
 
 ### framework 业务库
 
-各端把领域模型、核心业务规则、用例、计算逻辑和对应测试放入 `framework/<库名>/`。应用成员负责界面、端内交互流程、请求编排、视图派生、HTTP、IPC 及平台接线。多个成员共用的纯规则按实际消费者选择实现语言。单项目使用的业务核心也放在这里。独立维护的业务库沿用 `{项目名}-{类型}-{其他附加}` 命名，例如 `quick-start-rust-rules`。共享库使用自己的清单，多个子项目可直接使用同一版本的源码。
+各端默认在端内实现业务：NSH 优先在客户端 TSX 或本地 NSHM（`ext/`）中实现，Web/扩展在前端实现，CLI/MCP/Server 采用单 Crate 扁平结构实现。**仅当业务需要实现为独立共享库并且会被多个成员或程序复用时（例如客户端与 CLI、MCP 或服务端共用同一份 Rust 业务规则）**，才将其领域模型、核心业务规则、用例、计算逻辑和对应测试提取到 `framework/<库名>/`。独立维护的业务库沿用 `{项目名}-{类型}-{其他附加}` 命名，例如 `quick-start-rust-rules`。共享库使用自己的清单，多个子项目可直接使用同一版本的源码。
 
 以声明该依赖的文件所在目录为基准计算相对路径。下面的例子假设清单位于 Workspace 的直接子项目内。
 
@@ -356,7 +356,7 @@ pnpm run test quick_start_billing_server
 | `package.json` | `"@product/quick-start-node-rules": "file:../framework/quick-start-node-rules"` |
 | `Cargo.toml` | Workspace 根 `[workspace.dependencies]` 登记 `quick-start-rust-rules = { path = "framework/quick-start-rust-rules" }`，成员写 `quick-start-rust-rules.workspace = true` |
 
-Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。NSH 模板初始化时生成宿主调用的 Core API。Workspace 创建流程将 Core 实现和对应单元测试放入根 `framework/`，NSH 成员内的 Core 通过根工作区登记的依赖重新导出这些接口。
+Workspace 启动、测试和 Harness 验证检查依赖声明、锁文件的本地路径及路径别名。所有本地依赖声明使用相对路径。跨成员共享依赖解析到当前 Workspace 的 `framework/`，本机磁盘绝对路径和解析到范围外的引用会被拒绝。如果成员包含显式提取的中性 `_core` 模板，Workspace 流程可按需将其迁入根 `framework/` 并在成员内保留转发门面；默认新项目不生成多余的 `_core` 或门面 crate。
 
 ## 下游生命周期
 

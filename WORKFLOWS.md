@@ -81,7 +81,7 @@ Agent 逐项将本轮业务事实与返回的 `taskGuides` 对照，结合项目
 2. 远端包按所选能力包去重后执行 `packs sync --pack <包 ID>`，自动带入 `git`、`qa`、`version`、`release`。本地联调从 `--phase capabilities` 起沿用同一个 `--packs-dir <共同父目录>`，跳过远端同步。按成员 `load` Skill 并读取 `--workspace-members --phase details` 补齐各端目标、平台与适配参数。互斥约束按单个成员检查，同一 Workspace 可分别创建不同宿主。服务端地址按 [表单 Skill](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-forms/SKILL.md) 的 Workspace 共用规则配置。Git、测试验收、版本管理与发布流程均为默认项，初始化表单不再询问。
 3. 设计人员通过 `--phase logo` 与 `ui.identity` 同轮展示三张正方形 PNG 候选供用户选定或重做；图像生成不可用或用户未选定时停在 Logo 阶段。
 4. 项目经理通过 `--phase review` 生成创建请求，运行 `create --workspace-members` 或 `add --workspace-members` 预览校验（全量适配器在预览期校验选项、URL 与平台），以「创建项目」向用户展示完整汇总、Workspace 路径与各成员实际路径；获用户明确确认后，将返回的绝对路径作为 `--root` 加 `--apply` 执行创建，并核对根层成员目录、入口、Logo 摘要与 `workspace.json` 登记。
-5. 开发人员接手已创建的成员（业务核心与业务测试放在根 `framework/`），在 `dev` 阶段用 `verify` 校验接线，再通过 `finalize --root <Workspace> --project <ID>` 提交初始化基线；已有测试或宿主证据可通过 `verify --snapshot` 绑定源码后附上，`dev` 阶段允许延后单测与宿主验收。
+5. 开发人员接手已创建的成员（若按需提取了共享领域库则含根 `framework/`），在 `dev` 阶段用 `verify` 校验接线，再通过 `finalize --root <Workspace> --project <ID>` 提交初始化基线；已有测试或宿主证据可通过 `verify --snapshot` 绑定源码后附上，`dev` 阶段允许延后单测与宿主验收。
 
 下游 `AGENTS.md` 只在 Workspace 根生成。各成员遵循根文件的共用规则，从其受管层加载适用的能力 Skill。项目特有的规则在根文件中按适用路径维护。
 

@@ -142,7 +142,7 @@ test('workspace registration is discoverable and the guide uses the generated en
     assert.match(guide.content, /空模块只依赖 .nsh-core./u);
     assert.match(guide.content, /--host-dependency/u);
     assert.match(guide.content, /--target.*open\(\)/u);
-    assert.match(guide.content, /--dependency <项目ID>_core/u);
+    assert.match(guide.content, /--dependency <共享库名>/u);
   }
 });
 

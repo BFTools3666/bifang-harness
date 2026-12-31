@@ -298,14 +298,14 @@ test('automatic adoption reuses verified NSH workspace selections', async t => {
   const applied = run('upgrade', root, '--adopt', '--apply', preview.sha256);
   assert.ok(applied.verification.adapters.some(report => report.capability === adapter));
   assert.equal(fs.existsSync(path.join(applied.root, 'Cargo.lock')), false);
-  assert.ok(fs.existsSync(path.join(root, 'framework', name + '_domain', 'Cargo.toml')));
+  assert.equal(fs.existsSync(path.join(root, 'framework', name + '_domain')), false);
   const evidence = run('verify', applied.root).evidence.find(report => report.capability === adapter);
-  assert.equal(evidence.frameworkCore, '../framework/' + name + '_domain/Cargo.toml');
+  assert.equal(evidence.frameworkCore, undefined);
 });
 
 test('automatic adoption selects only the declared CLI and MCP binary crates', async t => {
   const catalog = testCatalog();
-  for (const interfaces of [['cli'], ['mcp'], ['cli', 'mcp']]) {
+  for (const interfaces of [['cli'], ['mcp']]) {
     const projectId = 'existing_' + interfaces.join('_');
     const root = fixture(t, projectId);
     const identity = { projectId, targetPlatforms: ['macos'] };
@@ -320,7 +320,7 @@ test('automatic adoption selects only the declared CLI and MCP binary crates', a
     assert.equal(preview.status, 'preview', JSON.stringify(preview.issues));
     assert.equal(preview.mode, 'adapter');
     assert.deepEqual(preview.decisions.map(({ directory, capability, status }) => [directory, capability, status]),
-      interfaces.map(name => [projectId + '_' + name, name + '.adapter', 'selected']));
+      interfaces.map(name => ['.', name + '.adapter', 'selected']));
     assert.equal(fs.existsSync(path.join(root, '.harness')), false);
 
     const applied = run('upgrade', root, '--adopt', '--apply', preview.sha256);
@@ -328,6 +328,41 @@ test('automatic adoption selects only the declared CLI and MCP binary crates', a
     assert.deepEqual(applied.verification.adapters.map(({ capability }) => capability), adapters);
     assert.deepEqual(run('verify', applied.root).evidence.map(({ capability }) => capability), adapters);
   }
+
+  const combinedId = 'existing_cli_mcp';
+  const combinedRoot = fixture(t, combinedId);
+  fs.mkdirSync(combinedRoot, { recursive: true });
+  write(combinedRoot, 'Cargo.toml', [
+    '[workspace]',
+    `members = ["${combinedId}_cli", "${combinedId}_mcp"]`,
+    'resolver = "3"',
+    '',
+    '[workspace.metadata.bifang-harness]',
+    `project-id = "${combinedId}"`,
+    'target-platforms = ["macos"]',
+    'interfaces = ["cli", "mcp"]',
+    '',
+    '[workspace.package]',
+    'version = "0.1.0"',
+    'edition = "2024"',
+    '',
+    '[workspace.dependencies]',
+    'clap = { version = "4.6.10", features = ["derive"] }',
+    'rmcp = { version = "3.17.0", default-features = false, features = ["macros", "server", "transport-io"] }',
+  ].join('\n'));
+  write(combinedRoot, `${combinedId}_cli/Cargo.toml`, `[package]\nname = "${combinedId}_cli"\nversion.workspace = true\nedition.workspace = true\n[[bin]]\nname = "${combinedId}_cli"\npath = "src/main.rs"\n[dependencies]\nclap.workspace = true\n`);
+  write(combinedRoot, `${combinedId}_cli/src/main.rs`, 'fn main() {}\n');
+  write(combinedRoot, `${combinedId}_mcp/Cargo.toml`, `[package]\nname = "${combinedId}_mcp"\nversion.workspace = true\nedition.workspace = true\n[[bin]]\nname = "${combinedId}_mcp"\npath = "src/main.rs"\n[dependencies]\nrmcp.workspace = true\n`);
+  write(combinedRoot, `${combinedId}_mcp/src/main.rs`, 'fn main() {}\n');
+  const preview = run('upgrade', combinedRoot, '--adopt');
+  assert.equal(preview.status, 'preview', JSON.stringify(preview.issues));
+  assert.equal(preview.mode, 'adapter');
+  assert.deepEqual(preview.decisions.map(({ directory, capability, status }) => [directory, capability, status]),
+    [['cli', 'cli.adapter', 'selected'], ['mcp', 'mcp.adapter', 'selected']].map(([name, cap, st]) => [combinedId + '_' + name, cap, st]));
+  const applied = run('upgrade', combinedRoot, '--adopt', '--apply', preview.sha256);
+  assert.equal(applied.status, 'applied');
+  assert.deepEqual(applied.verification.adapters.map(({ capability }) => capability), ['cli.adapter', 'mcp.adapter']);
+  assert.deepEqual(run('verify', applied.root).evidence.map(({ capability }) => capability), ['cli.adapter', 'mcp.adapter']);
 });
 
 test('an unverified installation is rolled back without changing the existing project', t => {

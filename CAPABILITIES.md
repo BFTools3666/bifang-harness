@@ -46,7 +46,7 @@
 
 | 能力 | 实施入口 | 阶段 | 前置 | 随附 | 显式同选 | 互斥 |
 | --- | --- | --- | --- | --- | --- | --- |
-| `nsh.rust-core` | [NSH Rust 工作区与核心 crate](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-rust-core/SKILL.md) | 准备 | `rust.core` | — | — | — |
+| `nsh.rust-core` | [NSH Rust 工作区与按需共享核心](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-rust-core/SKILL.md) | 准备 | `rust.core` | — | — | — |
 | `nsh.file-operations` | [文件读写与数据保留](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-file-operations/SKILL.md) | 实施 | `nsh.rust-core`、`rust.file-operations` | — | — | — |
 | `nsh.external-process` | [受限外部进程](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-external-process/SKILL.md) | 实施 | `nsh.rust-core`、`rust.external-process` | — | — | — |
 | `nsh.dependency-review` | [Cargo 依赖与锁文件准入](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-dependency-review/SKILL.md) | 准备 | `nsh.rust-core`、`rust.dependency-review` | — | — | — |
@@ -61,6 +61,8 @@
 | `nsh.deep-link` | [NSH 恢复主窗口的 URL Scheme](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-deep-link/SKILL.md) | 实施 | — | — | `nsh.single-instance` | — |
 | `nsh.about` | [NSH 关于页与嵌入式更新日志](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-about/SKILL.md) | 实施 | `ui.brand-support` | — | `nsh.desktop` | — |
 | `nsh.sponsor` | [NSH 本地赞助页与媒体](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-sponsor/SKILL.md) | 实施 | `ui.brand-support` | — | `nsh.desktop` | — |
+| `nsh.cli` | [NSH 桌面同进程命令行扩展](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-cli/SKILL.md) | 实施 | `nsh.dependency-review` | — | `nsh.desktop` | — |
+| `nsh.mcp` | [NSH 桌面同进程 stdio MCP 服务](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-mcp/SKILL.md) | 实施 | `nsh.dependency-review` | — | `nsh.desktop` | — |
 | `nsh.app-update` | [NSH 应用更新、整包与 OTA](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-nsh-app-update/SKILL.md) | 实施 | `nsh.adapter` | — | — | — |
 | `nsh.verify` | [NSH 按目标运行验证](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-test-nsh-initialization-e2e/SKILL.md) | 验证 | `nsh.adapter` | — | — | — |
 | `nsh.package` | [NSH 针对目标打包](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-package-nsh/SKILL.md) · [表单](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/bifang-package-nsh/references/package-form.json) | 交付 | `nsh.adapter` | — | — | — |
