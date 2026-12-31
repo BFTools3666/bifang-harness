@@ -98,7 +98,7 @@ node scripts/harness.mjs test --root /path/to/workspace --project portal
 | `workflow.forms` | 随适配器自动加载 | 基础信息、开发能力多选、详细表单、Logo 和创建汇总，以及发布和打包表单 | 选定框架提供平台、功能、适配参数和交付目标 |
 | `workflow.workspace` | `adopt` 或按需加载 | 创建 Monorepo、登记子项目、解析本轮成员范围，生成接入和升级 Plan | 各项目的用途、技术栈、开发入口及已确认的接入范围 |
 | `workflow.records` | 成员创建/升级自动加载 | 为所选成员生成 Plan、ADR 与 ChangeLog | 实施步骤、决策证据、用户确认和验收结果 |
-| `workflow.stages` | 随适配器自动加载 | 四阶段调度与门禁选择 | 各子项目的阶段配置和当次门禁选择 |
+| `workflow.stages` | 随适配器自动加载 | 应用分层、四阶段调度与门禁选择 | 模块边界、各子项目的阶段配置和当次门禁选择 |
 | `qa.verify` | 随适配器和测试人员角色加载 | 执行单元测试和已选 E2E，复核初始化、审查、更新与迁移证据 | 测试命令、目标环境、验收标准和实测记录 |
 | `workflow.self-update` | 按需加载（「更新Harness」触发，兼容「检查更新」） | 检查上游 Harness 与全部 Skills 版本并升级；升级后依据最新 Skills 与门禁检查项目结构、脚本合规性与引用关系，整改通过后由新版 Skill 二次复检 | 上游仓库、能力包缓存或本地包目录、现有 Workspace/项目路径 |
 | `version.project` | 强制内置自动加载 | 发布版本格式、组合项目一致性、发布与交付复核 | 实际版本源、平台镜像及读取实现 |
@@ -125,6 +125,23 @@ node scripts/harness.mjs load --select nsh.desktop --select nsh.single-instance
 `discover` 按能力 ID、Skill 名称、标题、描述和包登记的检索词搜索。支持中英文连写，如 `TSX开发`。用空格或顿号组合多个主题，如 `TSX NSHM 升级逻辑`。同一包内的多个能力可按精确关键词共同命中，完整命中优先。可用 `--pack` 和 `--phase` 筛选。未同步远端缓存前，`discover` 仍会检索内置能力与 `catalog.json` 中的外部包摘要，并返回对应的 `syncCommand`。执行该同步命令后，把返回的 `cache` 路径通过 `--cache-dir` 传给后续的 `plan` 或 `load`，并用结果中的能力 `id` 作为 `--select` 的值。计划会展开前置能力和固定随附项。
 
 用 `load --task` 加载具体指南。能力包通过 `references/task-guides.json` 的 `triggers` 登记短语，用可选的 `topics` 登记需要独立出现的主题。例如“验证升级、NSHM 以及 TSX 的开发标准”会加载应用更新、验收和开发指南。“NSH 升级”指向框架升级，“升级依赖”不会触发应用更新。
+
+### 应用架构设计
+
+从[应用分层与共享边界](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/references/application-boundaries.md)开始。执行以下命令时，`--packs-dir ..` 读取同级源码包。使用缓存时改传已同步的 `--cache-dir`。已有项目按成员运行 `load --root <Workspace> --project <ID>` 并追加对应的角色和任务。
+
+```sh
+node scripts/harness.mjs load --select workflow.stages --role project-manager --task "应用分层"
+node scripts/harness.mjs load --select workflow.stages --role developer --task "Archify 架构图"
+node scripts/harness.mjs load --packs-dir .. --select nsh.desktop --role developer --task "无界面 TS 服务、写入回执、共享客户端协议"
+node scripts/harness.mjs load --packs-dir .. --select nsh.mobile --role tester --task "订阅与首读、写后回读"
+```
+
+跨页面操作见[无界面 TS 服务](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-add-nsh-adapter/references/headless-services.md)，写后状态见[回执与回读](https://github.com/BFTools3666/bifang-skills-for-nsh/blob/main/.agents/skills/desktop-add-nsh-adapter/references/write-receipts.md)。多个程序只共用通信契约时，见[按需拆包与共享客户端协议](https://github.com/BFTools3666/bifang-skills-for-rust/blob/main/.agents/skills/bifang-rust-core/references/client-protocol.md)。
+
+需要交互图时，按 [Archify 使用指南](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/references/archify.md)选择图型、核对源码和检查 HTML。指南随 `workflow.stages` 分发，绘图工具使用本机安装的 Archify Skill。
+
+### 选择与加载范围
 
 `map` 展示可选项和依赖。`plan` 输出执行步骤，`load` 还返回正文和可从当前检出读取的 `resources`。JSON 输出的 `source.url` 是源文件链接，`skill` 和 `resources[].file` 是本机使用路径。
 
@@ -483,7 +500,9 @@ Markdown 与默认 JSON 使用同一个 Plan 摘要。摘要绑定迁移路径�
 
 ### React Web、Plasmo Extension 与 Rust Server
 
-可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`rust-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。前端使用 Node.js 24 LTS（`^24.22.3 || >=26.0.0`）与 TypeScript 6.0.3，各自持有 `package.json` 和锁文件。服务使用 Rust Server 能力包声明的工具链。
+可分别选择 `react-web.adapter`、`plasmo-extension.adapter`、`rust-server.adapter`，也可在同一次创建中组合。各自生成独立的 `<projectId>_web`、`<projectId>_extension`、`<projectId>_server` 成员，入口与开发命令在成员 README。服务使用 Rust Server 能力包声明的工具链。
+
+React Web 与 Plasmo 扩展成员各自持有 `package.json` 和锁文件，Node.js、pnpm 与 TypeScript 版本以成员清单为准。启用 `typescript-eslint` 或依赖旧版编译器 API 时，按 [React 基础规范](https://github.com/BFTools3666/bifang-skills-for-react/blob/main/.agents/skills/bifang-react-foundation/SKILL.md)选择兼容版本。
 
 例如，向已有 Workspace 追加 Web 和 Rust Server 时，用 `packs sync --pack react-web --pack rust-server` 同步对应能力包，把返回的 `cache` 路径赋给 `pack_cache`。读取详情后按 Logo 阶段生成并展示三张候选，取得选择后再提交创建请求。
 

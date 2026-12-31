@@ -1,9 +1,13 @@
 ---
 name: bifang-workflow-stages
-description: 为毕方 Harness 源码或下游项目选择 dev、test、beta、release 阶段，在测试、推送和交付前执行相应门禁并记录发布选择。
+description: 为毕方源码仓和下游项目核对应用分层、绘制 Archify 架构图，选择 dev、test、beta、release 阶段，在测试、推送和交付前执行相应门禁并记录发布选择。
 ---
 
 # 开发、测试与发布门禁
+
+设计或调整模块边界时，用 `load --task "应用分层"` 查阅[应用分层与共享边界](references/application-boundaries.md)，记录每项状态的写入方、资源生命周期、共享范围和验证证据。
+
+需要画图时，用 `load --task "Archify"` 查阅 [Archify 使用指南](references/archify.md)，区分设计示意和有源码依据的调用，核对图中的条件、回执和浏览器显示。
 
 框架补丁登记、升级和退役按[补丁协议](references/framework-patches.md)核对。
 
