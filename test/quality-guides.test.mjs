@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { discoverSkills, prepareDiscovery, readCatalog } from '../scripts/catalog.mjs';
+import { discoverSkills, missingOfflineKeywords, prepareDiscovery, readCatalog } from '../scripts/catalog.mjs';
 import { writeTree } from '../scripts/lifecycle-io.mjs';
 import { buildLayer, layerPath, layerSourceCache } from '../scripts/managed-layer.mjs';
 import { planSelection } from '../scripts/selection.mjs';
@@ -13,6 +13,7 @@ const byName = guides => guides.map(g => path.basename(g.file, '.md'));
 const gui = ['color-and-contrast', 'typography', 'icons-and-imagery', 'responsive-layout',
   'visual-composition', 'interaction-and-motion'];
 const topics = 'D01 D02 D03 D04 D05 D06 T01 T02 T03 T04 T05 T06';
+const guideNames = (plan, task) => byName(loadTaskGuides(catalog, plan, task)).sort();
 const ui = (plan, task) => byName(loadTaskGuides(catalog, plan, task).filter(g => g.capability === 'ui.foundation'));
 
 test('design symptoms select the relevant guides without business page or GUI assumptions', () => {
@@ -70,6 +71,18 @@ test('focused tasks exclude sibling skills in the very same pack but retain test
   const checks = topics.split(' ').map(id => id + ' 验收').join(' ');
   assert.equal(loadTaskGuides(catalog, qa, checks).length, 8);
   assert.deepEqual(loadTaskGuides(catalog, qa, topics), []);
+});
+
+test('offline search finds core phrases inside longer Chinese questions', () => {
+  const offline = prepareDiscovery(readCatalog(), { includeUnsynced: true });
+  for (const [query, pack] of [['实现请求体流式暂存', 'rust-server'], ['修复任务关闭竞态', 'rust'],
+    ['如何处理写许可排队', 'rust'], ['Cargo 工作区暂存范围与同步升版范围', 'rust'], ['跨语言规则表生成与差分验证', 'nsh']]) {
+    assert.ok(offline(query).some(item => item.pack === pack), query);
+  }
+  // 短词不能从更长的词里截取出来。
+  assert.ok(!offline('数据库存').length);
+  assert.ok(!offline('登录页配色').some(item => item.pack === 'react'));
+  assert.equal(missingOfflineKeywords(catalog).size, 0);
 });
 
 test('topic search covers the local catalog and the offline registry', t => {
@@ -150,6 +163,7 @@ test('technical questions resolve from the offline registry to the installed gui
     ['浏览器缓存设计', 'cache-design'], ['数据库备份', 'schema-parity'],
   ]) assert.ok(!byName(loadTaskGuides(catalog, server, task)).includes(unwanted), task);
   check('workflow.stages', [
+    ['workflow.stages', 'workspace-scopes.md', 'Git 暂存清单', '工作区暂存范围', '同步升版范围', 'workspace staging scope'],
     ['workflow.stages', 'archify.md', 'ArchifyExtra', 'Archify', 'Archify 3.5.0', '升级Archify版本和使用知识库',
       '架构图', '时序图', '数据流图', '流程图', 'architecture diagram', 'sequence diagram', 'data flow diagram', 'workflow diagram'],
     ['workflow.stages', 'application-boundaries.md', '数据库架构设计', '架构设计', '应用分层', '共享库边界', 'application architecture'],
@@ -197,11 +211,22 @@ test('architecture questions load only the layers in the selected stack and focu
     ['cli.adapter', [], ['application-boundaries', 'client-protocol']],
   ]) {
     const plan = planSelection(catalog, [id], focus);
-    assert.deepEqual(byName(loadTaskGuides(catalog, plan, task)).sort(), expected.sort(), id);
+    assert.deepEqual(guideNames(plan, task), expected.sort(), id);
   }
   const entry = planSelection(catalog, ['nsh.desktop']);
   for (const task of ['TypeScript 服务端错误', '无界面服务端'])
     assert.ok(!byName(loadTaskGuides(catalog, entry, task)).includes('headless-services'), task);
+});
+
+test('shared engineering questions load only applicable stack details', () => {
+  const matches = (id, task) => guideNames(planSelection(catalog, [id]), task);
+  const input = '复用已验证的解码缓冲区、请求体分块限流与同句柄回卷';
+  assert.deepEqual(matches('rust-server.adapter', input), ['bounded-processing', 'request-resilience']);
+  assert.deepEqual(matches('cli.adapter', input), ['bounded-processing']);
+  assert.deepEqual(matches('react-web.adapter', input), []);
+  assert.deepEqual(matches('nsh.desktop', 'Cargo 工作区暂存范围与同步升版范围'), ['client-protocol', 'workspace-scopes']);
+  assert.deepEqual(matches('react-web.adapter', '跨语言规则表生成与差分验证、无宿主导入验证、编码前降采样'), []);
+  assert.deepEqual(matches('nsh.mobile', '定时器按绝对期限分段唤醒'), []);
 });
 
 test('generated skill entries resolve indexed references locally across adapters', () => {
@@ -211,7 +236,7 @@ test('generated skill entries resolve indexed references locally across adapters
   for (const id of entries) {
     const plan = planSelection(catalog, [id]);
     const { files } = buildLayer(plan, catalog, path.dirname(path.dirname(engineFile)));
-    const guides = loadTaskGuides(catalog, plan, topics + ' Archify 应用分层 无界面 TS 服务 写入回执 共享客户端协议 异步验收 性能验收 文件恢复验收 数据库类型验收 字形验收 补丁验收 视觉验收 交互验收');
+    const guides = loadTaskGuides(catalog, plan, topics + ' 工作区暂存范围 跨语言规则表 Archify 应用分层 无界面 TS 服务 写入回执 共享客户端协议 异步验收 性能验收 文件恢复验收 数据库类型验收 字形验收 补丁验收 视觉验收 交互验收');
     for (const guide of guides) {
       const step = plan.steps.find(item => item.id === guide.capability);
       if (!step) continue; // Optional references remain in the pinned source.
@@ -243,7 +268,12 @@ test('each capability is discoverable, focusable and includes its indexed knowle
     const entries = JSON.parse(index.bytes.toString());
     const task = entries.map(entry => entry.triggers[0]).join(' ');
     const guides = loadTaskGuides(catalog, plan, task).filter(g => g.capability === id);
-    for (const { file } of entries) {
+    // 各包的检索词由包内索引登记，这里逐词核对能否加载，无需在 Harness 重复列出。
+    const load = prepareTaskGuides(catalog, plan);
+    for (const { file, triggers } of entries) {
+      for (const trigger of triggers) {
+        assert.ok(load(trigger).some(g => g.capability === id && g.file === path.join(path.dirname(capability.skill), file)), id + ' ' + trigger);
+      }
       assert.ok(files.get(dir + file)?.bytes.length, id + ' ' + file);
       assert.ok(guides.some(g => g.file === path.join(path.dirname(capability.skill), file)), id + ' ' + file);
     }

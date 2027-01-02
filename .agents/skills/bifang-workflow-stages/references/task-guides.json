@@ -5,6 +5,10 @@
     "triggers": ["应用分层", "应用架构设计", "客户端架构", "多入口架构", "共享库边界", "application layering", "application architecture", "shared library boundaries"]
   },
   {
+    "file": "references/workspace-scopes.md",
+    "triggers": ["工作区暂存范围", "同步升版范围", "构建输入与回归范围", "workspace staging scope"]
+  },
+  {
     "file": "references/archify.md",
     "topics": ["流程图"],
     "triggers": ["Archify", "架构图", "架构可视化", "时序图", "数据流图", "绘制流程图", "交互式流程图", "architecture diagram", "sequence diagram", "data flow diagram", "workflow diagram"]

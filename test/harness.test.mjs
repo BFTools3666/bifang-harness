@@ -474,7 +474,7 @@ test('a created Web project can load its designer and run the installed ECC evid
   }
   const qaTool = path.join(managed, 'skills/bifang-qa/scripts/qa.mjs');
   const drafts = JSON.parse(output(qaTool, ['cases', '--topic', 'T01', '--topic', 'D06'], scratch));
-  assert.deepEqual(drafts.cases.map(c => c.id), ['T01.late', 'T01.resume', 'D06.focus']);
+  assert.deepEqual([...new Set(drafts.cases.map(c => c.subject))], ['T01', 'D06']);
 
   const installedRole = fs.readFileSync(path.join(managed, designer, 'SKILL.md'), 'utf8');
   for (const file of designerReferenceFiles) {

@@ -744,7 +744,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 - **依赖其他包**时，在 `pack.json` 用 `requires` 或 `includes` 声明能力 ID，用 `skillResource(id, path)` 读取对方资源。`packs sync --pack <包 ID>` 会一并取得依赖包。
 - **提供下游 Agent 规则**时，在 Skill 的 `references/agent-rules.json` 登记 `[{ "file": "规则.md", "satisfiedBy": ["正则"] }]`。`file` 相对该 JSON。Harness 创建、追加和接入项目时把规则写入根 `AGENTS.md`，多个成员的相同规则只写一份。既有内容匹配全部 `satisfiedBy` 时视为已有等价规则。没有等价规则需要识别时省略 `satisfiedBy`。规则对整个 Workspace 生效，只适用于部分目录时在规则正文写明路径。既有项目通过 `upgrade` 预览并补入。
-- **提供任务指南**时，在 `references/task-guides.json` 登记检索词。供 `discover` 查找的词写入 `pack.json` 的 `keywords`。调整 NSH 检索词时，同步更新 NSH 能力包的 `test/guide-cases.mjs`。
+- **提供任务指南**时，在 `references/task-guides.json` 登记检索词。供 `discover` 查找的词写入 `pack.json` 的 `keywords`，并同步到 Harness [能力包登记](scripts/catalog.json) 中同一包的 `keywords`，`validate --packs-dir .. --check-map` 会列出遗漏。中文检索词达到五个字时，可在更长的问法中命中，只登记核心短语。调整 NSH 检索词时，同步更新 NSH 能力包的 `test/guide-cases.mjs`。
 - **调整 Rust 结构检查**时，保持 `scripts/deslop.mjs` 的文件名和 `checkDeslop` 参数稳定，Harness `push` 与 Git 钩子共用该入口。
 
 **跨仓修改**时，先在同级目录检出相关仓库并各自执行 `branch sync`，用 `--packs-dir ..` 联调。全部暂存后再依次提交。先合并能力包，再合并依赖它的 Harness 改动。受管成员沿用锁定的能力包版本，锁定版本缺少新增的 Rust 检查脚本时，Harness 使用当前 Rust 能力包。当前包也没有时，按提示运行 `packs sync --pack rust`。
@@ -794,7 +794,7 @@ Workspace 成员的交付目录位于 Workspace 根，独立项目的交付目�
 
 开发联调可用 `--packs-dir` 指向（`packs sync` 除外，它只从远端同步）包含 `bifang-skills-for-<id>` 检出的共同父目录。能力包自行维护实现和验证资料。`validate` 检查登记、入口和依赖顺序，并扫描 Harness 和已加载能力包的源码、模板与文档：发现任何辅助脚本或项目 `.cargo/config(.toml)` 私自修改 Rust 构建目录（`CARGO_TARGET_DIR`、`CARGO_BUILD_TARGET_DIR`、`CARGO_BUILD_BUILD_DIR`、`--target-dir`、`build.target-dir`、`build.build-dir`）时直接阻断并报错；发现 Python 脚本、依赖清单或常见调用时，命令会在标准错误输出列出文件位置，并建议清理闲置脚本及依赖，或将仍在使用的辅助脚本迁移到 Node.js 标准库（Python 警告不影响校验结果和退出码，标准输出仍可作 JSON 解析）。
 
-`map --packs-dir ..` 展示可加载的本地能力。已撤下的能力包即使仍有同级检出或旧缓存也不会加载。发布 Markdown 地图时用 `--published` 只收录内置包和已登记的能力包。`validate --check-map` 按发布版比对 `CAPABILITIES.md`，仍检查未登记的本地包。登记有变化时生成地图后复核。
+`map --packs-dir ..` 展示可加载的本地能力。已撤下的能力包即使仍有同级检出或旧缓存也不会加载。发布 Markdown 地图时用 `--published` 只收录内置包和已登记的能力包。`validate --check-map` 按发布版比对 `CAPABILITIES.md`，并核对离线检索词已登记齐全，仍检查未登记的本地包。登记有变化时生成地图后复核。
 
 ```sh
 node scripts/harness.mjs map --packs-dir .. --published --format markdown > CAPABILITIES.md

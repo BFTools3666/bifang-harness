@@ -28,6 +28,26 @@ function discoveryWords(query) {
   return words.length ? words : text ? [text] : [];
 }
 
+const hanPhrase = /^\p{Script=Han}{5,}$/u;
+
+/** 较长的中文关键词可嵌在动作或连接词中，与任务触发词的匹配方向一致。短词仍须独立出现。 */
+function embeddedTerms(words, names) {
+  const found = new Set();
+  const padded = ' ' + words.join(' ') + ' ';
+  for (const name of names) {
+    const parts = name.split(' ');
+    const last = parts.at(-1);
+    if (!hanPhrase.test(last)) continue;
+    if (parts.length === 1) {
+      for (const word of words) if (word.includes(last)) found.add(word);
+    } else if (padded.includes(' ' + name)) {
+      for (const part of parts.slice(0, -1)) found.add(part);
+      for (const word of words) if (word.startsWith(last)) found.add(word);
+    }
+  }
+  return found;
+}
+
 export function discoveryTerms(query) {
   return [...new Set(discoveryWords(query))];
 }
@@ -36,8 +56,9 @@ export function discoveryTerms(query) {
 export function prepareSearch(entries) {
   const index = entries.map(({ item, fields, detail }) => {
     const names = fields.map(normalizeQuery);
-    const phrases = names.map(spaceWords).filter(name => name.includes(' '));
-    return { item, phrases, names: new Set(names), text: names.join('\0'), description: normalizeQuery(detail) };
+    const spaced = names.map(spaceWords);
+    const phrases = spaced.filter(name => name.includes(' '));
+    return { item, phrases, spaced, names: new Set(names), text: names.join('\0'), description: normalizeQuery(detail) };
   });
   return query => searchEntries(index, query);
 }
@@ -52,7 +73,7 @@ function searchEntries(entries, query) {
   const padded = ' ' + phrase + ' ';
   const coverage = new Map();
   const hits = [];
-  for (const { item, phrases, names, text, description } of entries) {
+  for (const { item, phrases, spaced, names, text, description } of entries) {
     // 在原顺序中匹配完整短语，再计入同包覆盖。先去重会丢掉多个短语共用的词。
     const matched = new Set();
     for (const name of phrases) {
@@ -60,6 +81,7 @@ function searchEntries(entries, query) {
         for (const word of name.split(' ')) matched.add(word);
       }
     }
+    const embedded = embeddedTerms(words, spaced);
     let score = 0;
     let complete = true;
     let exact = false;
@@ -74,6 +96,7 @@ function searchEntries(entries, query) {
         if (word.test(text)) score++;
         else if (!word.test(description)) complete = false;
       } else if (term.includes('\0') ? [...names].some(name => name.includes(term)) : text.includes(term)) score++;
+      else if (embedded.has(term)) score++;
       else if (!description.includes(term)) complete = false;
     }
     if (!complete && !exact) continue;

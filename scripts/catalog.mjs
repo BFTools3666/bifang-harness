@@ -633,6 +633,17 @@ export function prepareDiscovery(catalog, { pack, phase, includeUnsynced = false
     b.score - a.score || byCodeUnit(a.item.id, b.item.id)).map(({ item }) => item);
 }
 
+/** 未同步的能力包只能靠离线登记检索，包内声明的检索词须全部登记。 */
+export function missingOfflineKeywords(catalog) {
+  const offline = new Map(readExternalPackIndex().map(entry => [entry.id, new Set(entry.keywords)]));
+  const missing = new Map();
+  for (const { pack, keywords = [] } of catalog.capabilities.values()) {
+    const words = keywords.filter(keyword => offline.has(pack) && !offline.get(pack).has(keyword));
+    if (words.length) missing.set(pack, [...new Set([...(missing.get(pack) ?? []), ...words])]);
+  }
+  return missing;
+}
+
 /** 源工作区验收同时检查所有入口的可达性与互相引用。 */
 export function validateCatalog(catalog) {
   const installedPacks = new Set(catalog.packs.map(pack => pack.id));
