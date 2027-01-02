@@ -7,6 +7,8 @@ description: 为毕方源码仓和下游项目核对应用分层、绘制 Archif
 
 设计或调整模块边界时，用 `load --task "应用分层"` 查阅[应用分层与共享边界](references/application-boundaries.md)，记录每项状态的写入方、资源生命周期、共享范围和验证证据。
 
+多个程序共用依赖或生成输入时，用 `load --task "工作区暂存范围"` 查[构建、回归与升版范围](references/workspace-scopes.md)，按同一个提交核对构建输入、受影响的消费者和同版关系。
+
 需要画图时，用 `load --task "Archify"` 查阅 [Archify 使用指南](references/archify.md)，区分设计示意和有源码依据的调用，核对图中的条件、回执和浏览器显示。
 
 框架补丁登记、升级和退役按[补丁协议](references/framework-patches.md)核对。

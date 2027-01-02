@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { inspectFrameworkPatches } from './package-build.mjs';
 import { scanSourcePolicy } from './script-policy.mjs';
-import { prepareDiscovery, readCatalog, readJson, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
+import { missingOfflineKeywords, prepareDiscovery, readCatalog, readJson, readPackRegistry, readSkill, renderMap, validateCatalog } from './catalog.mjs';
 import { orderCapabilities, planSelection, qaVerifyId, readSelection } from './selection.mjs';
 import { packOf, projectDefaults } from './pack-dependencies.mjs';
 import { createProject, testProject, upgradeProject, verifyProject } from './project-lifecycle.mjs';
@@ -598,6 +598,11 @@ async function runSingle(command, values, stage, backend, batch) {
       const currentMap = fs.readFileSync(path.join(root, 'CAPABILITIES.md'), 'utf8').replaceAll('\r\n', '\n');
       if (currentMap !== renderMap(catalog, root, { published: true })) {
         throw new Error('CAPABILITIES.md 已过期，请重新生成能力地图');
+      }
+      const missing = missingOfflineKeywords(catalog);
+      if (missing.size) {
+        throw new Error(['scripts/catalog.json 缺少能力包声明的检索词，请补入对应包的 keywords：',
+          ...[...missing].map(([pack, words]) => '  ' + pack + '：' + words.map(word => JSON.stringify(word)).join(', '))].join('\n'));
       }
     }
     const { cargoOverrides, pythonUsage } = scanSourcePolicy([root, ...catalog.packs.map(pack => pack.root)]);
