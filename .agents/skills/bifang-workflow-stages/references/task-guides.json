@@ -1,5 +1,10 @@
 [
   {
+    "file": "references/npm-library-reuse.md",
+    "topics": ["npm 库", "npm库"],
+    "triggers": ["复用 npm 库", "npm 库复用", "npm 现有库", "npm 库替换手写逻辑", "npm library reuse", "现有 npm 库", "npm 库选型", "使用 npm 库", "npm 包复用", "npm dependency selection", "手写逻辑替换为库", "es-toolkit", "Valibot", "bignumber.js", "unicode-segmenter", "tiny-lru", "已有 npm 库", "npm 依赖复用", "npm 选型"]
+  },
+  {
     "file": "references/application-boundaries.md",
     "topics": ["架构设计"],
     "triggers": ["应用分层", "应用架构设计", "客户端架构", "多入口架构", "共享库边界", "application layering", "application architecture", "shared library boundaries"]

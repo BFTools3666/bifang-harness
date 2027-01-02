@@ -141,6 +141,16 @@ node scripts/harness.mjs load --packs-dir .. --select nsh.mobile --role tester -
 
 需要交互图时，按 [Archify 使用指南](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/references/archify.md)选择图型、核对源码和检查 HTML。指南随 `workflow.stages` 分发，绘图工具使用本机安装的 Archify Skill。
 
+### 复用 npm 库
+
+从[选型与替换示例](https://github.com/BFTools3666/bifang-harness/blob/main/.agents/skills/bifang-workflow-stages/references/npm-library-reuse.md)核对现有能力和必须保留的行为。使用同一个任务短语，按已选成员加载 NSH 宿主、React 组件或浏览器构建指南。用验收任务选取适用的用例。
+
+```sh
+node scripts/harness.mjs load --packs-dir .. --select nsh.desktop --role developer --task "复用 npm 库"
+node scripts/harness.mjs load --packs-dir .. --select react-web.adapter --role developer --task "复用 npm 库"
+node scripts/harness.mjs load --packs-dir .. --select react-web.adapter --role tester --task "npm 库替换验收"
+```
+
 ### 选择与加载范围
 
 `map` 展示可选项和依赖。`plan` 输出执行步骤，`load` 还返回正文和可从当前检出读取的 `resources`。JSON 输出的 `source.url` 是源文件链接，`skill` 和 `resources[].file` 是本机使用路径。
