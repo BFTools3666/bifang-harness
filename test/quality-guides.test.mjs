@@ -154,6 +154,9 @@ test('technical questions resolve from the offline registry to the installed gui
     ['rust-server.package', 'linux-elf.md', 'strip whitespace', 'Linux ELF 去符号后检查动态链接', 'strip ELF symbols', 'ELF 符号剥离'],
   ]);
   check('react-web.adapter', [
+    ['react.foundation', 'react-library-reuse.md', '配置 npm 镜像', '利用NPM现有库', '防抖 Hook 替换', 'npm library reuse'],
+    ['react-web.adapter', 'browser-library-loading.md', '按需加载分页数据', '复用 npm 库', '首屏依赖体积', 'npm 库按需加载'],
+    ['qa.verify', 'npm-regression.md', 'npm run build', 'npm 库替换验收', 'npm 依赖回归'],
     ['react.foundation', 'dom-lifecycle.md', 'React 组件加载中', 'React 容器延迟挂载导致初始化丢失', 'React callback ref', 'Portal 挂载'],
     ['react-web.adapter', 'browser-lifecycle.md', '页面 ready 状态', '自定义元素 connectedCallback 同步触发 ready', 'connectedCallback', 'customElements.whenDefined'],
   ]);
@@ -163,6 +166,7 @@ test('technical questions resolve from the offline registry to the installed gui
     ['浏览器缓存设计', 'cache-design'], ['数据库备份', 'schema-parity'],
   ]) assert.ok(!byName(loadTaskGuides(catalog, server, task)).includes(unwanted), task);
   check('workflow.stages', [
+    ['workflow.stages', 'npm-library-reuse.md', 'npm 镜像切换', '复用已有 npm 库', 'npm 库选型', 'npm dependency selection', 'es-toolkit', 'Valibot'],
     ['workflow.stages', 'workspace-scopes.md', 'Git 暂存清单', '工作区暂存范围', '同步升版范围', 'workspace staging scope'],
     ['workflow.stages', 'archify.md', 'ArchifyExtra', 'Archify', 'Archify 3.5.0', '升级Archify版本和使用知识库',
       '架构图', '时序图', '数据流图', '流程图', 'architecture diagram', 'sequence diagram', 'data flow diagram', 'workflow diagram'],
@@ -172,6 +176,7 @@ test('technical questions resolve from the offline registry to the installed gui
     ['rust.core', 'client-protocol.md', '传输协议版本', '单宿主', '按需拆包', '共享客户端协议', '运行时依赖隔离', 'shared client protocol', 'pass-through crate'],
   ]);
   const mixed = [
+    ['nsh.adapter', 'nsh-npm-dependencies.md', 'pnpm 库复用', '利用NPM现有库', 'NSH npm 兼容性', 'NSH 独立安装', 'NSH npm dependencies'],
     ['nsh.adapter', 'headless-services.md', 'TS Service Worker', '无界面TS服务', 'TS服务', 'TS Service', 'TypeScript service',
       '跨页面编排', 'Service 与 Store', '订阅与首读', '会话代次隔离', 'headless TypeScript service'],
     ['nsh.adapter', 'write-receipts.md', '邮件已读回执', '写入回执', '写后回读', '本地投影', 'write receipt', 'authoritative snapshot'],
@@ -218,6 +223,33 @@ test('architecture questions load only the layers in the selected stack and focu
     assert.ok(!byName(loadTaskGuides(catalog, entry, task)).includes('headless-services'), task);
 });
 
+test('npm reuse selects the common guide, scoped runtime details and explicit acceptance checks', () => {
+  const common = 'npm-library-reuse';
+  const react = 'react-library-reuse';
+  const web = 'browser-library-loading';
+  const native = 'nsh-npm-dependencies';
+  const qa = 'npm-regression';
+  for (const [id, focus, expected] of [
+    ['nsh.desktop', [], [common, native]],
+    ['nsh.mobile', ['rust.core'], []],
+    ['react-web.adapter', [], [common, react, web]],
+    ['react-web.adapter', ['react.foundation'], [react]],
+    ['plasmo-extension.adapter', [], [common, react]],
+    ['cli.adapter', [], [common]],
+  ]) {
+    const plan = planSelection(catalog, [id], focus);
+    const load = prepareTaskGuides(catalog, plan);
+    for (const query of ['复用 npm 库', '利用ＮＰＭ现有库', '哪些可以使用NPM库而非自己实现', 'npm库', 'npm library reuse']) {
+      assert.deepEqual(byName(load(query)).sort(), expected.toSorted(), id + ' / ' + query);
+    }
+    for (const query of ['配置 npm 镜像', 'npm run test', 'pnpm 库复用', 'npm library reused', '升级 npm 依赖']) {
+      assert.deepEqual(byName(load(query)), [], id + ' / ' + query);
+    }
+  }
+  const check = planSelection(catalog, ['react-web.adapter']);
+  assert.deepEqual(guideNames(check, '复用 npm 库、npm 库替换验收'), [common, react, web, qa].sort());
+});
+
 test('shared engineering questions load only applicable stack details', () => {
   const matches = (id, task) => guideNames(planSelection(catalog, [id]), task);
   const input = '复用已验证的解码缓冲区、请求体分块限流与同句柄回卷';
@@ -236,7 +268,7 @@ test('generated skill entries resolve indexed references locally across adapters
   for (const id of entries) {
     const plan = planSelection(catalog, [id]);
     const { files } = buildLayer(plan, catalog, path.dirname(path.dirname(engineFile)));
-    const guides = loadTaskGuides(catalog, plan, topics + ' 工作区暂存范围 跨语言规则表 Archify 应用分层 无界面 TS 服务 写入回执 共享客户端协议 异步验收 性能验收 文件恢复验收 数据库类型验收 字形验收 补丁验收 视觉验收 交互验收');
+    const guides = loadTaskGuides(catalog, plan, topics + ' 复用 npm 库 npm 库替换验收 工作区暂存范围 跨语言规则表 Archify 应用分层 无界面 TS 服务 写入回执 共享客户端协议 异步验收 性能验收 文件恢复验收 数据库类型验收 字形验收 补丁验收 视觉验收 交互验收');
     for (const guide of guides) {
       const step = plan.steps.find(item => item.id === guide.capability);
       if (!step) continue; // Optional references remain in the pinned source.
